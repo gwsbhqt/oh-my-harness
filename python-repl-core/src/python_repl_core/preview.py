@@ -27,7 +27,8 @@ def _type_name(value: Any) -> str:
 
 def preview(value: Any, *, chars: int = 4000, items: int = 20, depth: int = 8,
             _list_view: tuple[type[list], MemberDescriptorType] | None = None,
-            _dict_type: type[dict] | None = None) -> dict[str, Any]:
+            _list_types: tuple[type[list], ...] = (),
+            _dict_types: tuple[type[dict], ...] = ()) -> dict[str, Any]:
     """Return a bounded JSON-compatible preview, without changing the value.
 
     ``chars`` bounds ``text`` including placeholders and ellipses, not metadata.
@@ -84,7 +85,9 @@ def preview(value: Any, *, chars: int = 4000, items: int = 20, depth: int = 8,
             cls = list
             if _list_view[1].__get__(item) is True:
                 incomplete_source = True
-        elif cls is _dict_type:
+        elif _list_types and any(cls is list_type for list_type in _list_types):
+            cls = list
+        elif _dict_types and any(cls is dict_type for dict_type in _dict_types):
             cls = dict
 
         if cls is str or cls is bytes or cls is bytearray:

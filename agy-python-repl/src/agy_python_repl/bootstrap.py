@@ -6,6 +6,7 @@ import ast
 import asyncio
 import inspect
 from itertools import islice
+import json
 import os
 import sys
 import types
@@ -17,7 +18,8 @@ from python_repl_core.preview import preview as _preview
 from python_repl_core.skills_runtime import _SkillsNamespace, install_skills_import_guard
 
 from agy_python_repl.builtin_tools import (
-    BUILTIN_TOOL_NAMES, _NestedResult, _SearchList, _ToolResult, create_builtin_tools, require_complete_stream,
+    BUILTIN_TOOL_NAMES, _NestedList, _NestedResult, _ReadLine, _ReadLineList, _SearchList, _ToolResult,
+    create_builtin_tools, require_complete_stream,
 )
 
 SKILL_RETRY_MIME = "application/vnd.agy-python-repl.skill-retry+json"
@@ -27,6 +29,9 @@ _PATH_TYPE = type(Path())
 _ORIGINAL_BINDINGS: dict[str, Any] = {}
 _SAFE_SIZED_EXACT = frozenset({str, bytes, bytearray, list, tuple, dict, set, frozenset})
 _SAFE_SCALAR_EXACT = frozenset({int, float, complex, bool, type(None)})
+
+_DEFAULT_PREVIEW_CHARS = 4000
+_DEFAULT_PREVIEW_MAX_BYTES = 8 * 1024 - 512
 
 
 def _reused_path(code: str, namespace: dict[str, Any], reported: set[str]) -> str | None:
@@ -103,6 +108,41 @@ class _PreviewResult(_ToolResult):
         if self.get("upstream_completeness") == "incomplete":
             state = f"{state} · incomplete search" if self["truncated"] else "all retained items · incomplete search"
         return f"── preview of {self['type']} · {state} (view of a dict) ──\n{self['text']}"
+
+
+def _preview_wire_bytes(rendered: str) -> int:
+    """Measure the exact display and JSON receipt UTF-8 byte footprint for a bare result."""
+    # The serialized receipt includes the displayed text and its JSON escaping.
+    frame = json.dumps({"status": "ok", "result": rendered}, ensure_ascii=False, indent=2)
+    return len(frame.encode("utf-8", errors="replace"))
+
+
+def _bound_preview_bytes(raw: dict[str, Any], *, max_bytes: int = _DEFAULT_PREVIEW_MAX_BYTES) -> _PreviewResult:
+    result = _PreviewResult(raw)
+    if _preview_wire_bytes(result._render()) <= max_bytes:
+        return result
+    text = result["text"]
+    reasons = list(result["reasons"])
+    if "bytes_limit" not in reasons:
+        reasons.append("bytes_limit")
+    result["reasons"] = reasons
+    result["truncated"] = True
+
+    result["text"] = "…"
+    if _preview_wire_bytes(result._render()) > max_bytes:
+        result["text"] = ""
+        return result
+
+    lo, hi = 0, len(text)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        result["text"] = text[:mid] + "…"
+        if _preview_wire_bytes(result._render()) <= max_bytes:
+            lo = mid
+        else:
+            hi = mid - 1
+    result["text"] = text[:lo] + "…"
+    return result
 
 
 class _ReadCopyResult(_ToolResult):
@@ -203,8 +243,15 @@ class _ReplHelper:
         return _ReadCopyResult(recovery_copies.read(self._copy_session, copy_id))
 
     def preview(self, value: Any, *, chars: int = 4000, items: int = 20, depth: int = 8) -> dict[str, Any]:
-        return _PreviewResult(_preview(value, chars=chars, items=items, depth=depth,
-                                       _list_view=(_SearchList, _SearchList._incomplete), _dict_type=_NestedResult))
+        raw = _preview(
+            value, chars=chars, items=items, depth=depth,
+            _list_view=(_SearchList, _SearchList._incomplete),
+            _list_types=(_ReadLineList, _NestedList),
+            _dict_types=(_NestedResult, _ReadLine),
+        )
+        if chars <= _DEFAULT_PREVIEW_CHARS:
+            return _bound_preview_bytes(raw)
+        return _PreviewResult(raw)
 
     async def require_complete(self, receipt: Any, stream: str = "stdout", *, check_exit: bool = True) -> str:
         """Return verified complete output for a bash receipt stream, reading verified spill captures when truncated."""
@@ -254,7 +301,9 @@ class _ReplHelper:
         if cls is _SearchList:
             suffix = " (retained items, incomplete search)" if value._incomplete is True else ""
             return f"{type_name}, len={list.__len__(value)}{suffix}"
-        if cls is _NestedResult:
+        if cls is _ReadLineList or cls is _NestedList:
+            return f"{type_name}, len={list.__len__(value)}"
+        if cls is _NestedResult or cls is _ReadLine:
             return f"{type_name}, len={dict.__len__(value)}"
         if any(cls is candidate for candidate in _SAFE_SIZED_EXACT):
             return f"{type_name}, len={len(value)}"

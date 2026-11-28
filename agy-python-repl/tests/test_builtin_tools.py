@@ -633,6 +633,91 @@ await bash("[[ -n $BASH_VERSION ]] || exit 3; pwd; cat; printf err >&2; exit 7",
         self.assertNotIn("spillPath", result.stderr)
         self.assertEqual(Path(result.stdout.spillPath).read_bytes(), payload)
 
+    async def test_read_line_with_a_mutated_field_and_a_cycle_renders_once(self) -> None:
+        target = self.workspace / "orders.txt"
+        target.write_text("subtotal", encoding="utf-8")
+        page = await create_builtin_tools()["read"](target)
+        row = page.lines[0]
+        row["text"] = None
+        row["extra"] = row
+        render = type(row)._render
+        with patch.object(type(row), "_render", autospec=True, side_effect=render) as calls:
+            self.assertEqual(repr(row), "{'number': 1, 'text': None, 'extra': {...}}")
+        self.assertLessEqual(calls.call_count, 2)
+
+    async def test_read_line_list_clips_long_lines_in_slices_and_marks_eof(self) -> None:
+        long_line = "甲" * 9005
+        sample = self.workspace / "long_lines.txt"
+        sample.write_text("\n".join([long_line] + [f"line-{i:04d}" for i in range(2, 352)]) + "\n", encoding="utf-8")
+        manager = self.new_manager()
+
+        first_slice = await self.cell(
+            manager,
+            "r = await read('long_lines.txt', offset=1, limit=300)\n"
+            "r.lines[:1]",
+        )
+        single_row = await self.cell(manager, "r.lines[0]")
+        plain_wrapped = await self.cell(manager, "[r.lines[0]]")
+        marker = long_line[:300] + "… (9005 chars)"
+        self.assertIn(marker, first_slice)
+        self.assertIn(marker, single_row)
+        self.assertIn(marker, plain_wrapped)
+        self.assertFalse(any(p.is_file() for p in (self.data / "overflow").rglob("*")))
+        await self.assert_cell_value(
+            manager,
+            "(len(r.lines), len(r.lines[0].text), r.lines[0].text == '甲' * 9005, "
+            "r.lines[0] == {'number': 1, 'text': '甲' * 9005}, "
+            "json.loads(json.dumps(r.lines[0])) == {'number': 1, 'text': '甲' * 9005}, "
+            "json.loads(json.dumps(r.lines[:1])) == [{'number': 1, 'text': '甲' * 9005}])",
+            (300, 9005, True, True, True, True),
+        )
+
+        # Displaying r.lines directly caps items while keeping all retained lines accessible.
+        full_lines_view = await self.cell(manager, "r.lines")
+        self.assertIn("(showing 250 of 300 retained lines)", full_lines_view)
+
+        # Legacy _NestedList + _NestedResult snapshot upgrades in-place without breaking aliases or mutations.
+        await manager.run_code(
+            "from agy_python_repl.builtin_tools import _NestedList, _NestedResult\n"
+            "legacy = dict.__new__(type(r))\n"
+            "dict.update(legacy, dict(r))\n"
+            "legacy_list = _NestedList(_NestedResult(row) for row in r.lines)\n"
+            "dict.__setitem__(legacy, 'lines', legacy_list)\n"
+            "alias = legacy.lines\n"
+            "row = alias[0]\n",
+            cwd=self.workspace,
+        )
+        saved = await manager.kernel_state("snapshot")
+        self.assertEqual(saved["status"], "ok", saved)
+        await manager.shutdown_all()
+
+        reopened = self.new_manager()
+        check = await reopened.run_code(
+            "assert alias is legacy.lines and row is legacy.lines[0]\n"
+            "alias[0]['via_alias'] = 123\n"
+            "row['via_row'] = 456\n"
+            "assert legacy.lines[0]['via_alias'] == 123 and legacy.lines[0]['via_row'] == 456\n"
+            "alias.append({'number': 999, 'text': 'added'})\n"
+            "assert len(legacy.lines) == 301 and legacy.lines[-1]['text'] == 'added'\n"
+            "(type(alias).__name__, type(row).__name__, len(legacy.lines[0].text), str(row), str(alias[:1]))",
+            cwd=self.workspace,
+        )
+        self.assertEqual(check["status"], "ok", check)
+        self.assertIn("'_ReadLineList'", check["result"])
+        self.assertIn("'_ReadLine'", check["result"])
+        self.assertIn("9005", check["result"])
+        self.assertIn("… (9005 chars)", check["result"])
+
+        # Next page marks end of file explicitly, as does reading an empty file.
+        eof_page = await self.cell(reopened, "await read('long_lines.txt', offset=301, limit=300)")
+        self.assertIn("── end of file (351 lines) ──", eof_page)
+        self.assertNotIn("more below", eof_page)
+
+        empty = self.workspace / "empty.txt"
+        empty.write_text("", encoding="utf-8")
+        empty_page = await self.cell(reopened, "await read('empty.txt')")
+        self.assertIn("── end of file (0 lines) ──", empty_page)
+
     async def test_require_complete_reads_large_json_spill_and_verifies_view_in_kernel(self) -> None:
         manager = self.new_manager()
         script = (

@@ -31,6 +31,7 @@ _GREP_SHOW = 250
 _GREP_MAX_BYTES = 10 * 1024 * 1024
 _GLOB_SHOW = 100
 _LINE_SHOW = 300
+_READ_LINE_SHOW = 250
 _MAX_READ_LIMIT = 2000
 _EDIT_MAX_BYTES = 4 * 1024 * 1024
 _BASH_MAX_BYTES = 4 * 1024 * 1024
@@ -125,8 +126,78 @@ def _clip_line(line: str) -> str:
     return line if len(line) <= _LINE_SHOW else f"{line[:_LINE_SHOW]}… ({len(line)} chars)"
 
 
+def _clip_read_line(item: Any) -> Any:
+    if isinstance(item, dict) and isinstance(item.get("text"), str):
+        return {**item, "text": _clip_line(item["text"])}
+    return item
+
+
+class _ReadLine(_NestedResult):
+    """Single read line dict that clips only displayed text while preserving full stored text."""
+
+    __slots__ = ()
+
+    @recursive_repr("{...}")
+    def _render(self) -> str:
+        return dict.__repr__(_clip_read_line(self))
+
+
+class _ReadLineList(_NestedList):
+    """Read lines list that preserves full line dicts while clipping long text on display."""
+
+    __slots__ = ()
+
+    def __getitem__(self, index):
+        value = super().__getitem__(index)
+        if isinstance(index, slice):
+            return _ReadLineList(value)
+        return value
+
+    @recursive_repr("[...]")
+    def __repr__(self) -> str:
+        shown = [_clip_read_line(item) for item in list.__getitem__(self, slice(_READ_LINE_SHOW))]
+        if len(shown) < len(self):
+            return f"(showing {len(shown)} of {len(self)} retained lines) " + repr(shown)
+        return repr(shown)
+
+    __str__ = __repr__
+
+
+def _upgrade_read_lines(lines: Any) -> _ReadLineList:
+    if type(lines) is _ReadLineList:
+        return lines
+    if type(lines) is _NestedList:
+        lines.__class__ = _ReadLineList
+    else:
+        lines = _ReadLineList(_wrap_nested(lines) if type(lines) is list else lines)
+    for index, item in enumerate(lines):
+        if type(item) is _NestedResult:
+            item.__class__ = _ReadLine
+        elif type(item) is dict:
+            lines[index] = _ReadLine(_wrap_nested(item))
+    return lines
+
+
 class _ReadResult(_ToolResult):
     __slots__ = ()
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if "lines" in self:
+            self._line_list()
+
+    def _line_list(self) -> _ReadLineList:
+        raw = dict.__getitem__(self, "lines")
+        upgraded = _upgrade_read_lines(raw)
+        if upgraded is not raw:
+            dict.__setitem__(self, "lines", upgraded)
+        return upgraded
+
+    def __getitem__(self, key: Any) -> Any:
+        # Restored snapshots may hold plain lists or _NestedList; upgrade on access.
+        if key == "lines":
+            return self._line_list()
+        return super().__getitem__(key)
 
     @property
     def text(self) -> str:
@@ -149,6 +220,8 @@ class _ReadResult(_ToolResult):
         out += [f"{line['number']}: {_clip_line(line['text'])}" for line in lines]
         if lines and lines[-1]["number"] < total:
             out.append(f"── more below: offset={lines[-1]['number'] + 1} ──")
+        elif lines or total == 0:
+            out.append(f"── end of file ({total} lines) ──")
         return "\n".join(out)
 
 
@@ -442,8 +515,9 @@ async def _read_impl(payload: dict[str, Any]) -> _ReadResult:
             raise ToolCallError("read", f"Failed to read {target} as UTF-8: {exc}") from None
         if offset > max(total, 1):
             raise ToolCallError("read", f"offset {offset} is out of range for {target} ({total} lines)")
-        return _ReadResult(path=str(target), offset=offset, lines=_wrap_nested(lines), totalLines=total,
-                           truncated=offset - 1 + len(lines) < total)
+        return _ReadResult(path=str(target), offset=offset,
+                           lines=_ReadLineList(_ReadLine(row) for row in lines),
+                           totalLines=total, truncated=offset - 1 + len(lines) < total)
 
     return await asyncio.to_thread(_load)
 

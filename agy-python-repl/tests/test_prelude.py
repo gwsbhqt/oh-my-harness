@@ -268,3 +268,56 @@ class KernelPreludeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await second.run_code('import json\njson.loads("42")'))["result"], "42")
         self.assertEqual(set((await second.kernel_state("vars"))["names"]), {"Path", "rows"})
         self.assertEqual(self.saved_names(), {"Path", "rows"})
+
+    async def test_preview_respects_default_utf8_byte_budget_and_read_lines_without_running_hooks(self) -> None:
+        (self.workspace / "长中文.txt").write_text("甲" * 9005 + "\n短行\n", encoding="utf-8")
+        manager = self.new_manager()
+        result = await manager.run_code(
+            'page = await read("长中文.txt")\n'
+            'p_row = repl.preview(page.lines[0])\n'
+            'p_slice = repl.preview(page.lines[:1])\n'
+            'p_all = repl.preview(page.lines)\n'
+            'p_mix = repl.preview("甲\\\\\\"乙\\n" * 1200)\n'
+            'p_cjk_short = repl.preview("甲" * 3000)\n'
+            'p_custom = repl.preview("a" * 5000, chars=4500)\n'
+            'class EvilLines(type(page.lines)):\n'
+            '    __repr__ = __len__ = __iter__ = __getitem__ = lambda *a: (_ for _ in ()).throw(AssertionError("hook ran"))\n'
+            'class EvilLine(type(page.lines[0])):\n'
+            '    __repr__ = __len__ = __iter__ = items = lambda *a: (_ for _ in ()).throw(AssertionError("hook ran"))\n'
+            'p_evil = (repl.preview(EvilLines([]))["unsupported"], repl.preview(EvilLine())["unsupported"])\n'
+            'from agy_python_repl.bootstrap import _bound_preview_bytes, _preview_wire_bytes, _DEFAULT_PREVIEW_MAX_BYTES\n'
+            'base = {"text": "abcdefghij" * 20, "truncated": False, "unsupported": False, "reasons": [], "type": "str", '
+            '"budget": {"chars": 4000, "items": 20, "depth": 8}, "scope": "in_memory_value", '
+            '"upstream_completeness": "not_checked", "note": "n"}\n'
+            'hdr_bytes = _preview_wire_bytes(_bound_preview_bytes({**base, "truncated": True, "reasons": ["bytes_limit"], "text": ""}, max_bytes=10_000)._render())\n'
+            'b1 = _bound_preview_bytes(dict(base), max_bytes=hdr_bytes + 1)\n'
+            'b2 = _bound_preview_bytes(dict(base), max_bytes=hdr_bytes + 2)\n'
+            'b3 = _bound_preview_bytes(dict(base), max_bytes=hdr_bytes + 3)\n'
+            'b4 = _bound_preview_bytes(dict(base), max_bytes=hdr_bytes + 4)\n'
+            '(p_row["truncated"], p_slice["truncated"], "bytes_limit" in p_mix["reasons"], '
+            '_preview_wire_bytes(str(p_mix)) <= _DEFAULT_PREVIEW_MAX_BYTES, '
+            'p_cjk_short["truncated"], p_cjk_short["reasons"], '
+            'p_all["unsupported"], len(p_custom["text"]), p_custom["budget"], p_evil, '
+            'await repl.size(page.lines), await repl.size(page.lines[0]), '
+            '(b1["text"], _preview_wire_bytes(str(b1)) <= hdr_bytes + 1, '
+            'b2["text"], _preview_wire_bytes(str(b2)) <= hdr_bytes + 2, '
+            'b3["text"], _preview_wire_bytes(str(b3)) <= hdr_bytes + 3, '
+            'b4["text"], _preview_wire_bytes(str(b4)) <= hdr_bytes + 4))',
+            cwd=self.workspace,
+        )
+        self.assertEqual(result["status"], "ok", result)
+        expected = (
+            "(True, True, True, True, True, ['bytes_limit'], False, 4500, "
+            "{'chars': 4500, 'items': 20, 'depth': 8}, (True, True), "
+            "'_ReadLineList, len=2', '_ReadLine, len=2', "
+            "('', True, '', True, '…', True, 'a…', True))"
+        )
+        self.assertEqual(result["result"], expected)
+        # Saved metadata (including budget) survives snapshot reload cleanly.
+        await manager.shutdown_all()
+        reloaded = await self.new_manager().run_code(
+            "(p_cjk_short['budget'], p_cjk_short['truncated'], p_cjk_short['reasons'])",
+            cwd=self.workspace,
+        )
+        self.assertEqual(reloaded["status"], "ok", reloaded)
+        self.assertEqual(reloaded["result"], "({'chars': 4000, 'items': 20, 'depth': 8}, True, ['bytes_limit'])")

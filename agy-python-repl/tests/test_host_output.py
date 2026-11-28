@@ -442,3 +442,49 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
         text = render_run_code({"status": "ok", "truncated": True, "overflow_index": indexed})
         for name in indexed["files"]:
             self.assertIn(str(Path(indexed["directory"]) / name), text)
+
+    async def test_read_windows_with_long_cjk_line_slices_preview_and_eof_over_stdio(self) -> None:
+        async with self.server() as (root, client):
+            sample = root / "cjk300.txt"
+            long_line = "甲" * 9005
+            lines = [long_line] + [f"line-{i:04d}: sample-record-payload-0123456789abcdef" for i in range(2, 352)]
+            sample.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+            # 1) Full 300-line read spills its clipped view so the user can read back the whole window.
+            page_payload, page_text = await self.cell(client, "r = await read('cjk300.txt', offset=1, limit=300)\nr")
+            capture, = map(Path, page_payload["overflow_files"])
+            captured_view = capture.read_text(encoding="utf-8")
+            self.assertIn("300: line-0300:", captured_view)
+            self.assertIn("── more below: offset=301 ──", page_text)
+            overflow_count_before = len(list((root / "data" / "overflow").rglob("*")))
+
+            # 2) r.lines[0] and r.lines[:1] stay compact using _clip_line and cause zero new disk overflow.
+            for expr in ("r.lines[0]", "r.lines[:1]"):
+                slice_payload, slice_text = await self.cell(client, expr)
+                self.assertNotIn("truncated", slice_payload)
+                self.assertNotIn("overflow_files", slice_payload)
+                self.assertIn("… (9005 chars)", slice_text)
+                self.assertLess(len(slice_text.encode("utf-8")), 2048)
+
+            # 3) repl.preview on r.lines[0], r.lines[:1], r.lines and escaped mixed CJK stays inline without spilling.
+            for expr in (
+                "repl.preview(r.lines[0])",
+                "repl.preview(r.lines[:1])",
+                "repl.preview(r.lines)",
+                "repl.preview('甲\\\\\"乙\\n' * 1200)",
+            ):
+                prev_payload, prev_text = await self.cell(client, expr)
+                self.assertNotIn("truncated", prev_payload)
+                self.assertNotIn("overflow_files", prev_payload)
+                self.assertNotIn("<unsupported", prev_text)
+                self.assertLess(len((_PRELOADED_HEADER + prev_text.encode("utf-8"))), 8 * 1024)
+            self.assertEqual(len(list((root / "data" / "overflow").rglob("*"))), overflow_count_before)
+
+            # 4) Next page reaching EOF clearly announces end of file and leaves saved lines intact.
+            eof_payload, eof_text = await self.cell(client, "await read('cjk300.txt', offset=301, limit=300)")
+            self.assertIn("── end of file (351 lines) ──", eof_text)
+            self.assertNotIn("more below", eof_text)
+            self.assertEqual(
+                (await self.cell(client, "(len(r.lines[0].text), await repl.size(r.lines), await repl.size(r.lines[0]))"))[1],
+                "(9005, '_ReadLineList, len=300', '_ReadLine, len=2')",
+            )
