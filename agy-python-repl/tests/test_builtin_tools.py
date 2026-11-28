@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import os
 import shutil
 import tempfile
@@ -10,7 +12,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from agy_python_repl.builtin_tools import ToolCallError, create_builtin_tools
+from agy_python_repl.builtin_tools import (
+    _BASH_MAX_BYTES,
+    ToolCallError,
+    create_builtin_tools,
+    require_complete_stream,
+)
 from agy_python_repl.manager import KernelManager
 
 
@@ -625,3 +632,168 @@ await bash("[[ -n $BASH_VERSION ]] || exit 3; pwd; cat; printf err >&2; exit 7",
         self.assertEqual(result.stderr.text, "ready")
         self.assertNotIn("spillPath", result.stderr)
         self.assertEqual(Path(result.stdout.spillPath).read_bytes(), payload)
+
+    async def test_require_complete_reads_large_json_spill_and_verifies_view_in_kernel(self) -> None:
+        manager = self.new_manager()
+        script = (
+            "import json\n"
+            "items = [{'id': i, 'status': 'ok', 'pad': 'x' * 200} for i in range(19826)]\n"
+            "items.append({'id': 19826, 'status': 'failed', 'error': 'boom'})\n"
+            "print(json.dumps(items))\n"
+        )
+        (self.workspace / "gen_json.py").write_text(script, encoding="utf-8")
+
+        res = await manager.run_code(
+            """
+import ast, json
+r = await bash("python3 gen_json.py")
+full_text = await repl.require_complete(r)
+rows = json.loads(full_text)
+short_ok = await repl.require_complete(await bash("printf ok"))
+(
+    r.stdout.truncated,
+    r.stdout.keptBytes,
+    r.stdout.totalBytes,
+    len(r.stdout.spillSha256),
+    r.stdout.spillPath,
+    str(r),
+    len(rows),
+    rows[-1],
+    short_ok,
+)
+""",
+            cwd=self.workspace,
+        )
+        self.assertEqual(res["status"], "ok", res)
+        import ast
+
+        truncated, kept_bytes, total_bytes, sha_len, spill_path, view, count, last_row, short_ok = ast.literal_eval(
+            res["result"]
+        )
+        self.assertTrue(truncated)
+        self.assertEqual(kept_bytes, _BASH_MAX_BYTES)
+        self.assertGreater(total_bytes, _BASH_MAX_BYTES)
+        self.assertEqual(sha_len, 64)
+        self.assertIn(f"in-memory text holds prefix {kept_bytes} of {total_bytes} bytes", view)
+        self.assertEqual(view.count(spill_path), 1)
+        self.assertIn("await repl.require_complete(r)", view)
+        self.assertLess(len(view.encode("utf-8")), 1500)
+        self.assertIn("prefix characters in r.stdout.text", view)
+        self.assertEqual(count, 19827)
+        self.assertEqual(last_row, {"id": 19826, "status": "failed", "error": "boom"})
+        self.assertEqual(short_ok, "ok")
+
+    async def test_require_complete_recovers_split_multibyte_utf8_across_cut_boundary(self) -> None:
+        bash = create_builtin_tools(capture_dir=self.data / "captures")["bash"]
+        expected = ("a" * (_BASH_MAX_BYTES - 1)) + "中文测试边界\n"
+        payload = expected.encode("utf-8")
+        (self.workspace / "utf8_split.bin").write_bytes(payload)
+
+        result = await bash("cat utf8_split.bin", workdir=self.workspace)
+        self.assertTrue(result.stdout.truncated)
+        self.assertIn("\ufffd", result.stdout.text)
+
+        complete = await require_complete_stream(result)
+        self.assertEqual(complete, expected)
+        self.assertNotIn("\ufffd", complete)
+
+    async def test_require_complete_supports_large_stderr(self) -> None:
+        bash = create_builtin_tools(capture_dir=self.data / "captures")["bash"]
+        expected_err = ("ERR:" * 1_100_000) + "tail-err\n"
+        (self.workspace / "err.txt").write_text(expected_err, encoding="utf-8")
+
+        result = await bash("cat err.txt >&2", workdir=self.workspace)
+        self.assertTrue(result.stderr.truncated)
+        self.assertFalse(result.stdout.truncated)
+        self.assertEqual(await require_complete_stream(result, "stdout"), "")
+        self.assertEqual(await require_complete_stream(result, "stderr"), expected_err)
+
+    async def test_require_complete_exit_timeout_and_signal_checks(self) -> None:
+        bash = create_builtin_tools(capture_dir=self.data / "captures")["bash"]
+        large_err = ("x" * (_BASH_MAX_BYTES + 200)) + "end\n"
+        (self.workspace / "fail.txt").write_text(large_err, encoding="utf-8")
+
+        failed = await bash("cat fail.txt; printf oops >&2; exit 7", workdir=self.workspace)
+        with self.assertRaisesRegex(ValueError, "exitCode=7"):
+            await require_complete_stream(failed)
+        self.assertEqual(await require_complete_stream(failed, check_exit=False), large_err)
+        self.assertEqual(await require_complete_stream(failed, "stderr", check_exit=False), "oops")
+
+        timed_out = await bash("printf partial; sleep 5", workdir=self.workspace, timeoutMs=300)
+        with self.assertRaisesRegex(ValueError, "timed out"):
+            await require_complete_stream(timed_out, check_exit=False)
+
+        signaled = await bash("kill -9 $$", workdir=self.workspace)
+        with self.assertRaisesRegex(ValueError, "signal"):
+            await require_complete_stream(signaled, check_exit=False)
+
+        with self.assertRaisesRegex(ValueError, "stream must be"):
+            await require_complete_stream(failed, "stdin")  # type: ignore[arg-type]
+        with self.assertRaisesRegex(ValueError, "foreground"):
+            await require_complete_stream({"kind": "background"})
+
+    async def test_require_complete_rejects_corrupted_truncated_or_missing_spill(self) -> None:
+        bash = create_builtin_tools(capture_dir=self.data / "captures")["bash"]
+        payload = b"y" * (_BASH_MAX_BYTES + 128)
+        (self.workspace / "big.bin").write_bytes(payload)
+
+        no_capture_bash = create_builtin_tools(capture_dir=None)["bash"]
+        no_cap = await no_capture_bash("cat big.bin", workdir=self.workspace)
+        self.assertEqual(no_cap.stdout.totalBytes, len(payload))
+        self.assertEqual(no_cap.stdout.keptBytes, _BASH_MAX_BYTES)
+        with self.assertRaisesRegex(ValueError, "no capture directory"):
+            await require_complete_stream(no_cap)
+
+        result = await bash("cat big.bin", workdir=self.workspace)
+        spill = Path(result.stdout.spillPath)
+        self.assertEqual(result.stdout.spillSha256, hashlib.sha256(payload).hexdigest())
+
+        # Same-size byte flip fails checksum check.
+        tampered = bytearray(payload)
+        tampered[-1] = ord("Z")
+        spill.write_bytes(bytes(tampered))
+        with self.assertRaisesRegex(ValueError, f"checksum mismatch.*{spill.name}"):
+            await require_complete_stream(result)
+
+        # Truncated spill fails size check.
+        spill.write_bytes(payload[:-10])
+        with self.assertRaisesRegex(ValueError, f"size mismatch.*{spill.name}"):
+            await require_complete_stream(result)
+
+        # Missing spill raises clear read error.
+        spill.unlink()
+        with self.assertRaisesRegex(ValueError, f"could not read.*{spill.name}"):
+            await require_complete_stream(result)
+
+    async def test_require_complete_legacy_snapshot_compatibility(self) -> None:
+        legacy_ok = {
+            "kind": "foreground",
+            "exitCode": 0,
+            "signal": None,
+            "timedOut": False,
+            "stdout": {"text": "legacy-ok\n", "truncated": False},
+            "stderr": {"text": "", "truncated": False},
+        }
+        self.assertEqual(await require_complete_stream(legacy_ok), "legacy-ok\n")
+
+        legacy_spill = self.data / "legacy.bin"
+        legacy_spill.parent.mkdir(parents=True, exist_ok=True)
+        legacy_spill.write_bytes(b"legacy-data")
+        legacy_truncated = {
+            "kind": "foreground",
+            "exitCode": 0,
+            "signal": None,
+            "timedOut": False,
+            "stdout": {
+                "text": "legacy-head",
+                "truncated": True,
+                "spillPath": str(legacy_spill),
+            },
+            "stderr": {"text": "", "truncated": False},
+        }
+        with self.assertRaisesRegex(ValueError, rf"without integrity metadata.*existing unverified capture is at .*{legacy_spill.name}"):
+            await require_complete_stream(legacy_truncated)
+
+        legacy_spill.unlink()
+        with self.assertRaisesRegex(ValueError, rf"without integrity metadata.*referenced capture .*{legacy_spill.name} is missing"):
+            await require_complete_stream(legacy_truncated)

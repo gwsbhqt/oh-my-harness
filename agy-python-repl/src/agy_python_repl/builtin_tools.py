@@ -7,6 +7,7 @@ import base64
 import copyreg
 import fcntl
 import fnmatch
+import hashlib
 import json
 import math
 import os
@@ -180,16 +181,29 @@ class _BashResult(_ToolResult):
         notices: list[str] = []
         for label in ("stdout", "stderr"):
             stream = self.get(label)
-            if isinstance(stream, dict):
-                if stream["truncated"]:
-                    detail = (f"full output: {stream['spillPath']}" if stream.get("spillPath") else
-                              f"full output unavailable: {stream.get('spillError', 'no capture was recorded')}")
-                    notices.append(f"[{label} truncated at {_BASH_MAX_BYTES} bytes; {detail}]")
-                text = stream["text"]
-                if text:
-                    body.extend([f"[{label}]", text[:4000].removesuffix("\n")])
-                    if len(text) > 4000:
-                        body.append(f"[… {len(text) - 4000} more characters in r.{label}.text]")
+            if not isinstance(stream, dict):
+                continue
+            truncated = stream["truncated"]
+            limit = _LINE_SHOW if truncated else 4000
+            if truncated:
+                kept = stream.get("keptBytes", _BASH_MAX_BYTES)
+                total = stream.get("totalBytes")
+                prefix = (f"in-memory text holds prefix {kept} of {total} bytes" if isinstance(total, int)
+                          else f"in-memory text holds prefix capped at {_BASH_MAX_BYTES} bytes")
+                capture = stream.get("spillPath")
+                detail = (f"capture: {capture}" if capture else
+                          f"full output unavailable: {stream.get('spillError', 'no capture was recorded')}")
+                notices.append(f"[{label} truncated · {prefix} · {detail}]")
+                if capture and stream.get("spillSha256") and not (self.get("timedOut") or self.get("signal")):
+                    stream_arg = "" if label == "stdout" else ', "stderr"'
+                    exit_arg = ", check_exit=False" if self["exitCode"] else ""
+                    notices.append(f"Read complete {label} with await repl.require_complete(r{stream_arg}{exit_arg})")
+            text = stream["text"]
+            if text:
+                body.extend([f"[{label}]", text[:limit].removesuffix("\n")])
+                if len(text) > limit:
+                    unit = "prefix characters" if truncated else "characters"
+                    body.append(f"[… {len(text) - limit} more {unit} in r.{label}.text]")
         if not body and not notices:
             body.append("(no output on stdout or stderr)")
         return "\n".join([f"── bash · {' · '.join(status)} (view of a dict) ──", *notices, *body])
@@ -597,14 +611,23 @@ async def _bash_stream(source: BinaryIO, label: str, capture_dir: Path | None) -
     source.seek(0)
     first = source.read(_BASH_MAX_BYTES + 1)
     truncated = len(first) > _BASH_MAX_BYTES
-    result = _NestedResult(text=first[:_BASH_MAX_BYTES].decode("utf-8", errors="replace"), truncated=truncated)
+    kept_bytes = min(len(first), _BASH_MAX_BYTES)
+    result = _NestedResult(
+        text=first[:_BASH_MAX_BYTES].decode("utf-8", errors="replace"),
+        truncated=truncated,
+        keptBytes=kept_bytes,
+    )
     if not truncated:
+        result["totalBytes"] = len(first)
         return result
     if capture_dir is None:
+        result["totalBytes"] = source.seek(0, os.SEEK_END)
         result["spillError"] = "no capture directory was configured"
         return result
 
     target = None
+    digest = hashlib.sha256()
+    total_bytes = 0
     try:
         capture_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(mode="wb", dir=capture_dir, prefix=f"bash-{label}-",
@@ -613,13 +636,18 @@ async def _bash_stream(source: BinaryIO, label: str, capture_dir: Path | None) -
             chunk = first
             while chunk:
                 sink.write(chunk)
+                digest.update(chunk)
+                total_bytes += len(chunk)
                 # A large capture must let other foreground commands time out or be cancelled.
                 await asyncio.sleep(0)
                 chunk = source.read(256 * 1024)
     except OSError as exc:
+        result["totalBytes"] = source.seek(0, os.SEEK_END)
         result["spillError"] = f"could not save full {label} in {capture_dir}: {exc}"
     else:
+        result["totalBytes"] = total_bytes
         result["spillPath"] = str(target)
+        result["spillSha256"] = digest.hexdigest()
     finally:
         if target is not None and "spillPath" not in result:
             try:
@@ -628,6 +656,103 @@ async def _bash_stream(source: BinaryIO, label: str, capture_dir: Path | None) -
                 reason = result.get("spillError", "capture cancelled")
                 result["spillError"] = f"{reason}; could not remove partial file {target}: {cleanup_error}"
     return result
+
+
+def _read_verified_spill(
+    spill_path: str,
+    stream: str,
+    expected_total: int,
+    expected_sha: str,
+    expected_kept: int | None,
+    expected_prefix: str,
+) -> str:
+    path = Path(spill_path)
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise ValueError(f"could not read full {stream} capture at {spill_path}: {exc}") from exc
+    if len(raw) != expected_total:
+        raise ValueError(
+            f"capture size mismatch for {spill_path}: expected {expected_total} bytes, got {len(raw)} bytes"
+        )
+    actual_sha = hashlib.sha256(raw).hexdigest()
+    if actual_sha != expected_sha:
+        raise ValueError(
+            f"capture checksum mismatch for {spill_path}: expected {expected_sha}, got {actual_sha}"
+        )
+    if type(expected_kept) is int and raw[:expected_kept].decode("utf-8", errors="replace") != expected_prefix:
+        raise ValueError(
+            f"capture prefix mismatch for {spill_path}: file head does not match in-memory {stream}.text"
+        )
+    return raw.decode("utf-8", errors="replace")
+
+
+async def require_complete_stream(receipt: Any, stream: str = "stdout", *, check_exit: bool = True) -> str:
+    """Return the complete UTF-8 output for ``receipt[stream]``, verifying completeness and capture integrity."""
+    if stream not in ("stdout", "stderr"):
+        raise ValueError(f"stream must be 'stdout' or 'stderr', got {stream!r}")
+    if not isinstance(receipt, dict):
+        raise ValueError(f"receipt must be a bash result dict, got {type(receipt).__name__}")
+    if receipt.get("kind") != "foreground":
+        raise ValueError(f"command did not complete as a foreground run (kind={receipt.get('kind')!r})")
+    if receipt.get("timedOut"):
+        raise ValueError(f"command timed out after {receipt.get('timeoutMs')}ms; output may be incomplete")
+    if receipt.get("signal"):
+        raise ValueError(f"command exited with signal {receipt.get('signal')}; output may be incomplete")
+    if receipt.get("stopped") or receipt.get("aborted"):
+        raise ValueError("command was stopped or aborted; output may be incomplete")
+    exit_code = receipt.get("exitCode")
+    if type(exit_code) is not int:
+        raise ValueError(f"command has invalid exitCode {exit_code!r}; output completeness cannot be verified")
+    if check_exit and exit_code != 0:
+        raise ValueError(
+            f"command exited with exitCode={exit_code}; inspect r.stderr or pass check_exit=False if non-zero exit is expected"
+        )
+
+    output = receipt.get(stream)
+    if not isinstance(output, dict) or not isinstance(output.get("text"), str):
+        raise ValueError(f"receipt[{stream!r}] is missing or has no string 'text'")
+    truncated = output.get("truncated")
+    if type(truncated) is not bool:
+        raise ValueError(f"receipt[{stream!r}]['truncated'] must be a bool, got {truncated!r}")
+
+    if not truncated:
+        total_bytes = output.get("totalBytes")
+        kept_bytes = output.get("keptBytes")
+        if total_bytes is not None and kept_bytes is not None and total_bytes != kept_bytes:
+            raise ValueError(
+                f"receipt[{stream!r}] claims truncated=False but totalBytes={total_bytes} != keptBytes={kept_bytes}"
+            )
+        return output["text"]
+
+    spill_path = output.get("spillPath")
+    if not isinstance(spill_path, str) or not spill_path:
+        detail = output.get("spillError") or "no spillPath was recorded"
+        raise ValueError(f"{stream} was truncated and cannot be verified complete ({detail})")
+
+    expected_total = output.get("totalBytes")
+    expected_sha = output.get("spillSha256")
+    expected_kept = output.get("keptBytes")
+    if type(expected_total) is not int or not isinstance(expected_sha, str) or not expected_sha:
+        location = (
+            f"existing unverified capture is at {spill_path}"
+            if Path(spill_path).is_file()
+            else f"referenced capture {spill_path} is missing"
+        )
+        raise ValueError(
+            f"{stream} was truncated without integrity metadata (totalBytes/spillSha256), "
+            f"so completeness cannot be verified; {location}"
+        )
+
+    return await asyncio.to_thread(
+        _read_verified_spill,
+        spill_path,
+        stream,
+        expected_total,
+        expected_sha,
+        expected_kept,
+        output["text"],
+    )
 
 
 async def _bash_impl(payload: dict[str, Any], *, capture_dir: Path | None = None) -> _BashResult:

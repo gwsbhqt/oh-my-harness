@@ -17,7 +17,7 @@ from python_repl_core.preview import preview as _preview
 from python_repl_core.skills_runtime import _SkillsNamespace, install_skills_import_guard
 
 from agy_python_repl.builtin_tools import (
-    BUILTIN_TOOL_NAMES, _NestedResult, _SearchList, _ToolResult, create_builtin_tools,
+    BUILTIN_TOOL_NAMES, _NestedResult, _SearchList, _ToolResult, create_builtin_tools, require_complete_stream,
 )
 
 SKILL_RETRY_MIME = "application/vnd.agy-python-repl.skill-retry+json"
@@ -205,6 +205,10 @@ class _ReplHelper:
     def preview(self, value: Any, *, chars: int = 4000, items: int = 20, depth: int = 8) -> dict[str, Any]:
         return _PreviewResult(_preview(value, chars=chars, items=items, depth=depth,
                                        _list_view=(_SearchList, _SearchList._incomplete), _dict_type=_NestedResult))
+
+    async def require_complete(self, receipt: Any, stream: str = "stdout", *, check_exit: bool = True) -> str:
+        """Return verified complete output for a bash receipt stream, reading verified spill captures when truncated."""
+        return await require_complete_stream(receipt, stream, check_exit=check_exit)
 
     async def helpers(self, query: str = "") -> list[dict[str, str]]:
         """List user functions and classes by name. Start the query with _ to include private helpers."""
