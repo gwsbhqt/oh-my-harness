@@ -44,6 +44,87 @@ class SnapshotReferenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("snapshot_error", result)
         return result
 
+    @unittest.skipUnless(sys.implementation.name == "cpython" and sys.version_info[:2] == (3, 14),
+                         "requires CPython 3.14 deferred annotations")
+    async def test_deferred_annotations_survive_copy_and_independent_kernel(self) -> None:
+        async with stdio_client(self.server) as streams, ClientSession(*streams) as client:
+            await client.initialize()
+
+            async def cell(code):
+                reply = await client.call_tool("run_code", {"code": dedent(code)})
+                result = reply.structuredContent
+                self.assertEqual(result["status"], "ok", result.get("error"))
+                self.assertFalse(result.get("snapshot_skipped_count"), result)
+                return result
+
+            first = await cell("""\
+                import os
+                from functools import wraps
+                from typing import TYPE_CHECKING
+                if TYPE_CHECKING:
+                    from collections.abc import Sequence
+
+                def fn_tc(x: Sequence[str]) -> int:
+                    return len(x)
+
+                def report_calls(fn):
+                    @wraps(fn)
+                    def tracked(*args, **kwargs):
+                        return fn(*args, **kwargs)
+                    return tracked
+
+                @report_calls
+                @report_calls
+                def count_orders(x: Sequence[str]) -> int:
+                    return len(x)
+
+                first_pid = os.getpid()
+                fn_tc.original_hook = fn_tc.__annotate__
+                fn_tc([1, 2, 3])
+            """)
+            self.assertEqual(first["result"], "3")
+            await cell("""\
+                receipt = await repl.save_copy('count_orders', 'fn_tc')
+                assert receipt['saved'] == ['count_orders', 'fn_tc'] and not receipt['skipped'], receipt
+                assert fn_tc.__annotate__ is fn_tc.original_hook
+                try:
+                    fn_tc.__annotations__
+                except NameError as exc:
+                    assert exc.name == 'Sequence'
+                else:
+                    raise AssertionError('original function lost its deferred annotations')
+                assert fn_tc([1, 2, 3]) == 3
+            """)
+
+        restored = await self.cell_in_new_server(dedent("""\
+            assert os.getpid() != first_pid
+            detached = await repl.read_copy(receipt['copy_id'])
+            assert not detached['failed'], detached['failed']
+            copied = detached['values']
+            for name, live in [('fn_tc', fn_tc), ('count_orders', count_orders)]:
+                assert live([1, 2, 3]) == copied[name]([1, 2, 3]) == 3
+                for candidate in (live, copied[name]):
+                    try:
+                        candidate.__annotations__
+                    except NameError as exc:
+                        assert exc.name == 'Sequence'
+                    else:
+                        raise AssertionError('missing annotation evaluated successfully')
+                assert copied[name].__globals__ is copied[name].__annotate__.__globals__
+            assert count_orders.__annotate__ is count_orders.__wrapped__.__wrapped__.__annotate__
+            assert copied['count_orders'].__annotate__ is copied['count_orders'].__wrapped__.__wrapped__.__annotate__
+            from collections.abc import Sequence
+            for name in copied:
+                assert 'Sequence' not in copied[name].__globals__
+                copied[name].__globals__['Sequence'] = Sequence
+                assert copied[name].__annotations__ == {'x': Sequence[str], 'return': int}
+            assert fn_tc.__annotations__ == count_orders.__annotations__ == {'x': Sequence[str], 'return': int}
+            fn_tc([1, 2, 3])
+        """))
+        self.assertFalse(restored["restored"]["failed"], restored["restored"])
+        self.assertIn("fn_tc", restored["restored"]["restored_names"])
+        self.assertEqual(restored["result"], "3")
+
     async def test_shared_list_and_underscore_name_survive_server_restart(self) -> None:
         first = await self.cell_in_new_server(
             "a = [1]\nb = a\nholder = {'item': a}\n_ordinary = 37\n"

@@ -8,6 +8,7 @@ from itertools import chain
 from pathlib import Path
 from typing import Any
 
+from . import snapshot_annotations
 from .snapshot_errors import snapshot_error_reader
 from .snapshot_resources import dimension_type, save_with_dimensions, snapshot_resource_reader
 
@@ -204,12 +205,17 @@ class _SharedRoot:
         self.confirmed = confirmed
 
 
+def _save_root_value(pickler, root):
+    with snapshot_annotations.function_writer(pickler):
+        save_with_dimensions(pickler, root.value, root.dimension_cls)
+
+
 def _save_shared_root(pickler, root):
     # Each record includes its own ordinary value, so it can load even if a
     # different record containing the same object was skipped or fails to load.
     # The pickle memo encodes repeat visits (including cycles) within a record.
     if root.references is None:
-        save_with_dimensions(pickler, root.value, root.dimension_cls)
+        _save_root_value(pickler, root)
         return
     inline = None
 
@@ -233,7 +239,7 @@ def _save_shared_root(pickler, root):
         pickler.bin = True
     pickler.persistent_id = persistent_id
     try:
-        save_with_dimensions(pickler, root.value, root.dimension_cls)
+        _save_root_value(pickler, root)
     finally:
         pickler.persistent_id = previous
         pickler.bin = binary
@@ -298,7 +304,8 @@ class _SnapshotNames:
             return wrapper(value, self.references, self.dimension_cls)
         if name in self.for_pickle.custom_roots and value is not default:
             return wrapper(value, self.for_pickle, self.dimension_cls, confirmed=False)
-        if table or (self.dimension_cls is not None and value is not default and id(type(value)) not in _ATOMS):
+        if table or ((snapshot_annotations.SUPPORTED or self.dimension_cls is not None)
+                     and value is not default and id(type(value)) not in _ATOMS):
             return wrapper(value, None, self.dimension_cls, confirmed=False)
         return value
 
@@ -448,19 +455,24 @@ def install_snapshot_names(dill_impl: Any, *, legacy_underscore_aliases: bool) -
 
         return Unpickler
 
+    def revive_one(value, ns, backfill, memo):
+        if snapshot_annotations.SUPPORTED and id(value) not in memo and snapshot_annotations.compiler_annotations(value):
+            return snapshot_annotations.revive_function(original_revive, value, ns, backfill, memo)
+        return original_revive(value, ns, backfill, memo)
+
     def revive(value, ns, backfill=None, memo=None):
         # Prime rebuilds functions and some immutable containers. A shared
         # pickle object must also map to one rebound object across records.
         if memo is not None:
-            return original_revive(value, ns, backfill, memo)
+            return revive_one(value, ns, backfill, memo)
         state = _restoring.get()
         linked = state.by_root.get(id(value)) if state is not None else None
         if linked:
             memo = {i: state.revived[i] for i in linked if i in state.revived}
-            result = original_revive(value, ns, backfill, memo)
+            result = revive_one(value, ns, backfill, memo)
             state.revived.update((i, memo[i]) for i in linked if i in memo)
         else:
-            result = original_revive(value, ns, backfill)
+            result = revive_one(value, ns, backfill, {})
         if backfill and state is not None and state.legacy_names:
             # A function's saved globals must not introduce a second binding for an ambiguous legacy record.
             backfill[:] = [(name, dep) for name, dep in backfill if name not in state.legacy_names]

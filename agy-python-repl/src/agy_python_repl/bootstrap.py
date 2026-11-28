@@ -145,8 +145,8 @@ def _bound_preview_bytes(raw: dict[str, Any], *, max_bytes: int = _DEFAULT_PREVI
     return result
 
 
-class _ReadCopyResult(_ToolResult):
-    """Compact view for `repl.read_copy` without expanding stored values."""
+class _CopyResult(_ToolResult):
+    """Bound the names and reasons shown on recovery-copy receipts."""
 
     __slots__ = ()
     _MAX_NAMES = 12
@@ -160,7 +160,7 @@ class _ReadCopyResult(_ToolResult):
         return text if len(text) <= limit else f"{text[:limit - 1]}…"
 
     @classmethod
-    def _format_entries(cls, label: str, items: list[Any]) -> list[str]:
+    def _format_entries(cls, label: str, items: list[Any], *, binding: str = "c") -> list[str]:
         lines = [f"{label} ({len(items)}):"]
         for item in islice(items, cls._MAX_ISSUES):
             if isinstance(item, dict):
@@ -170,8 +170,40 @@ class _ReadCopyResult(_ToolResult):
             else:
                 lines.append(f"  - {cls._clip_text(item, cls._MAX_REASON_CHARS)}")
         if len(items) > cls._MAX_ISSUES:
-            lines.append(f"  … +{len(items) - cls._MAX_ISSUES} more in c[{label!r}]")
+            lines.append(f"  … +{len(items) - cls._MAX_ISSUES} more in {binding}[{label!r}]")
         return lines
+
+    @classmethod
+    def _name_sample(cls, names: list[str] | dict[str, Any]) -> str:
+        sample = ", ".join(cls._clip_text(name, cls._MAX_NAME_CHARS) for name in islice(names, cls._MAX_NAMES))
+        remaining = len(names) - cls._MAX_NAMES
+        return f"{sample} (+{remaining} more)" if remaining > 0 else sample
+
+
+class _SaveCopyResult(_CopyResult):
+    __slots__ = ()
+    _MAX_NAMES = 8
+    _MAX_ISSUES = 3
+    _MAX_REASON_CHARS = 120
+
+    def _render(self) -> str:
+        saved = self.get("saved")
+        skipped = self.get("skipped")
+        if not isinstance(saved, list) or not isinstance(skipped, list):
+            return "── save_copy · unavailable view ──"
+        copy_id = self.get("copy_id")
+        lines = [f"Copy ID: {self._clip_text(copy_id, self._MAX_NAME_CHARS)}" if copy_id else "No copy saved."]
+        if saved:
+            lines.append(f"Saved ({len(saved)}): {self._name_sample(saved)}")
+        if skipped:
+            lines.extend(self._format_entries("skipped", skipped, binding="record"))
+        return "\n".join(lines)
+
+
+class _ReadCopyResult(_CopyResult):
+    """Compact view for `repl.read_copy` without expanding stored values."""
+
+    __slots__ = ()
 
     def _unavailable_view(self) -> str:
         parts = []
@@ -191,7 +223,6 @@ class _ReadCopyResult(_ToolResult):
         if not isinstance(values, dict) or not isinstance(failed, list) or not isinstance(skipped, list):
             return self._unavailable_view()
         total_values = len(values)
-        sample_names = [self._clip_text(k, self._MAX_NAME_CHARS) for k in islice(values.keys(), self._MAX_NAMES)]
         header = (
             f"── read_copy · {total_values} values · {len(failed)} failed · "
             f"{len(skipped)} skipped (view of a dict) ──"
@@ -199,9 +230,7 @@ class _ReadCopyResult(_ToolResult):
         if total_values == 0:
             val_line = "values (0): (none)"
         else:
-            sample = ", ".join(sample_names)
-            extra = f" (+{total_values - self._MAX_NAMES} more)" if total_values > self._MAX_NAMES else ""
-            val_line = f'values ({total_values}): {sample}{extra}  [access via c["values"][name]]'
+            val_line = f'values ({total_values}): {self._name_sample(values)}  [access via c["values"][name]]'
         out = [header, val_line]
         if failed:
             out.extend(self._format_entries("failed", failed))
@@ -288,7 +317,7 @@ class _ReplHelper:
 
     async def save_copy(self, *names: str) -> dict:
         """Save named live values in a separate copy for this kernel. Functions can include dependencies."""
-        return recovery_copies.save(self._copy_session, names)
+        return _SaveCopyResult(recovery_copies.save(self._copy_session, names))
 
     async def list_copies(self) -> list[str]:
         """List the IDs of completed copies for this kernel."""
@@ -304,7 +333,7 @@ class _ReplHelper:
             value, chars=chars, items=items, depth=depth,
             _list_view=(_SearchList, _SearchList._incomplete),
             _list_types=(_ReadLineList, _NestedList, _VarList, _HelperList),
-            _dict_types=(_NestedResult, _ReadLine, _SearchMatch),
+            _dict_types=(_NestedResult, _ReadLine, _SearchMatch, _SaveCopyResult),
         )
         if chars <= _DEFAULT_PREVIEW_CHARS:
             return _bound_preview_bytes(raw)
@@ -360,7 +389,7 @@ class _ReplHelper:
             return f"{type_name}, len={list.__len__(value)}{suffix}"
         if cls is _ReadLineList or cls is _NestedList or cls is _VarList or cls is _HelperList:
             return f"{type_name}, len={list.__len__(value)}"
-        if cls is _NestedResult or cls is _ReadLine or cls is _SearchMatch:
+        if cls is _NestedResult or cls is _ReadLine or cls is _SearchMatch or cls is _SaveCopyResult:
             return f"{type_name}, len={dict.__len__(value)}"
         if any(cls is candidate for candidate in _SAFE_SIZED_EXACT):
             return f"{type_name}, len={len(value)}"

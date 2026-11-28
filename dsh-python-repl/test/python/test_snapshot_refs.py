@@ -52,6 +52,95 @@ class ByName(unittest.TestCase):
         self.assertEqual(restored.get("failed"), [], restored)
         return result, fresh
 
+    @unittest.skipUnless(sys.implementation.name == "cpython" and sys.version_info[:2] == (3, 14),
+                         "requires CPython 3.14 deferred annotations")
+    def test_deferred_annotations_keep_closures_dependencies_and_materialized_values(self):
+        import annotationlib
+        from python_repl_core.snapshot_names import read_snapshot_values
+
+        ns = {"__name__": "__main__"}
+        exec("""\
+orders = ['paper']
+def total(x: Sequence[str], default=orders, *, rows=orders):
+    return len(x) + len(default) + len(rows) + len(orders)
+alias = total
+total.original = total
+
+def first(items: Sequence[str]):
+    return second(items[1:]) if items else orders
+def second(items):
+    return first(items[1:]) if items else orders
+def remaining(items: Sequence[str]):
+    return remaining(items[1:]) if items else orders
+
+def make_pair(rows, label):
+    def left(items: label):
+        return right(items[1:]) if items else rows
+    def right(items: label):
+        return left(items[1:]) if items else rows
+    return left, right
+pair = make_pair(orders, str)
+
+evaluations = []
+def schema():
+    evaluations.append('evaluated')
+    return int
+def cached(x: schema()) -> int: return x
+annotations_dict = cached.__annotations__
+annotations_dict['x'] = str
+def lazy(x: schema()) -> int: return x
+def quoted(x: 'Sequence[str]'): return len(x)
+""", ns)
+        exec("from __future__ import annotations\ndef future(x: Sequence[str]): return len(x)", ns)
+        saved, fresh = self.roundtrip(ns)
+        self.assertFalse(saved["skipped"], saved)
+        with open(self.path, "rb") as stream:
+            copy, failed = read_snapshot_values(stream, saved["saved"])
+        self.assertFalse(failed)
+        self.assertEqual(ns["evaluations"], ["evaluated"])
+        for values in (fresh, copy):
+            with self.subTest(restored=values is fresh):
+                orders = values["orders"]
+                total = values["total"]
+                self.assertIs(total, values["alias"])
+                self.assertIs(total, total.original)
+                self.assertIs(total.__defaults__[0], orders)
+                self.assertIs(total.__kwdefaults__["rows"], orders)
+                self.assertIs(total.__globals__["orders"], orders)
+                self.assertEqual(total([1]), 4)
+                for name in ("first", "second", "remaining"):
+                    self.assertIs(values[name]([1, 2, 3]), orders)
+                for fn in values["pair"]:
+                    self.assertIs(fn([1, 2, 3]), orders)
+                    self.assertEqual(fn.__annotations__, {"items": str})
+                cached = values["cached"]
+                self.assertIs(cached.__annotations__, values["annotations_dict"])
+                self.assertIs(cached.__annotations__["x"], str)
+                self.assertEqual(values["evaluations"], ["evaluated"])
+                self.assertIs(values["lazy"].__annotations__["x"], int)
+                self.assertEqual(values["evaluations"], ["evaluated", "evaluated"])
+                self.assertEqual(values["future"].__annotations__, {"x": "Sequence[str]"})
+                self.assertEqual(values["quoted"].__annotations__, {"x": "Sequence[str]"})
+                self.assertEqual(annotationlib.get_annotations(cached, format=annotationlib.Format.STRING)["x"], "schema()")
+        self.assertEqual(ns["evaluations"], ["evaluated"])
+
+    @unittest.skipUnless(sys.implementation.name == "cpython" and sys.version_info[:2] == (3, 14),
+                         "requires CPython 3.14 deferred annotations")
+    def test_custom_wrapped_annotation_failure_is_not_replaced(self):
+        ns = {"__name__": "__main__"}
+        exec("""\
+from functools import wraps
+def original(x: Missing): return x
+@wraps(original)
+def tracked(x): return original(x)
+def custom(format): raise RuntimeError('schema service unavailable')
+tracked.__annotate__ = custom
+""", ns)
+        saved, fresh = self.roundtrip(ns)
+        self.assertEqual(saved["skipped"], [{"name": "tracked", "reason": "RuntimeError: schema service unavailable"}])
+        self.assertEqual(fresh["original"](42), 42)
+        self.assertIs(ns["tracked"].__annotate__, ns["custom"])
+
     def test_tool_error_uses_standard_pickle_outside_a_snapshot(self):
         error = ToolCallError("read", "fixture is unavailable")
         error._dsh_args = {"file_path": "fixture.txt"}

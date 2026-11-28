@@ -313,12 +313,14 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("restore_binding", text)
 
     @unittest.skipUnless(sys.version_info >= (3, 14), "deferred annotations require Python 3.14")
-    async def test_missing_type_in_snapshot_reports_a_recoverable_live_function(self) -> None:
+    async def test_custom_annotation_failure_reports_a_recoverable_live_function(self) -> None:
         async with self.server() as (_, client):
             cell, text = await self.cell(
                 client, 'from typing import TYPE_CHECKING\n'
                 'if TYPE_CHECKING:\n    from collections.abc import Sequence\n'
-                'def count_orders(orders: Sequence[str]): return len(orders)\n'
+                'def order_schema(format): return {"orders": Sequence[str]}\n'
+                'def count_orders(orders): return len(orders)\n'
+                'count_orders.__annotate__ = order_schema\n'
                 'count_orders(["paper", "card"])',
             )
             self.assertEqual(cell["result"], "2")
@@ -332,7 +334,8 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
             manifest = Path(cell["snapshot_manifest"])
             self.assertNotIn("count_orders", json.loads(manifest.read_text())["savedNames"])
 
-            more, text = await self.cell(client, 'def count_returns(rows: Sequence[str]): return len(rows)')
+            more, text = await self.cell(client, 'def count_returns(rows): return len(rows)\n'
+                                          'count_returns.__annotate__ = order_schema')
             self.assertEqual(more["snapshot_skipped_count"], 2)
             self.assertIn("count_returns", text)
             self.assertNotIn(reason, text)

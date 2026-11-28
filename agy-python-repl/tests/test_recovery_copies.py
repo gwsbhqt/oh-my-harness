@@ -101,6 +101,28 @@ class RecoveryCopies(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(checked["result"], repr(("24:第1条记录：甲乙", "1:更新项")))
 
+    async def test_save_copy_shows_its_id_and_partial_failure_without_expanding_long_names(self):
+        created = await self.cell(
+            "key = 'orders_' + '甲' * 4000\n"
+            "globals()[key] = [3, 5]\n"
+            "record = await repl.save_copy(key, 'missing_order')\nrecord"
+        )
+        self.assertNotIn("overflow_files", created)
+        self.assertLess(len(created["result"].encode()), 512)
+        self.assertIn("Saved (1): orders_", created["result"])
+        self.assertIn("missing_order", created["result"])
+        checked = await self.cell(
+            "assert isinstance(record, dict) and callable(record.values)\n"
+            "assert record['saved'] == [key] and record['skipped'][0]['name'] == 'missing_order'\n"
+            "assert not repl.preview(record)['unsupported'] and 'len=3' in await repl.size(record)\n"
+            "restored = await repl.read_copy(record['copy_id'])\n"
+            "assert restored['values'][key] == [3, 5]\n"
+            "print(record['copy_id'])\nprint(record['skipped'][0]['reason'])"
+        )
+        for detail in checked["stdout"].splitlines():
+            self.assertIn(detail, created["result"])
+        self.assertIn("No copy saved.", (await self.cell("await repl.save_copy('missing_order')"))["result"])
+
     async def test_read_copy_bounds_many_values_and_reports_failed_and_skipped_reasons(self):
         dep_dir = self.root / "ephemeral-dep"
         dep_dir.mkdir()
