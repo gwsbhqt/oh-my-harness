@@ -960,3 +960,118 @@ short_ok = await repl.require_complete(await bash("printf ok"))
         legacy_spill.unlink()
         with self.assertRaisesRegex(ValueError, rf"without integrity metadata.*referenced capture .*{legacy_spill.name} is missing"):
             await require_complete_stream(legacy_truncated)
+
+    async def test_grep_tail_match_previews_context_for_utf8_regex_literal_fallback_and_snapshots(self) -> None:
+        prefix = "甲" * 4000 + "abc" * 1500  # 8,500 chars; 16,500+ UTF-8 bytes before tail match
+        long_a = json.dumps({"head": prefix, "tail": "命中_中文异常_BOOM_1", "after": "z" * 400}, ensure_ascii=False)
+        long_b = json.dumps({"head": prefix, "tail": "命中_中文异常_BOOM_[2]"}, ensure_ascii=False)
+        catalog = self.workspace / "logs"
+        catalog.mkdir()
+        (catalog / "a.json").write_text(long_a + "\n", encoding="utf-8")
+        (catalog / "b.json").write_text(long_b + "\nshort ok 中文异常_BOOM_1\n", encoding="utf-8")
+
+        from agy_python_repl.builtin_tools import _LINE_SHOW, _NestedResult, _SearchMatch
+
+        edges = self.workspace / "edges"
+        edges.mkdir()
+        (edges / "short.txt").write_text("普通短行 合法中文_BOOM_1\n", encoding="utf-8")
+        (edges / "head.txt").write_text("中文异常_BOOM_1 " + "x" * 350 + "\n", encoding="utf-8")
+        (edges / "crlf.txt").write_bytes(("x" * 350 + "CRLF_中文异常_BOOM_1\r\n").encode("utf-8"))
+        cross_70 = "p" * 270 + "CROSS_HEAD_" + "m" * 48 + "_CROSS_TAIL" + "q" * 200
+        cross_350 = "h" * 200 + "WIDE_START_" + "w" * 339 + "t" * 200
+        (edges / "cross.txt").write_text(f"{cross_70}\n{cross_350}\n", encoding="utf-8")
+        nonutf8_file = edges / "nonutf8.bin"
+        nonutf8_file.write_bytes(b"hdr:" + b"\x80\x81" * 175 + "合法中文_BOOM_1\n".encode("utf-8"))
+
+        grep = create_builtin_tools()["grep"]
+        for rg_bin in dict.fromkeys([None, shutil.which("rg")]):
+            with patch("agy_python_repl.builtin_tools.shutil.which", return_value=rg_bin):
+                rx_res = await grep(r"中文异常_BOOM_(?:1|\[2\])", catalog)
+                lit_res = await grep("中文异常_BOOM_[2]", catalog, fixed_strings=True)
+
+                short_rows = [r for r in rx_res.matches if Path(r.path).name == "b.json" and r.lineNumber == 2]
+                long_a_rows = [r for r in rx_res.matches if Path(r.path).name == "a.json"]
+                self.assertEqual(len(short_rows), 1)
+                self.assertIs(type(short_rows[0]), _NestedResult)  # short lines stay lightweight
+                self.assertEqual(len(long_a_rows), 1)
+                self.assertIs(type(long_a_rows[0]), _SearchMatch)
+                self.assertIsNotNone(long_a_rows[0]._match_span)
+
+                for view in (str(rx_res), str(rx_res.matches[0]), str(rx_res.matches[:2])):
+                    self.assertIn("中文异常_BOOM", view)
+                    self.assertLess(len(view.encode("utf-8")), 1500)
+                self.assertIn("short ok 中文异常_BOOM_1", str(rx_res))  # short lines stay untouched
+
+                head_res = await grep("中文异常_BOOM_1", edges / "head.txt")
+                self.assertIs(type(head_res.matches[0]), _SearchMatch)
+                self.assertIsNone(head_res.matches[0]._match_span)  # head matches within _LINE_SHOW need no span
+
+                short_edge = await grep("合法中文_BOOM_1", edges / "short.txt")
+                self.assertIs(type(short_edge.matches[0]), _NestedResult)
+                self.assertEqual(set(dict(short_edge.matches[0])), {"path", "lineNumber", "line"})
+
+                crlf_res = await grep("CRLF_中文异常_BOOM_1", edges / "crlf.txt")
+                self.assertIn("CRLF_中文异常_BOOM_1", str(crlf_res.matches[0]))
+                self.assertNotIn("\r", str(crlf_res.matches[0]))
+                self.assertEqual(set(dict(crlf_res.matches[0])), {"path", "lineNumber", "line"})
+
+                cross_70_res = await grep(r"CROSS_HEAD_m+_CROSS_TAIL", edges / "cross.txt")
+                cross_350_res = await grep(r"WIDE_START_w+", edges / "cross.txt")
+                literal_eval = __import__("ast").literal_eval
+                cross_70_view = literal_eval(str(cross_70_res.matches[0]))["line"]
+                cross_350_view = literal_eval(str(cross_350_res.matches[0]))["line"]
+                cross_70_body = cross_70_view.rsplit(" (", 1)[0].strip("…")
+                cross_350_body = cross_350_view.rsplit(" (", 1)[0].strip("…")
+                self.assertIn("CROSS_HEAD_", cross_70_body)
+                self.assertIn("_CROSS_TAIL", cross_70_body)
+                self.assertLessEqual(len(cross_70_body), _LINE_SHOW)
+                self.assertIn("WIDE_START_", cross_350_body)
+                self.assertLessEqual(len(cross_350_body), _LINE_SHOW)
+
+                self.assertEqual(len(lit_res.matches), 1)
+                for view in (str(lit_res), str(lit_res.matches[0]), str(lit_res.matches[:1])):
+                    self.assertIn("中文异常_BOOM_[2]", view)
+
+                # Full original .line, dict structure, JSON serialization, and paths stay intact.
+                row_b = lit_res.matches[0]
+                self.assertEqual(row_b.line, long_b)
+                self.assertEqual(set(dict(row_b)), {"path", "lineNumber", "line"})
+                self.assertEqual(dict(row_b), {"path": row_b.path, "lineNumber": 1, "line": long_b})
+                self.assertEqual(json.loads(json.dumps(lit_res.matches[:1]))[0], row_b)
+                self.assertEqual(str(lit_res).count(str(catalog)), 1)
+
+                if rg_bin:  # rg emits {"bytes": ...} for raw non-UTF-8 lines
+                    bin_res = await grep("合法中文_BOOM_1", nonutf8_file)
+                    self.assertEqual(len(bin_res.matches), 1)
+                    self.assertIs(type(bin_res.matches[0]), _SearchMatch)
+                    self.assertEqual(set(dict(bin_res.matches[0])), {"path", "lineNumber", "line"})
+                    self.assertIn("合法中文_BOOM_1", str(bin_res.matches[0]))
+
+        # Saved new grep snapshots preserve _match_span and row identity; old _NestedResult rows fall back cleanly.
+        manager = self.new_manager()
+        await manager.run_code(
+            f"g = await grep('中文异常_BOOM_1\"', {str(catalog)!r})\n"
+            "row = g.matches[0]\n"
+            "from agy_python_repl.builtin_tools import _NestedResult\n"
+            "old_row = _NestedResult({'path': row.path, 'lineNumber': 1, 'line': row.line})\n"
+            "old_grep = dict.__new__(type(g))\n"
+            "dict.update(old_grep, {**dict(g), 'matches': [dict(row)]})\n",
+            cwd=self.workspace,
+        )
+        saved = await manager.kernel_state("snapshot")
+        self.assertEqual(saved["status"], "ok", saved)
+        await manager.shutdown_all()
+
+        reopened = self.new_manager()
+        check = await reopened.run_code(
+            "(row is g.matches[0], '中文异常_BOOM_1' in str(row), '中文异常_BOOM_1' in str(g), "
+            "'中文异常_BOOM_1' in str(g.matches[:1]), len(row.line) == len((await read(row.path)).lines[0].text), "
+            "await repl.size(row), repl.preview(row)['unsupported'], "
+            "'…' in str(old_grep), '…' in str(old_grep.matches[:1]), len(old_row.line))",
+            cwd=self.workspace,
+        )
+        self.assertEqual(check["status"], "ok", check)
+        self.assertEqual(
+            check["result"],
+            f"(True, True, True, True, True, '_SearchMatch, len=3', False, True, True, {len(long_a)})",
+        )

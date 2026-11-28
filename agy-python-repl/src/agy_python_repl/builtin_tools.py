@@ -138,6 +138,48 @@ def _clip_line(line: str) -> str:
     return line if len(line) <= _LINE_SHOW else f"{line[:_LINE_SHOW]}… ({len(line)} chars)"
 
 
+def _clip_match_line(line: str, span: tuple[int, int] | None = None) -> str:
+    if len(line) <= _LINE_SHOW or span is None:
+        return _clip_line(line)
+    start = max(0, min(span[0], len(line)))
+    end = max(start, min(span[1], len(line)))
+    if end <= _LINE_SHOW:
+        return _clip_line(line)
+    if end - start >= _LINE_SHOW:
+        win_start, win_end = start, min(len(line), start + _LINE_SHOW)
+    else:
+        win_start = max(0, start - (_LINE_SHOW - (end - start)) // 2)
+        win_end = min(len(line), win_start + _LINE_SHOW)
+        win_start = max(0, win_end - _LINE_SHOW)
+    if win_start == 0:
+        return _clip_line(line)
+    suffix = "…" if win_end < len(line) else ""
+    return f"…{line[win_start:win_end]}{suffix} ({len(line)} chars)"
+
+
+def _clip_match_item(item: Any) -> Any:
+    if isinstance(item, dict) and isinstance(item.get("line"), str):
+        return {**item, "line": _clip_match_line(item["line"], getattr(item, "_match_span", None))}
+    return item
+
+
+class _SearchMatch(_NestedResult):
+    """Single grep match dict that previews long lines around the matched span."""
+
+    __slots__ = ("_match_span",)
+
+    def __init__(self, *args: Any, span: tuple[int, int] | None = None, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._match_span = span
+
+    @recursive_repr("{...}")
+    def _render(self) -> str:
+        item = dict(self)
+        if isinstance(item.get("line"), str):
+            item["line"] = _clip_match_line(item["line"], getattr(self, "_match_span", None))
+        return dict.__repr__(item)
+
+
 def _clip_read_line(item: Any) -> Any:
     if isinstance(item, dict) and isinstance(item.get("text"), str):
         return {**item, "text": _clip_line(item["text"])}
@@ -349,10 +391,7 @@ class _SearchList(_NestedList):
     @recursive_repr("[...]")
     def __repr__(self) -> str:
         limit = _GREP_SHOW if self and isinstance(self[0], dict) else _GLOB_SHOW
-        shown = list.__getitem__(self, slice(limit))
-        for index, item in enumerate(shown):
-            if isinstance(item, dict) and isinstance(item.get("line"), str):
-                shown[index] = {**item, "line": _clip_line(item["line"])}
+        shown = [_clip_match_item(item) for item in list.__getitem__(self, slice(limit))]
         notes = []
         if self._incomplete:
             notes.append("INCOMPLETE search")
@@ -445,7 +484,8 @@ class _GrepResult(_SearchResult):
             out.append("INCOMPLETE: search output was capped")
         if self.get("unreadable"):
             out.extend(["INCOMPLETE: some paths could not be read", *_search_errors(self)])
-        out.extend(f"{_search_preview_path(self, m['path'], matches._root)}:{m['lineNumber']}: {_clip_line(m['line'])}"
+        out.extend(f"{_search_preview_path(self, m['path'], matches._root)}:{m['lineNumber']}: "
+                   f"{_clip_match_line(m['line'], getattr(m, '_match_span', None))}"
                    for m in matches[:_GREP_SHOW])
         if len(matches) > _GREP_SHOW:
             out.append(f"… {len(matches) - _GREP_SHOW} more in r.matches[{_GREP_SHOW}:]")
@@ -1012,6 +1052,26 @@ def _rg_text(field: dict, *, path: bool = False) -> str:
     return os.fsdecode(raw) if path else raw.decode("utf-8", errors="replace")
 
 
+def _rg_match_span(lines_field: dict, submatches: Any, line_len: int) -> tuple[int, int] | None:
+    if not isinstance(submatches, list) or not submatches or not isinstance(submatches[0], dict):
+        return None
+    b_start, b_end = submatches[0].get("start"), submatches[0].get("end")
+    if type(b_start) is not int or type(b_end) is not int or b_start < 0 or b_end < b_start:
+        return None
+    if "text" in lines_field:
+        raw = lines_field["text"].encode("utf-8")
+    elif "bytes" in lines_field:
+        raw = base64.b64decode(lines_field["bytes"])
+    else:
+        return None
+    raw = raw.removesuffix(b"\n").removesuffix(b"\r")
+    b_start = min(b_start, len(raw))
+    b_end = min(max(b_end, b_start), len(raw))
+    c_start = len(raw[:b_start].decode("utf-8", errors="replace"))
+    c_end = c_start + len(raw[b_start:b_end].decode("utf-8", errors="replace"))
+    return min(c_start, line_len), min(c_end, line_len)
+
+
 @asynccontextmanager
 async def _rg_output(command: list[str], errors: list[dict]):
     # Stderr must drain even when stdout is capped or the caller stops reading file names.
@@ -1088,10 +1148,15 @@ async def _grep_impl(payload: dict[str, Any]) -> _GrepResult:
     errors: list[dict] = []
     matches: list[dict] = []
 
-    def add(path: str, number: int, text: str) -> bool:
+    def add(path: str, number: int, text: str, span: tuple[int, int] | None = None) -> bool:
         if len(matches) == limit:
             return False
-        matches.append({"path": path, "lineNumber": number, "line": text})
+        entry = {"path": path, "lineNumber": number, "line": text}
+        if len(text) > _LINE_SHOW:
+            kept_span = span if span is not None and span[1] > _LINE_SHOW else None
+            matches.append(_SearchMatch(entry, span=kept_span))
+        else:
+            matches.append(_NestedResult(entry))
         return True
 
     def python_search() -> bool:
@@ -1118,9 +1183,10 @@ async def _grep_impl(payload: dict[str, Any]) -> _GrepResult:
                     source.seek(0)
                     for number, raw in enumerate(source, 1):
                         line = raw.removesuffix(b"\n").removesuffix(b"\r").decode("utf-8", errors="replace")
-                        if rx.search(line):
+                        if match := rx.search(line):
                             retained_bytes += len(raw) + len(os.fsencode(path))
-                            if retained_bytes > _GREP_MAX_BYTES or not add(str(path), number, line):
+                            span = match.span() if len(line) > _LINE_SHOW else None
+                            if retained_bytes > _GREP_MAX_BYTES or not add(str(path), number, line, span):
                                 return True
             except OSError as exc:
                 errors.append({"path": str(path), "error": str(exc)})
@@ -1162,17 +1228,18 @@ async def _grep_impl(payload: dict[str, Any]) -> _GrepResult:
                     if event["type"] == "match":
                         path = str(Path(_rg_text(data["path"], path=True)))
                         line = _rg_text(data["lines"]).removesuffix("\n").removesuffix("\r")
+                        span = _rg_match_span(data["lines"], data.get("submatches"), len(line)) if len(line) > _LINE_SHOW else None
                         if check_binary:
-                            pending[path].append((data["line_number"], line))
-                        elif not add(path, data["line_number"], line):
+                            pending[path].append((data["line_number"], line, span))
+                        elif not add(path, data["line_number"], line, span):
                             return True
                     elif check_binary and event["type"] == "end":
                         # Explicit paths can emit matches before rg flags the file as binary.
                         path = str(Path(_rg_text(data["path"], path=True)))
                         rows = pending.pop(path, ())
                         if data.get("binary_offset") is None:
-                            for number, line in rows:
-                                if not add(path, number, line):
+                            for number, line, span in rows:
+                                if not add(path, number, line, span):
                                     return True
 
         operand = "./-" if str(target) == "-" else str(target)
@@ -1187,7 +1254,7 @@ async def _grep_impl(payload: dict[str, Any]) -> _GrepResult:
         else:
             capped = await search_paths([*traversal, *search, operand])
     root = target if is_directory else target.parent
-    return _GrepResult(root=str(root.absolute()), searchPath=str(root), matches=_wrap_nested(matches), total=len(matches),
+    return _GrepResult(root=str(root.absolute()), searchPath=str(root), matches=_NestedList(matches), total=len(matches),
                        outputCapped=capped, scope=scope, unreadable=_wrap_nested(errors), skippedDirectories=sorted(skipped))
 
 

@@ -48,7 +48,7 @@ agy plugin list --json
 
 Open a new desktop conversation and set `samples = [3, 5, 8]` in one cell. In the next cell enter `sum(samples)`. The assignment produces no Python output and the sum displays `16`. The MCP also returns structured execution data for programmatic callers. Errors, incomplete output and recovery notices appear alongside the relevant cell.
 
-The first cell binds `read`, `write`, `edit`, `bash`, `glob` and `grep`. Set `repo = Path("sample-project")` once. `await glob("src/**/*.py", repo)` searches its source tree. Search previews show paths relative to the search directory. Keep the result, then use `result.paths[0]` or `result.matches[0].path` with `read` in a later cell.
+The first cell binds `read`, `write`, `edit`, `bash`, `glob` and `grep`. Set `repo = Path("sample-project").resolve()` once so that saved paths still identify the same files after a working directory change. `await glob("src/**/*.py", repo)` searches its source tree. Search previews show paths relative to the search directory. Keep the result, then use `result.paths[0]` or `result.matches[0].path` with `read` in a later cell.
 
 Use `repl.vars("repo")` to locate a variable. `entries = await repl.helpers("test")` returns a list of dictionaries with `name`, `signature` and `doc`. Enter `entries` to view the signatures or `entries[0]["name"]` to use one. An explicit query beginning with `_` includes matching user-defined helpers. Keep scratch names inside the function that uses them. Python's `del` removes an individual name you have finished using.
 

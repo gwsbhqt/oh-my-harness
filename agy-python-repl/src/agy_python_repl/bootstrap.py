@@ -18,8 +18,8 @@ from python_repl_core.preview import preview as _preview
 from python_repl_core.skills_runtime import _SkillsNamespace, install_skills_import_guard
 
 from agy_python_repl.builtin_tools import (
-    BUILTIN_TOOL_NAMES, _NestedList, _NestedResult, _ReadLine, _ReadLineList, _SearchList, _ToolResult,
-    create_builtin_tools, require_complete_stream,
+    BUILTIN_TOOL_NAMES, _NestedList, _NestedResult, _ReadLine, _ReadLineList, _SearchList, _SearchMatch,
+    _ToolResult, create_builtin_tools, require_complete_stream,
 )
 
 SKILL_RETRY_MIME = "application/vnd.agy-python-repl.skill-retry+json"
@@ -247,7 +247,7 @@ class _ReplHelper:
             value, chars=chars, items=items, depth=depth,
             _list_view=(_SearchList, _SearchList._incomplete),
             _list_types=(_ReadLineList, _NestedList),
-            _dict_types=(_NestedResult, _ReadLine),
+            _dict_types=(_NestedResult, _ReadLine, _SearchMatch),
         )
         if chars <= _DEFAULT_PREVIEW_CHARS:
             return _bound_preview_bytes(raw)
@@ -303,7 +303,7 @@ class _ReplHelper:
             return f"{type_name}, len={list.__len__(value)}{suffix}"
         if cls is _ReadLineList or cls is _NestedList:
             return f"{type_name}, len={list.__len__(value)}"
-        if cls is _NestedResult or cls is _ReadLine:
+        if cls is _NestedResult or cls is _ReadLine or cls is _SearchMatch:
             return f"{type_name}, len={dict.__len__(value)}"
         if any(cls is candidate for candidate in _SAFE_SIZED_EXACT):
             return f"{type_name}, len={len(value)}"
