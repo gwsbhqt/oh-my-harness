@@ -239,6 +239,42 @@ def _save_shared_root(pickler, root):
         pickler.bin = binary
 
 
+class _TableRoot(_SharedRoot):
+    pass
+
+
+class _RowBatch:
+    _BATCHSIZE = 16
+
+    def __init__(self, pickler):
+        self.pickler = pickler
+
+    def __getattr__(self, name):
+        return getattr(self.pickler, name)
+
+
+def _save_table_root(pickler, root):
+    previous = pickler._batch_setitems
+    if getattr(previous, "__func__", None) is not pickle._Pickler._batch_setitems:
+        return _save_shared_root(pickler, root)
+    row = _RowBatch(pickler)
+    limit = min(row._BATCHSIZE, pickler._BATCHSIZE)
+    dict_items = type({}.items())
+
+    def batch(items, obj):
+        # 3.14's batched() preallocates the full batch even for a two-field row.
+        # Both sizes emit a single identical batch. Nested objects still use the real pickler.
+        if type(obj) is dict and type(items) is dict_items and len(items) < limit:
+            return previous.__func__(row, items, obj)
+        return previous(items, obj)
+
+    pickler._batch_setitems = batch
+    try:
+        _save_shared_root(pickler, root)
+    finally:
+        del pickler._batch_setitems
+
+
 class _SnapshotNames:
     """A read-through view. Prime's optional committed prune still acts on the live name."""
 
@@ -255,12 +291,15 @@ class _SnapshotNames:
 
     def get(self, name, default):
         value = self.ns.get(name, default)
+        table = (sys.implementation.name == "cpython" and sys.version_info[:2] == (3, 14)
+                 and type(value) is list and len(value) >= 1000)
+        wrapper = _TableRoot if table else _SharedRoot
         if name in self.shared_names and value is not default:
-            return _SharedRoot(value, self.references, self.dimension_cls)
+            return wrapper(value, self.references, self.dimension_cls)
         if name in self.for_pickle.custom_roots and value is not default:
-            return _SharedRoot(value, self.for_pickle, self.dimension_cls, confirmed=False)
-        if self.dimension_cls is not None and value is not default and id(type(value)) not in _ATOMS:
-            return _SharedRoot(value, None, self.dimension_cls, confirmed=False)
+            return wrapper(value, self.for_pickle, self.dimension_cls, confirmed=False)
+        if table or (self.dimension_cls is not None and value is not default and id(type(value)) not in _ATOMS):
+            return wrapper(value, None, self.dimension_cls, confirmed=False)
         return value
 
     def __contains__(self, name):
@@ -324,6 +363,7 @@ def install_snapshot_names(dill_impl: Any, *, legacy_underscore_aliases: bool) -
     original_read_records = repl._read_snapshot_records
     guarded_unpickler = repl._snapshot_unpickler
     dill_impl.Pickler.dispatch[_SharedRoot] = _save_shared_root
+    dill_impl.Pickler.dispatch[_TableRoot] = _save_table_root
 
     def user_name(name: object) -> bool:
         return type(name) is str and name != "_" and not name.startswith("__") and name not in repl._ALWAYS_SKIP

@@ -44,6 +44,28 @@ class SnapshotResources(unittest.TestCase):
         result = self.prime._restore_state(values, str(self.snapshot))
         return values, result
 
+    def test_row_batches_keep_dill_bytes_and_the_exact_variable_cap(self):
+        rows = [{f"field_{column}": i for column in range(i % 19)} for i in range(1001)]
+        rows[-1]["wide"] = {i: str(i) for i in range(1002)}
+        rows[-2]["shared"] = rows[0]
+        protocol = dill.settings["protocol"]
+        try:
+            for version in range(6):
+                with self.subTest(protocol=version):
+                    dill.settings["protocol"] = version
+                    expected = dill.dumps(rows, recurse=True)
+                    for cap, fits in ((len(expected), True), (len(expected) - 1, False)):
+                        saved = self.prime._snapshot_state({"rows": rows}, str(self.snapshot), str(self.manifest),
+                                                          8 << 20, cap, False)
+                        self.assertEqual(saved["saved"], ["rows"] if fits else [])
+                        self.assertEqual([item["name"] for item in saved["skipped"]], [] if fits else ["rows"])
+                        if fits:
+                            with self.snapshot.open("rb") as stream:
+                                raw = self.prime._read_snapshot_records(stream, 8 << 20, cap)
+                            self.assertEqual(raw["rows"], expected)
+        finally:
+            dill.settings["protocol"] = protocol
+
     def test_unlocked_and_owned_recursive_locks(self):
         empty, recursive = threading.RLock(), threading.RLock()
         with recursive, recursive:

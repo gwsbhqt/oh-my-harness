@@ -9,6 +9,7 @@ from itertools import count
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 from string import Template
 import subprocess
@@ -117,6 +118,70 @@ class PackageInstallTests(unittest.IsolatedAsyncioTestCase):
         result = reply.structuredContent
         self.assertEqual(result["status"], "ok", result.get("error"))
         return ast.literal_eval(result["result"])
+
+    @unittest.skipUnless(shutil.which("uv"), "the plugin launcher requires uv")
+    async def test_project_commands_keep_the_callers_pythonpath(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        project = root / "order project"
+        package = project / "src" / "agy_python_repl"
+        package.mkdir(parents=True)
+        project_source = package / "__init__.py"
+        project_source.write_text('ORIGIN = "project"\n', encoding="utf-8")
+        (project / "pyproject.toml").write_text(
+            '[project]\nname="order-fixture"\nversion="1.0"\nrequires-python=">=3.14"\n'
+            '[build-system]\nrequires=["setuptools>=68"]\nbuild-backend="setuptools.build_meta"\n', encoding="utf-8")
+        rules = root / "shipping rules"
+        rules.mkdir()
+        (rules / "order_policy.py").write_text('REGION = "north"\n', encoding="utf-8")
+        (project / "extra rules").mkdir()
+        custom = os.pathsep.join(("", str(rules), "", "extra rules", ""))
+        override = root / "warehouse override"
+        override.mkdir()
+        override_source = override / "agy_python_repl.py"
+        override_source.write_text('ORIGIN = "warehouse"\n', encoding="utf-8")
+
+        params, data = launcher(root, root)
+        plugin = Path(params.env["PLUGIN_ROOT"])
+        prefix = project / ".venv"
+        subprocess.run([shutil.which("uv"), "sync", "--python", "3.14"], cwd=project, check=True, capture_output=True,
+                       env={**params.env, "UV_PROJECT_ENVIRONMENT": str(prefix)})
+        probe = ("import agy_python_repl, importlib.util, json, os, sys; "
+                 "print(json.dumps([agy_python_repl.__file__, sys.prefix, os.getcwd(), os.getenv('PYTHONPATH'), "
+                 "importlib.util.find_spec('order_policy') is not None, os.getenv('ORDER_REGION')]))")
+        commands = [f"{python} -c {shlex.quote(probe)}" for python in ("python", "uv run --frozen --python 3.14 python")]
+
+        async def check(call, source, path, **env):
+            options = {"VIRTUAL_ENV": None, **env}
+            code = (f"commands = {commands!r}\n"
+                    f"rows = await asyncio.gather(*(bash(cmd, workdir={str(project)!r}, env={options!r}) for cmd in commands))\n"
+                    "assert all(row.exitCode == 0 for row in rows), [row.stderr.text for row in rows]\n"
+                    "assert rows[0].stdout.text == rows[1].stdout.text\njson.loads(rows[0].stdout.text)")
+            expected = [str(source), str(prefix), str(project), path, path == custom, "north"]
+            self.assertEqual(await self.cell(call, code), expected)
+
+        for original in (None, "", custom):
+            with self.subTest(original=original):
+                env = {**params.env, "ORDER_REGION": "north", "VIRTUAL_ENV": str(data / "venv"),
+                       "PATH": os.pathsep.join((str(prefix / "bin"), params.env["PATH"]))}
+                if original is not None:
+                    env["PYTHONPATH"] = original
+                async with self.plugin_session(params.model_copy(update={"env": env})) as call:
+                    kernel = await self.cell(call, "import agy_python_repl, python_repl_core\nfrom rlm import repl as prime\n"
+                                             "(agy_python_repl.__file__, python_repl_core.__file__, prime.__file__, "
+                                             "os.environ.get('PYTHONPATH'), '_AGY_CALLER_PYTHONPATH' in os.environ)")
+                    self.assertEqual(kernel[0], str(plugin / "src/agy_python_repl/__init__.py"))
+                    self.assertTrue(all(Path(p).is_relative_to(plugin / "_bundled") for p in kernel[1:3]))
+                    self.assertEqual(kernel[3:], (original, False))
+                    await check(call, project_source, original)
+                    if original == custom:
+                        await check(call, override_source, str(override), PYTHONPATH=str(override))
+                        await check(call, project_source, None, PYTHONPATH=None)
+                        await check(call, project_source, "", PYTHONPATH="")
+                        await self.cell(call, f"os.environ['PYTHONPATH'] = {str(override)!r}\nTrue")
+                        await check(call, override_source, str(override))
+                        await check(call, project_source, custom, PYTHONPATH=custom)
+                        await self.cell(call, "del os.environ['PYTHONPATH']\nTrue")
+                        await check(call, project_source, None)
 
     @unittest.skipUnless(shutil.which("uv"), "the plugin launcher requires uv")
     async def test_analysis_packages_persist_and_host_versions_stay_locked(self):

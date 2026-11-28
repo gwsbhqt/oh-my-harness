@@ -197,13 +197,17 @@ class _BashResult(_ToolResult):
                 if capture and stream.get("spillSha256") and not (self.get("timedOut") or self.get("signal")):
                     stream_arg = "" if label == "stdout" else ', "stderr"'
                     exit_arg = ", check_exit=False" if self["exitCode"] else ""
-                    notices.append(f"Read complete {label} with await repl.require_complete(r{stream_arg}{exit_arg})")
+                    notices.append(f"After returning this result, read complete {label} with "
+                                   f"await repl.require_complete(_{stream_arg}{exit_arg})")
             text = stream["text"]
             if text:
-                body.extend([f"[{label}]", text[:limit].removesuffix("\n")])
+                excerpt = text[:limit].removesuffix("\n")
+                if truncated and len(text) > limit:
+                    excerpt += "…"
+                body.extend([f"[{label}]", excerpt])
                 if len(text) > limit:
                     unit = "prefix characters" if truncated else "characters"
-                    body.append(f"[… {len(text) - limit} more {unit} in r.{label}.text]")
+                    body.append(f"[… {len(text) - limit} more {unit} in .{label}.text]")
         if not body and not notices:
             body.append("(no output on stdout or stderr)")
         return "\n".join([f"── bash · {' · '.join(status)} (view of a dict) ──", *notices, *body])

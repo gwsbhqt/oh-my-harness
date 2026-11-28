@@ -141,7 +141,8 @@ def render_run_code(receipt: dict[str, Any]) -> str:
         parts.append(f"Unconfirmed execution status: {status or 'missing'}.")
 
     if receipt.get("truncated"):
-        parts.append("Output truncated.")
+        if receipt.get("output_truncated", True):
+            parts.append("Output truncated.")
         if receipt.get("details_truncated"):
             parts.append("Diagnostics truncated.")
         paths = receipt.get("overflow_files", [])

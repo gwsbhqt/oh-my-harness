@@ -158,6 +158,8 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
             details, = (Path(name) for name in payload["overflow_files"] if name.endswith(".json"))
             self.assertIn(str(details), text)
             self.assertIn("Diagnostics truncated.", text)
+            self.assertIn("Output truncated.", text)
+            self.assertTrue(payload["output_truncated"])
             self.assertIn("ValueError: ", text)
             self.assertEqual(json.loads(details.read_text(encoding="utf-8"))["error"]["evalue"], "错" * 9000)
             issue, = json.loads(Path(payload["snapshot_manifest"]).read_text())["skipped"]
@@ -218,7 +220,10 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(report["restored"])
                     self.assertIn(f"Restored variables: {count} (sample_000, sample_001, sample_002, …).", text)
                     self.assertTrue(text.endswith("0"))
+                    self.assertNotIn("Output truncated.", text)
                     if cell.get("details_truncated"):
+                        self.assertIn("Diagnostics truncated.", text)
+                        self.assertFalse(cell["output_truncated"])
                         details, = (Path(file) for file in cell["overflow_files"] if file.endswith(".json"))
                         report = json.loads(details.read_text(encoding="utf-8"))["restored"]
                     self.assertEqual(len(report["restored_names"]), count)

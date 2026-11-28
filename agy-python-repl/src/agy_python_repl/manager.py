@@ -132,6 +132,8 @@ def _output_receipt(
             header["overflow_errors"] = errors
         header.update(metadata)
         header["truncated"] = True
+        if metadata.get("details_truncated"):
+            header["output_truncated"] = any(name in saved or name in errors for name in channels)
         if "result" in saved:
             header["output_note"] = "The captured result contains the kernel's display text, which may itself be truncated."
         receipt = header | previews
@@ -395,11 +397,20 @@ class KernelManager:
             )
         ownership_fd = ownership.fileno()
         snapshot, manifest = snapshot_paths(self.data_dir, storage)
+        caller_path = os.environ.get("PYTHONPATH")
+        launcher_path = os.environ.get("_AGY_CALLER_PYTHONPATH")
+        if launcher_path is not None:
+            caller_path = launcher_path[1:] if launcher_path else None
+        # Python has initialized sys.path. Children should now inherit the caller's original environment.
+        restore_pythonpath = ("__import__('os').environ.pop('PYTHONPATH', None)" if caller_path is None
+                              else f"__import__('os').environ['PYTHONPATH'] = {caller_path!r}")
         bootstrap_code = (
             # Prime retains the lock through its EOF snapshot. FileIO.close stays idempotent on nested forks.
             f"__import__('os').set_inheritable({ownership_fd}, False)\n"
             "__import__('os').register_at_fork("
             f"after_in_child=__import__('io').FileIO({ownership_fd}, 'r+').close)\n"
+            f"{restore_pythonpath}\n"
+            "__import__('os').environ.pop('_AGY_CALLER_PYTHONPATH', None)\n"
             # A -m process pins its initial directory in sys.path. An interactive REPL follows cwd.
             "if __import__('sys').path[:1] == [__import__('os').getcwd()]:\n"
             "    __import__('sys').path[0] = ''\n"

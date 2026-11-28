@@ -676,12 +676,17 @@ short_ok = await repl.require_complete(await bash("printf ok"))
         self.assertEqual(sha_len, 64)
         self.assertIn(f"in-memory text holds prefix {kept_bytes} of {total_bytes} bytes", view)
         self.assertEqual(view.count(spill_path), 1)
-        self.assertIn("await repl.require_complete(r)", view)
+        self.assertIn("await repl.require_complete(_)", view)
+        self.assertIn("…\n[…", view)
         self.assertLess(len(view.encode("utf-8")), 1500)
-        self.assertIn("prefix characters in r.stdout.text", view)
+        self.assertIn("prefix characters in .stdout.text", view)
         self.assertEqual(count, 19827)
         self.assertEqual(last_row, {"id": 19826, "status": "failed", "error": "boom"})
         self.assertEqual(short_ok, "ok")
+
+        await manager.run_code("r", cwd=self.workspace)
+        followup = await manager.run_code("json.loads(await repl.require_complete(_))[-1]['id']", cwd=self.workspace)
+        self.assertEqual(followup["result"], str(last_row["id"]))
 
     async def test_require_complete_recovers_split_multibyte_utf8_across_cut_boundary(self) -> None:
         bash = create_builtin_tools(capture_dir=self.data / "captures")["bash"]

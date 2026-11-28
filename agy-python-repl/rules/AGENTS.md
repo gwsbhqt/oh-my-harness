@@ -30,4 +30,5 @@ Continue each `run_code` cell in this conversation's live Python namespace. Use 
 
 - Use `run_code` directly when advertised. For a deferred tool, use the listed `ServerName` and `ToolName="run_code"` in `call_mcp_tool`. A conversation gets its own kernel. Session selection happens outside the code arguments.
 - `await skills.list()` and `await skills.describe("name")` find Python skills. Install a missing analysis library with `await repl.install("openpyxl")`. Run project commands in their own environment. When an upgraded module is listed as stale, use `kernel_state(action="restart")` and inspect the restoration result. `await skills.retry("name")` retries a failed skill import after its dependency is available.
+- If a snapshot skips an imported module, save any data you changed on it in separate variables and check the snapshot before reloading, then repeat the original import to restore its alias.
 - A partial restore protects the original snapshot. Save selected work with `await repl.save_copy("name")` and retrieve it with `await repl.list_copies()` and `await repl.read_copy(copy_id)`. Reset the kernel and remove its saved state only when the user asks.
