@@ -661,6 +661,10 @@ class KernelManager:
     ) -> dict[str, Any]:
         key, storage = self._kernel_identity(kernel)
 
+        if action == "history":
+            return {"kernel": key, "history": self._recent_history(key), "history_capacity": _HISTORY_CAPACITY,
+                    "recorded": key in self._recorded_kernels}
+
         if action == "list":
             def _belongs(name: str) -> bool:
                 if key == "default" or name == key:
@@ -747,9 +751,24 @@ class KernelManager:
 
             raise ValueError(f"Unknown kernel_state action: {action!r}")
 
+    def _recent_history(self, kernel: str | None) -> list[dict[str, Any]]:
+        source = self._history if kernel is None else [h for h in self._history if h.kernel == kernel]
+        return [
+            {
+                "cell_id": h.cell_id,
+                "kernel": h.kernel,
+                "code_preview": h.code_preview,
+                "status": h.status,
+                "duration_ms": h.duration_ms,
+                "total_duration_ms": h.total_duration_ms,
+                "truncated": h.truncated,
+                "details_truncated": h.details_truncated,
+            }
+            for h in reversed(source[-_OVERVIEW_HISTORY_LIMIT:])
+        ]
+
     def get_overview(self, *, kernel: str | None = None) -> dict[str, Any]:
         selected = kernel if isinstance(kernel, str) and kernel else None
-        source = [h for h in self._history if h.kernel == selected] if selected is not None else self._history
         overview: dict[str, Any] = {
             "kernels": [
                 {
@@ -764,19 +783,7 @@ class KernelManager:
                 {"name": name, "alive": False, "python": "", "skills_loaded": [], "last_used_at": None}
                 for name in sorted(self._saved_names() - self._kernels.keys())
             ],
-            "history": [
-                {
-                    "cell_id": h.cell_id,
-                    "kernel": h.kernel,
-                    "code_preview": h.code_preview,
-                    "status": h.status,
-                    "duration_ms": h.duration_ms,
-                    "total_duration_ms": h.total_duration_ms,
-                    "truncated": h.truncated,
-                    "details_truncated": h.details_truncated,
-                }
-                for h in reversed(source[-_OVERVIEW_HISTORY_LIMIT:])
-            ],
+            "history": self._recent_history(selected),
             "history_capacity": _HISTORY_CAPACITY,
             "history_kernels": list(dict.fromkeys(h.kernel for h in reversed(self._history))),
         }

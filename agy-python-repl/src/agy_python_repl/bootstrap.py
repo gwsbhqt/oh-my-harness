@@ -212,6 +212,8 @@ class _ReadCopyResult(_ToolResult):
 
 class _HelperList(list[dict[str, str]]):
     def __repr__(self) -> str:
+        if not self:
+            return "User helper list (0) — use await repl.helpers('_') for _private helpers or define functions with def."
         lines = [f"User helper list ({len(self)})"]
         for item in self[:20]:
             line = item["signature"]
@@ -219,16 +221,70 @@ class _HelperList(list[dict[str, str]]):
                 line += f"  {item['doc']}"
             lines.append(line if len(line) <= 240 else line[:239] + "…")
         if len(self) > 20:
-            lines.append(f"{len(self) - 20} more. Filter with await repl.helpers('name').")
+            lines.append(f"{len(self) - 20} more. Filter with await repl.helpers('name') (prefix '_' for private).")
         return "\n".join(lines)
 
 
+class _VarList(list[str]):
+    """User variable names list that keeps short lists plain and bounds count, length, and bytes on display."""
+
+    __slots__ = ()
+    _MAX_ITEMS = 20
+    _MAX_NAME_CHARS = 80
+    _MAX_DISPLAY_BYTES = 1536
+
+    def __repr__(self) -> str:
+        total = list.__len__(self)
+        if total == 0:
+            return "[]"
+        if total <= self._MAX_ITEMS and all(len(name) <= self._MAX_NAME_CHARS for name in self):
+            raw = list.__repr__(self)
+            if len(raw.encode("utf-8", errors="replace")) <= self._MAX_DISPLAY_BYTES:
+                return raw
+
+        shown: list[str] = []
+        clipped = False
+        used_bytes = 0
+        for name in list.__getitem__(self, slice(self._MAX_ITEMS)):
+            if len(name) > self._MAX_NAME_CHARS:
+                token = repr(f"{name[: self._MAX_NAME_CHARS - 1]}…")
+                clipped = True
+            else:
+                token = repr(name)
+            step_bytes = len(token.encode("utf-8", errors="replace")) + (2 if shown else 0)
+            if shown and used_bytes + step_bytes > self._MAX_DISPLAY_BYTES:
+                break
+            shown.append(token)
+            used_bytes += step_bytes
+
+        omitted = total - len(shown)
+        if omitted == 0:
+            return f"[{', '.join(shown)}] (long name(s) clipped; full names kept; filter with repl.vars('name'))"
+        notes = [f"+{omitted} more"]
+        if clipped:
+            notes.append("long name(s) clipped; full names kept")
+        notes.append("filter with repl.vars('name')")
+        return f"[{', '.join(shown)}, … ({'; '.join(notes)})]"
+
+
 class _ReplHelper:
-    """Kernel inspection, helper listing, package installation and recovery copies."""
+    """Kernel inspection, helper listing, package installation and recovery copies.
+
+    Sync (no await): vars, preview.
+    Async (use await): helpers, size, require_complete, install, restore_binding,
+    save_copy, list_copies, read_copy.
+    """
 
     def __init__(self, *, kernel: str, copy_session: str | None = None) -> None:
         self._kernel = kernel
         self._copy_session = copy_session
+
+    def __repr__(self) -> str:
+        return (
+            "<repl: sync vars(query='') preview(value); "
+            "await helpers(query='') size(value) require_complete(receipt) "
+            "install(*specs) restore_binding(name) save_copy(*names) list_copies() read_copy(copy_id)>"
+        )
 
     async def save_copy(self, *names: str) -> dict:
         """Save named live values in a separate copy for this kernel. Functions can include dependencies."""
@@ -243,10 +299,11 @@ class _ReplHelper:
         return _ReadCopyResult(recovery_copies.read(self._copy_session, copy_id))
 
     def preview(self, value: Any, *, chars: int = 4000, items: int = 20, depth: int = 8) -> dict[str, Any]:
+        """Synchronous (no await): return a bounded preview dict ({text, truncated, reasons, ...}) without expanding large values."""
         raw = _preview(
             value, chars=chars, items=items, depth=depth,
             _list_view=(_SearchList, _SearchList._incomplete),
-            _list_types=(_ReadLineList, _NestedList),
+            _list_types=(_ReadLineList, _NestedList, _VarList, _HelperList),
             _dict_types=(_NestedResult, _ReadLine, _SearchMatch),
         )
         if chars <= _DEFAULT_PREVIEW_CHARS:
@@ -258,7 +315,7 @@ class _ReplHelper:
         return await require_complete_stream(receipt, stream, check_exit=check_exit)
 
     async def helpers(self, query: str = "") -> list[dict[str, str]]:
-        """List user functions and classes by name. Start the query with _ to include private helpers."""
+        """Async (await): list user functions and classes in __main__ by name. Start query with '_' to include private helpers."""
         signature_options = {}
         if sys.version_info >= (3, 14):
             from annotationlib import Format
@@ -295,13 +352,13 @@ class _ReplHelper:
         return items
 
     async def size(self, value: Any) -> str:
-        """Describe a built-in value's type and container size without running user hooks."""
+        """Async (await): describe a built-in value's type and container size without running user hooks."""
         cls = type(value)
         type_name = str.__getitem__(type.__dict__["__name__"].__get__(cls), slice(128))
         if cls is _SearchList:
             suffix = " (retained items, incomplete search)" if value._incomplete is True else ""
             return f"{type_name}, len={list.__len__(value)}{suffix}"
-        if cls is _ReadLineList or cls is _NestedList:
+        if cls is _ReadLineList or cls is _NestedList or cls is _VarList or cls is _HelperList:
             return f"{type_name}, len={list.__len__(value)}"
         if cls is _NestedResult or cls is _ReadLine or cls is _SearchMatch:
             return f"{type_name}, len={dict.__len__(value)}"
@@ -336,10 +393,10 @@ class _ReplHelper:
         return result
 
     def vars(self, query: str = "") -> list[str]:
-        """Find user-defined names containing query without displaying their values."""
+        """Synchronous (no await): find user-defined names containing query without displaying values."""
         from rlm import repl as prime
 
-        return [name for name in prime._list_names(vars(sys.modules["__main__"])) if query in name]
+        return _VarList(name for name in prime._list_names(vars(sys.modules["__main__"])) if query in name)
 
 
 def _report_skill_retry(name: str, error: str | None) -> None:

@@ -321,3 +321,95 @@ class KernelPreludeTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(reloaded["status"], "ok", reloaded)
         self.assertEqual(reloaded["result"], "({'chars': 4000, 'items': 20, 'depth': 8}, True, ['bytes_limit'])")
+
+    async def test_repl_discovery_repr_docstrings_bounded_vars_and_helper_sizes(self) -> None:
+        manager = self.new_manager()
+        setup = await manager.run_code(
+            "import pydoc\n"
+            "for i in range(35):\n"
+            "    globals()[f'item_{i:02d}'] = 'X' * 500\n"
+            "def _priv_fn(x):\n"
+            "    return x\n"
+            "all_vars = repl.vars()\n"
+            "filtered = repl.vars('item_1')\n"
+            "empty_h = await repl.helpers()\n"
+            "priv_h = await repl.helpers('_priv')\n"
+            "doc_txt = pydoc.render_doc(repl, renderer=pydoc.plaintext)\n"
+            "(repr(repl), repr(all_vars), len(all_vars), isinstance(all_vars, list), "
+            "repr(filtered), repr(empty_h), repr(priv_h), "
+            "await repl.size(all_vars), repl.preview(all_vars)['unsupported'], "
+            "await repl.size(priv_h), repl.preview(priv_h)['unsupported'], "
+            "'Synchronous (no await)' in doc_txt, "
+            "'return a bounded preview dict' in doc_txt)",
+            cwd=self.workspace,
+        )
+        self.assertEqual(setup["status"], "ok", setup)
+        self.assertIn("sync vars(query='') preview(value); await helpers(query='') size(value)", setup["result"])
+        self.assertIn("+18 more; filter with repl.vars('name')", setup["result"])
+        self.assertNotIn("item_34", setup["result"])
+        self.assertNotIn("XXXX", setup["result"])
+        self.assertIn("await repl.helpers('_')", setup["result"])
+        self.assertIn("_priv_fn(x)", setup["result"])
+        self.assertIn("_VarList, len=38", setup["result"])
+        self.assertIn("_HelperList, len=1", setup["result"])
+        self.assertTrue(setup["result"].endswith("False, '_HelperList, len=1', False, True, True)"))
+
+        await manager.shutdown_all()
+        reopened = await self.new_manager().run_code(
+            "(len(all_vars), isinstance(all_vars, list), len(item_34), await repl.helpers('_priv'))",
+            cwd=self.workspace,
+        )
+        self.assertEqual(reopened["status"], "ok", reopened)
+        self.assertIn("(38, True, 500,", reopened["result"])
+        self.assertIn("_priv_fn(x)", reopened["result"])
+
+    async def test_vars_bounds_single_and_many_long_cjk_names_while_keeping_full_list_behavior(self) -> None:
+        long_single = "极长中文_" + "甲" * 4000
+        manager_one = self.new_manager()
+        await manager_one.run_code(f"globals()[{long_single!r}] = 'only_val'", cwd=self.workspace)
+        one_res = await manager_one.run_code("v1 = repl.vars()\nv1")
+        self.assertEqual(one_res["status"], "ok", one_res)
+        self.assertFalse(one_res.get("truncated", False), one_res)
+        self.assertEqual(one_res.get("overflow_files", []), [])
+        self.assertIn("long name(s) clipped; full names kept", one_res["result"])
+        self.assertLess(len(one_res["result"].encode("utf-8")), 1024)
+        check_one = await manager_one.run_code(
+            f"saved_one = await repl.save_copy(v1[0])\n"
+            "copy_one = await repl.read_copy(saved_one['copy_id'])\n"
+            f"(isinstance(v1, list), len(v1), v1[0] == {long_single!r}, v1[:1] == [{long_single!r}], "
+            f"repl.vars('极长中文') == [{long_single!r}], await repl.size(v1), repl.preview(v1)['unsupported'], "
+            f"saved_one['saved'] == [{long_single!r}], saved_one['skipped'], "
+            f"list(copy_one['values']) == [{long_single!r}], copy_one['values'][v1[0]])"
+        )
+        self.assertEqual(check_one["status"], "ok", check_one)
+        self.assertEqual(
+            check_one["result"],
+            "(True, 1, True, True, True, '_VarList, len=1', False, True, [], True, 'only_val')",
+        )
+        await manager_one.shutdown_all()
+
+        many_data = self.workspace / "data_many"
+        manager_many = KernelManager(data_dir=many_data, skill_roots=[], project_skill_roots=[])
+        self.addAsyncCleanup(manager_many.shutdown_all)
+        long_names = [f"长变量_{i:02d}_" + "乙" * 200 for i in range(25)]
+        await manager_many.run_code("\n".join(f"globals()[{name!r}] = {i}" for i, name in enumerate(long_names)), cwd=self.workspace)
+        many_res = await manager_many.run_code("vm = repl.vars()\nvm")
+        self.assertEqual(many_res["status"], "ok", many_res)
+        self.assertFalse(many_res.get("truncated", False), many_res)
+        self.assertEqual(many_res.get("overflow_files", []), [])
+        self.assertIn("more; long name(s) clipped; full names kept; filter with repl.vars('name')", many_res["result"])
+        self.assertLess(len(many_res["result"].encode("utf-8")), 2048)
+        check_many = await manager_many.run_code(
+            "saved_many = await repl.save_copy(*vm[:2])\n"
+            "copy_many = await repl.read_copy(saved_many['copy_id'])\n"
+            f"(isinstance(vm, list), len(vm), len(vm[0]), vm[:2] == {long_names[:2]!r}, "
+            "len(repl.vars('长变量_24')), saved_many['saved'] == vm[:2], "
+            "list(copy_many['values']) == vm[:2], "
+            "[copy_many['values'][n] for n in vm[:2]], "
+            "await repl.size(vm), repl.preview(vm)['unsupported'])"
+        )
+        self.assertEqual(check_many["status"], "ok", check_many)
+        self.assertEqual(
+            check_many["result"],
+            "(True, 25, 207, True, 1, True, True, [0, 1], '_VarList, len=25', False)",
+        )

@@ -20,6 +20,7 @@ START_GUIDANCE = (
     f"Use mcp_{SERVER_NAME}_run_code for Python cells and mcp_{SERVER_NAME}_kernel_state for recovery. "
     f"For deferred tools, call_mcp_tool with ServerName={SERVER_NAME} and the requested ToolName. "
     "Reuse the live repo, Path objects, functions and complete results for follow-up. "
+    "Check live state with repl.vars('name'), repl.preview(v), await repl.helpers('name'), await repl.size(v), or repl. "
     "For source reviews, follow any required SKILL.md read_file and search only the relevant files. "
     "Compute and check counts in one cell. Leave a single value last, or print one labeled line per named "
     "value in the user's language. For tests check exitCode and show ok or the failing cases and errors."

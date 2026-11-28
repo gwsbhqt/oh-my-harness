@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from agy_python_repl.display import render_run_code
 from agy_python_repl.manager import KernelManager
 
 
@@ -85,6 +86,7 @@ class RestoreIntegrityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reduced["snapshot_skipped_names"], ["reader"])
         cleared = await manager.run_code("del reader")
         self.assertEqual((cleared["snapshot_skipped_count"], cleared["snapshot_skipped_names"]), (0, []))
+        self.assertIn("Snapshot saved with no skipped variables.", render_run_code(cleared))
         self.assertNotIn("snapshot_skipped_count", await manager.run_code("len(rows)"))
         returned = await manager.run_code(load)
         self.assertEqual(returned["snapshot_skipped_names"], ["reader"])

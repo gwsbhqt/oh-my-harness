@@ -85,12 +85,13 @@ async def run_code(
 @mcp.tool(
     title="Manage Kernel State",
     description=(
-        "Inspect, snapshot, restore or restart this session's Python kernel. Restart saves its variables "
+        "Inspect this session's Python kernel or take a snapshot. Use history for recent cell timings and status. "
+        "Restart saves variables "
         "and checks that they restore in a fresh process. Reset clears the kernel and deletes its snapshot."
     ),
 )
 async def kernel_state(
-    action: Literal["list", "vars", "snapshot", "restore", "restart", "reset"],
+    action: Literal["list", "vars", "history", "snapshot", "restore", "restart", "reset"],
     cwd: str | None = None,
     kernel: SkipJsonSchema[str | None] = None,
 ) -> ToolReply:

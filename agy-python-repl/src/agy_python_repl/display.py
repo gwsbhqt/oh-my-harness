@@ -108,6 +108,27 @@ def render_kernel_state(action: str, receipt: dict[str, Any]) -> str:
         return _join([kernels, _names("Saved snapshots", receipt.get("saved_snapshots"))])
     if action == "vars":
         return _names("Variables", receipt.get("names"))
+    if action == "history":
+        rows = receipt.get("history")
+        if not isinstance(rows, list):
+            return "Kernel history is unavailable."
+        if not rows:
+            if receipt.get("recorded"):
+                return f"No cells for this kernel in the last {receipt['history_capacity']} cells retained by the service."
+            return "No cells have run on this kernel since this service started."
+        lines = [f"Recent cells ({len(rows)}, newest first)"]
+        for row in rows:
+            status = [row["status"]]
+            if row["truncated"]:
+                status.append("output truncated")
+            if row["details_truncated"]:
+                status.append("diagnostics truncated")
+            code = row["code_preview"]
+            if len(code) > 48:
+                code = code[:47] + "…"
+            timing = f"{row['total_duration_ms']} ms total, {row['duration_ms']} ms executing"
+            lines.append(f"{' · '.join(status)} · {timing} · {code or '(empty)'}")
+        return _join(lines)
 
     status = receipt.get("status")
     issues = bool(receipt.get("failed") or receipt.get("skipped"))
@@ -172,7 +193,9 @@ def render_run_code(receipt: dict[str, Any]) -> str:
         parts.append(message)
     if error := receipt.get("snapshot_error"):
         parts.append(f"Snapshot save failed: {error}")
-    if "snapshot_skipped_count" in receipt:
+    if receipt.get("snapshot_skipped_count") == 0:
+        parts.append("Snapshot saved with no skipped variables.")
+    elif "snapshot_skipped_count" in receipt:
         skipped = receipt["snapshot_skipped_count"]
         names = receipt.get("snapshot_skipped_names", [])
         notice = f"Variables skipped in snapshot: {skipped}"
@@ -185,7 +208,7 @@ def render_run_code(receipt: dict[str, Any]) -> str:
                              "If its import is under TYPE_CHECKING, run that import in a cell. "
                              "Before restarting the kernel or service, use kernel_state(action='snapshot') "
                              "to check that the variable was saved.")
-        if (example or skipped > len(names)) and (manifest := receipt.get("snapshot_manifest")):
+        if manifest := receipt.get("snapshot_manifest"):
             parts.append(f"Snapshot manifest: {manifest}")
 
     stdout = receipt.get("stdout")

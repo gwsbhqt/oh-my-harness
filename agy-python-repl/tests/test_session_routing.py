@@ -106,6 +106,21 @@ class SessionRoutingTests(unittest.IsolatedAsyncioTestCase):
                 decision, result = await self.checked(client, self.payload(conv, n + 2, "run_code", {"code": "region"}))
                 self.assertEqual(decision, {"decision": "allow"})
                 self.assertEqual(result["result"], repr(ws.name))
+            for n, (conv, workspace) in enumerate(((CONV_A, self.ws_a), (CONV_B, self.ws_b))):
+                _, marker = await self.checked(client, self.payload(conv, 10 + n, "run_code", {"code": repr(workspace.name)}))
+                self.assertEqual(marker["status"], "ok")
+                payload = self.payload(conv, 20 + n, "kernel_state", {"action": "history"})
+                decision, wire = self.prepare(payload)
+                self.assertEqual(decision, {"decision": "allow"})
+                history = await self.execute(client, payload, wire)
+                self.assertFalse(history.isError, history.content)
+                rows = history.structuredContent["history"]
+                self.assertEqual({row["kernel"] for row in rows}, {conv})
+                self.assertEqual([row["code_preview"] for row in rows],
+                                 [repr(workspace.name), "region", "region = Path('region.txt').read_text()"])
+                self.assertGreaterEqual(rows[0]["total_duration_ms"], rows[0]["duration_ms"])
+                self.assertIn(repr(workspace.name), history.content[0].text)
+                self.assertIn("ms executing", history.content[0].text)
             for name in ("open_kernel_panel", "app_kernel_overview"):
                 overview = await client.call_tool(name, {})
                 self.assertEqual({k["name"] for k in overview.structuredContent["kernels"]}, {CONV_A, CONV_B})
