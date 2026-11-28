@@ -131,6 +131,43 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("300: sample", capture.read_text(encoding="utf-8"))
             self.assertEqual((await self.cell(client, "len(page.lines)"))[1], "300")
 
+    async def test_nested_tool_values_clip_display_and_keep_full_fields(self) -> None:
+        async with self.server() as (root, client):
+            original = "first\n" + "甲乙" * 4500 + " MATCH\nlast\n"
+            (root / "sample.txt").write_text(original, encoding="utf-8")
+            setup = "\n".join([
+                "changes = await edit('sample.txt', edits=[{'old_string':'first','new_string':'start'}, "
+                "{'old_string':'last','new_string':'end'}])",
+                "hits = await grep('MATCH', 'sample.txt')",
+                "command = await bash('cat', stdin='record' * 1800)",
+            ])
+            receipt, text = await self.cell(client, setup)
+            self.assertEqual(receipt["status"], "ok", text)
+            for expr, field in (("changes.results[-1]", "after"), ("changes.results[:2]", "before"),
+                                ("hits.matches[0]", "line"), ("command.stdout", "text")):
+                with self.subTest(expr=expr):
+                    receipt, text = await self.cell(client, expr)
+                    self.assertEqual(receipt["status"], "ok", text)
+                    self.assertNotIn("overflow_files", receipt)
+                    self.assertIn(repr(field), text)
+                    self.assertIn(" chars", text)
+                    if expr.startswith("changes"):
+                        self.assertIn("chars in .before", text)
+                        self.assertNotIn("甲乙" * 100, text)
+            stored = "\n".join([
+                "final = Path('sample.txt').read_text(encoding='utf-8')",
+                "assert changes.results[0].after == changes.results[-1].before",
+                "assert changes.results[-1].after == final",
+                "assert json.loads(json.dumps(hits.matches[0]))['line'] == final.splitlines()[1]",
+                "assert command.stdout.text == 'record' * 1800",
+                "changes.results[-1]['self'] = changes.results[-1]",
+                "assert '{...}' in repr(changes.results[-1])",
+            ])
+            receipt, text = await self.cell(client, stored)
+            self.assertEqual(receipt["status"], "ok", text)
+            self.assertEqual((root / "sample.txt").read_text(encoding="utf-8"),
+                             original.replace("first", "start").replace("last", "end"))
+
     async def test_failed_writes_are_visible_before_the_preview_and_cell_runs_once(self) -> None:
         async with self.server() as (root, client):
             data = root / "data"

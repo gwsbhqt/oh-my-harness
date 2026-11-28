@@ -104,6 +104,18 @@ class _NestedResult(_ToolResult):
 
     __slots__ = ()
 
+    @recursive_repr("{...}")
+    def _render(self) -> str:
+        shown = dict.copy(self)
+        for key in ("line", "text", "before", "after"):
+            value = shown.get(key)
+            if isinstance(value, str) and len(value) > _LINE_SHOW:
+                if key in ("before", "after"):
+                    shown[key] = f"… ({len(value)} chars in .{key})"
+                else:
+                    shown[key] = _clip_line(value)
+        return repr(shown)
+
 
 class _NestedList(list):
     """Nested list whose dict elements are wrapped recursively."""
@@ -286,11 +298,20 @@ class _BashResult(_ToolResult):
         return "\n".join([f"── bash · {' · '.join(status)} (view of a dict) ──", *notices, *body])
 
 
+def _relative_search_path(path: str, root: str | None) -> str | None:
+    """Strip the recorded prefix without consulting the current working directory."""
+    if root is None:
+        return None
+    try:
+        suffix = Path(path).relative_to(root)
+    except ValueError:
+        return None
+    return None if ".." in suffix.parts else str(suffix)
+
+
 def _search_preview_path(result: dict, path: str, fallback_root: str | None = None) -> str:
     root = result.get("searchPath", result.get("root", fallback_root))
-    if root is not None and Path(path).is_relative_to(root):
-        return str(Path(path).relative_to(root))
-    return path
+    return _relative_search_path(path, root) or path
 
 
 def _search_errors(result: dict) -> list[str]:
@@ -308,17 +329,21 @@ def _search_errors(result: dict) -> list[str]:
 class _SearchList(_NestedList):
     """A list of unchanged paths or match rows, with the same display context on slices."""
 
-    __slots__ = ("_root", "_incomplete")
+    __slots__ = ("_root", "_incomplete", "_search_path")
 
-    def __init__(self, values, root, incomplete):
+    def __init__(self, values, root, incomplete, search_path=None):
         super().__init__(values)
         self._root = root
         self._incomplete = incomplete
+        self._search_path = search_path
+
+    def _with_items(self, values):
+        return _SearchList(values, self._root, self._incomplete, getattr(self, "_search_path", None))
 
     def __getitem__(self, index):
         value = super().__getitem__(index)
         if isinstance(index, slice):
-            return _SearchList(value, self._root, self._incomplete)
+            return self._with_items(value)
         return value
 
     @recursive_repr("[...]")
@@ -333,15 +358,15 @@ class _SearchList(_NestedList):
             notes.append("INCOMPLETE search")
         if len(shown) < len(self):
             notes.append(f"showing {len(shown)} of {len(self)} retained items")
-        if shown and self._root:
+        search_path = getattr(self, "_search_path", None) or self._root
+        if shown and self._root and search_path != ".":
             relative = []
             for item in shown:
                 path = item.get("path") if isinstance(item, dict) else item
                 if not isinstance(path, str):
                     break
-                try:
-                    short = str(Path(path).relative_to(self._root))
-                except ValueError:
+                short = _relative_search_path(path, search_path)
+                if short is None:
                     break
                 relative.append({**item, "path": short} if isinstance(item, dict) else short)
             else:
@@ -372,9 +397,17 @@ class _SearchResult(_ToolResult):
                 if all(isinstance(path, str) and os.path.isabs(path) for path in paths):
                     root = os.path.commonpath(os.path.dirname(path) for path in paths)
             incomplete = bool(self.get("truncated") or self.get("outputCapped") or self.get("unreadable"))
-            values = _SearchList(values, root, incomplete)
-            self[self._list_field] = values
+            values = _SearchList(values, root, incomplete, self.get("searchPath"))
+            dict.__setitem__(self, self._list_field, values)
+        elif not hasattr(values, "_search_path") and "searchPath" in self:
+            values._search_path = self["searchPath"]
         return values
+
+    def __setitem__(self, key, value):
+        super().__setitem__(key, value)
+        # Unpickling fills dict subclasses one key at a time. Restore legacy aliases in place.
+        if key in (self._list_field, "searchPath") and isinstance(self.get(self._list_field), _SearchList):
+            self._search_list()
 
     def __getitem__(self, key):
         # Restored dict subclasses can contain the original plain lists without calling __init__.
@@ -391,7 +424,7 @@ class _GrepResult(_SearchResult):
     def paths(self) -> _SearchList:
         """Files among the retained matches, once each in first-match order."""
         matches = self["matches"]
-        return _SearchList(dict.fromkeys(row["path"] for row in matches), matches._root, matches._incomplete)
+        return matches._with_items(dict.fromkeys(row["path"] for row in matches))
 
     def __missing__(self, key: Any) -> Any:
         if key == "paths":

@@ -1,6 +1,7 @@
 """Exercise the MCP App resource, its real kernel tools, and the iframe transport."""
 
 import asyncio
+import json
 import os
 import re
 import shutil
@@ -8,6 +9,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -20,6 +22,14 @@ from agy_python_repl.manager import KernelManager
 PANEL = Path(__file__).resolve().parents[1] / "ui" / "panel.html"
 
 
+@contextmanager
+def standalone_panel(manager: KernelManager):
+    env = {"HOME": str(manager.data_dir.parent), "PATH": os.environ.get("PATH", os.defpath),
+           "PLUGIN_DATA": str(manager.data_dir)}
+    with patch.object(server, "_manager", manager), patch.dict(os.environ, env, clear=True):
+        yield
+
+
 class PanelTests(unittest.IsolatedAsyncioTestCase):
     async def test_registered_panel_and_real_kernel_actions(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -30,7 +40,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             (skill / "SKILL.md").write_text("---\nname: fixture-reader\ndescription: Fixture\n---\n")
             (package / "__init__.py").write_text("import fixture_dependency")
             manager = KernelManager(data_dir=root / "data", skill_roots=[skill.parent], project_skill_roots=[])
-            with patch.object(server, "_manager", manager), patch.dict(os.environ, {"PLUGIN_DATA": str(manager.data_dir)}):
+            with standalone_panel(manager):
                 async with create_connected_server_and_client_session(server.mcp) as client:
                     tools = {tool.name: tool for tool in (await client.list_tools()).tools}
                     for name in ("kernel_state", "app_kernel_action"):
@@ -245,3 +255,238 @@ check().catch(error => { console.error(error); process.exitCode = 1; });
 """
         result = subprocess.run(["node", "-"], input=bridge + checks, text=True, capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def _run_panel_ui(self, body_js: str, *, server_tools: bool = True) -> None:
+        scripts = re.findall(r"<script[^>]*>(.*?)</script>", PANEL.read_text(encoding="utf-8"), re.S)
+        caps = "{serverTools: {}}" if server_tools else "{}"
+        harness = f"""
+const assert = require('node:assert/strict');
+const nodes = new Map();
+function makeNode(tag, id) {{
+  const n = {{tagName: tag.toUpperCase(), id, textContent: '', hidden: false, disabled: false, value: '', dataset: {{}},
+    children: [], listeners: {{}}, style: {{setProperty(){{}}}},
+    append(...xs) {{
+      for (const x of xs) this.children.push(typeof x === 'string' ? {{textContent: x, children: []}} : x);
+      if (this.tagName === 'SELECT' && this.children.length && !this.children.some(c => c.value === this.value)) this.value = this.children[0].value;
+    }},
+    replaceChildren(...xs) {{ this.children = []; this.append(...xs); }},
+    addEventListener(ev, fn) {{ (this.listeners[ev] ||= []).push(fn); }},
+    setAttribute() {{}}, querySelector() {{}}, getBoundingClientRect() {{ return {{height: 100}}; }}}};
+  if (id) nodes.set(id, n);
+  return n;
+}}
+for (const id of ['refresh','attach','filter','filter-label','filter-text','history-title','status','error','kernels','history']) makeNode(id === 'filter' ? 'select' : 'div', id);
+let receiveFn;
+const pending = [];
+const parent = {{postMessage(msg) {{
+  if (msg.method === 'ui/initialize') setTimeout(() => receiveFn({{source: parent, origin: 'https://h.invalid',
+    data: {{jsonrpc: '2.0', id: msg.id, result: {{protocolVersion: '2026-01-26', hostCapabilities: {caps}}}}}}}), 0);
+  else if (msg.method === 'tools/call') pending.push({{id: msg.id, args: msg.params.arguments}});
+}}}};
+const window = {{parent, addEventListener(ev, fn) {{ if (ev === 'message') receiveFn = fn; }}}};
+const document = {{documentElement: nodes.get('status'), body: nodes.get('status'), getElementById: id => nodes.get(id), createElement: t => makeNode(t)}};
+function Option(t, v) {{ const o = makeNode('option'); o.textContent = t; o.value = v ?? t; return o; }}
+const deliver = (id, sc) => receiveFn({{source: parent, origin: 'https://h.invalid', data: {{jsonrpc: '2.0', id, result: {{structuredContent: sc}}}}}});
+const pushResult = (params) => receiveFn({{source: parent, origin: 'https://h.invalid', data: {{jsonrpc: '2.0', method: 'ui/notifications/tool-result', params}}}});
+const dump = n => n.children?.length ? n.children.map(dump).join(' | ') : (n.textContent || '');
+{scripts[0]}
+{scripts[1]}
+{body_js}
+"""
+        result = subprocess.run(["node", "-"], input=harness, text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    async def test_history_reports_diagnostics_and_output_truncation_like_card(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            manager = KernelManager(data_dir=root / "data", skill_roots=[], project_skill_roots=[])
+            try:
+                await manager.run_code("\n".join(f"v_{i:03d} = {i}" for i in range(268)), cwd=root)
+                snap = await manager.kernel_state("snapshot", cwd=root)
+                self.assertEqual(snap["status"], "ok")
+            finally:
+                await manager.shutdown_all()
+
+            reopened = KernelManager(data_dir=root / "data", skill_roots=[], project_skill_roots=[])
+            try:
+                diag_only = await reopened.run_code("print('short ok')\n42", cwd=root)
+                self.assertTrue(diag_only["details_truncated"])
+                self.assertFalse(diag_only["output_truncated"])
+                diag_history = reopened.get_overview()["history"]
+            finally:
+                await reopened.shutdown_all()
+
+            reopened_both = KernelManager(data_dir=root / "data", skill_roots=[], project_skill_roots=[])
+            try:
+                both = await reopened_both.run_code("print('甲' * 9000)", cwd=root)
+                self.assertTrue(both["details_truncated"])
+                self.assertTrue(both["output_truncated"])
+                both_history = reopened_both.get_overview()["history"]
+            finally:
+                await reopened_both.shutdown_all()
+
+            history = both_history + diag_history
+            self.assertEqual([(h["truncated"], h["details_truncated"]) for h in history], [(True, True), (False, True)])
+
+        if not shutil.which("node"):
+            return
+        self._run_panel_ui(f"""
+renderOverview({{kernels: [], history: {json.dumps(history)}}});
+const rendered = nodes.get('history').children.map(dump);
+assert.match(rendered[0], /ok · output truncated · diagnostics truncated/);
+assert.match(rendered[1], /ok · diagnostics truncated/);
+assert.doesNotMatch(rendered[1], /output truncated/);
+""")
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js runs the panel's interactive filter logic")
+    async def test_panel_filter_retained_history_readonly_scope_and_push_guards(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            manager = KernelManager(data_dir=root / "data", skill_roots=[], project_skill_roots=[])
+            with standalone_panel(manager):
+                async with create_connected_server_and_client_session(server.mcp) as client:
+                    async def call(name, **args):
+                        reply = await client.call_tool(name, args)
+                        self.assertFalse(reply.isError, reply.content)
+                        return reply.structuredContent
+
+                    await call("run_code", kernel="saved_only", cwd=folder, code="s_var = 1")
+                    await call("kernel_state", kernel="saved_only", action="snapshot")
+                    await manager.shutdown_all()
+                    manager._history.clear()
+                    manager._recorded_kernels.clear()
+
+                    await call("run_code", kernel="A", cwd=folder, code="a_var = 'hit_A'")
+                    for i in range(21):
+                        await call("run_code", kernel="B", cwd=folder, code=f"b_{i} = {i}")
+
+                    ov_default = await call("app_kernel_overview")
+                    self.assertEqual(len(ov_default["history"]), 20)
+                    self.assertEqual({row["kernel"] for row in ov_default["history"]}, {"B"})
+                    self.assertNotIn("recorded_kernels", ov_default)
+                    self.assertNotIn("history_filter_recorded", ov_default)
+
+                    ov_a = await call("app_kernel_overview", kernel="A")
+                    self.assertEqual([(r["kernel"], r["code_preview"]) for r in ov_a["history"]], [("A", "a_var = 'hit_A'")])
+                    self.assertTrue(ov_a["history_filter_recorded"])
+
+                    ov_b = await call("app_kernel_overview", kernel="B")
+                    self.assertEqual(len(ov_b["history"]), 20)
+
+                    ov_saved = await call("app_kernel_overview", kernel="saved_only")
+                    self.assertEqual(ov_saved["history"], [])
+                    self.assertFalse(ov_saved["history_filter_recorded"])
+
+                    for i in range(21, 121):
+                        await call("run_code", kernel="B", cwd=folder, code=f"b_{i} = {i}")
+                    ov_a_evicted = await call("app_kernel_overview", kernel="A")
+                    self.assertEqual(ov_a_evicted["history"], [])
+                    self.assertTrue(ov_a_evicted["history_filter_recorded"])
+
+            payloads = json.dumps({
+                "ov_default": ov_default, "ov_a": ov_a, "ov_b": ov_b,
+                "ov_saved": ov_saved, "ov_a_evicted": ov_a_evicted,
+            })
+            self._run_panel_ui(f"""
+const payloads = {payloads};
+async function run() {{
+  const tick = () => new Promise(r => setTimeout(r, 15));
+  await tick();
+  deliver(pending.shift().id, payloads.ov_default);
+  await tick();
+  const f = nodes.get('filter');
+  assert.deepEqual(f.children.map(o => o.value), ['', 'A', 'B', 'saved_only']);
+  assert.equal(nodes.get('filter-text').textContent, 'Kernel');
+
+  f.value = 'A'; f.listeners.change.forEach(fn => fn());
+  const reqA = pending.shift();
+  assert.equal(dump(nodes.get('history')), 'Loading recent cells for A…');
+  assert.deepEqual(reqA.args, {{kernel: 'A'}});
+  deliver(reqA.id, payloads.ov_a);
+  await tick();
+  assert.match(dump(nodes.get('history').children[0]), /hit_A/);
+
+  // B -> All followed by a late B push must keep All selected, not switch back to B.
+  f.value = 'B'; f.listeners.change.forEach(fn => fn());
+  deliver(pending.shift().id, payloads.ov_b);
+  await tick();
+  f.value = ''; f.listeners.change.forEach(fn => fn());
+  const reqAll = pending.shift();
+  assert.deepEqual(reqAll.args, {{}});
+  deliver(reqAll.id, payloads.ov_default);
+  await tick();
+  pushResult({{structuredContent: payloads.ov_b}});
+  await tick();
+  assert.equal(f.value, '');
+  deliver(pending.shift().id, payloads.ov_default);
+  await tick();
+  assert.equal(f.value, '');
+
+  // Bad push error must be caught and shown in #error.
+  pushResult({{isError: true, content: [{{type: 'text', text: 'Push rejected'}}]}});
+  await tick();
+  assert.equal(nodes.get('error').hidden, false);
+  assert.equal(nodes.get('error').textContent, 'Push rejected');
+
+  // Rapid A -> B out-of-order resolution keeps B.
+  f.value = 'A'; f.listeners.change.forEach(fn => fn());
+  const raceA = pending.shift();
+  f.value = 'B'; f.listeners.change.forEach(fn => fn());
+  const raceB = pending.shift();
+  deliver(raceB.id, payloads.ov_b);
+  await tick();
+  deliver(raceA.id, payloads.ov_a);
+  await tick();
+  assert.equal(f.value, 'B');
+
+  f.value = 'A'; f.listeners.change.forEach(fn => fn());
+  deliver(pending.shift().id, {{status:'error', error:'History request failed'}});
+  await tick();
+  assert.equal(dump(nodes.get('history')), 'Could not load recent cells for A.');
+  assert.equal(nodes.get('error').textContent, 'History request failed');
+
+  f.value = 'saved_only'; f.listeners.change.forEach(fn => fn());
+  deliver(pending.shift().id, payloads.ov_saved);
+  await tick();
+  assert.match(dump(nodes.get('history').children[0]), /ever run on saved_only/);
+
+  f.value = 'A'; f.listeners.change.forEach(fn => fn());
+  deliver(pending.shift().id, payloads.ov_a_evicted);
+  await tick();
+  assert.match(dump(nodes.get('history').children[0]), /last 100 retained cells/);
+}}
+run().catch(e => {{ console.error(e); process.exit(1); }});
+""")
+            # Read-only host: limits filter to returned 20 cells, labels scope, and never claims eviction.
+            ro_mixed = {**ov_default, "history": [ov_a["history"][0], *ov_default["history"][:19]]}
+            self._run_panel_ui(f"""
+const ovDefault = {json.dumps(ov_default)};
+const roMixed = {json.dumps(ro_mixed)};
+async function run() {{
+  const tick = () => new Promise(r => setTimeout(r, 15));
+  await tick();
+  pushResult({{structuredContent: ovDefault}});
+  await tick();
+  const f = nodes.get('filter');
+  assert.equal(nodes.get('history-title').textContent, 'Recent cells (shown 20)');
+  assert.equal(nodes.get('filter-text').textContent, 'Kernel (these 20)');
+  assert.deepEqual(f.children.map(o => o.value), ['', 'B']);
+
+  // Select A when A is in a 20-cell slice, then a newer 20-cell push drops A: must state read-only scope.
+  pushResult({{structuredContent: roMixed}});
+  await tick();
+  f.value = 'A'; f.listeners.change.forEach(fn => fn());
+  pushResult({{structuredContent: ovDefault}});
+  await tick();
+  const emptyMsg = dump(nodes.get('history').children[0]);
+  assert.match(emptyMsg, /20 recent cells shown here.*read-only/);
+  assert.doesNotMatch(emptyMsg, /cleared by the service/);
+
+  // Switching back to All and getting a late B push does not flip back to B.
+  f.value = ''; f.listeners.change.forEach(fn => fn());
+  pushResult({{structuredContent: {json.dumps(ov_b)}}});
+  await tick();
+  assert.equal(f.value, '');
+}}
+run().catch(e => {{ console.error(e); process.exit(1); }});
+""", server_tools=False)

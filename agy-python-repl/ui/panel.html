@@ -48,7 +48,7 @@
   </section>
   <section aria-labelledby="history-title">
     <div class="row"><h2 id="history-title">Recent cells</h2>
-      <label id="filter-label" hidden>Kernel <select id="filter"></select></label></div>
+      <label id="filter-label" hidden><span id="filter-text">Kernel</span> <select id="filter"></select></label></div>
     <div id="history"></div>
   </section>
   <script id="mcp-bridge">
@@ -183,7 +183,16 @@
     }
     function receive(method, params) {
       if (method === "ui/notifications/host-context-changed") theme(params || {});
-      if (method === "ui/notifications/tool-result") handle(() => renderOverview(unpack(params)));
+      if (method === "ui/notifications/tool-result") {
+        handle(() => {
+          const data = unpackOverview(params);
+          if ((data.history_filter || "") !== (filter.value || "")) {
+            if (host.supports("serverTools")) return refresh();
+            if (!filter.value) return;
+          }
+          renderOverview(data);
+        });
+      }
       if (method === "ui/notifications/tool-cancelled") byId("status").textContent = params?.reason || "Tool call cancelled.";
     }
     function kernelCard(kernel) {
@@ -244,12 +253,27 @@
       card.append(actions, detail);
       return card;
     }
+    function emptyHistoryMessage(selected) {
+      if (!selected) return host.supports("serverTools") ? "No cells executed yet." : "No cells in this overview.";
+      if (!host.supports("serverTools")) {
+        return `No cells for ${selected} in the ${overview.history.length} recent cells shown here (read-only host cannot query earlier history).`;
+      }
+      const capacity = Number.isFinite(overview.history_capacity) ? overview.history_capacity : 100;
+      if (overview.history_filter_recorded) {
+        return `No cells for ${selected} in the last ${capacity} retained cells (earlier history was cleared by the service).`;
+      }
+      return `No cells have ever run on ${selected} in this service.`;
+    }
     function renderHistory() {
-      const rows = overview.history.filter((cell) => !filter.value || cell.kernel === filter.value);
+      const selected = filter.value;
+      const rows = overview.history.filter((cell) => !selected || cell.kernel === selected);
       byId("history").replaceChildren(...rows.map((cell) => {
         const card = element("article");
         const heading = element("div", undefined, "row");
-        const status = cell.status + (cell.truncated ? " · output truncated" : "");
+        const flags = [];
+        if (cell.truncated) flags.push("output truncated");
+        if (cell.details_truncated) flags.push("diagnostics truncated");
+        const status = [cell.status, ...flags].join(" · ");
         heading.append(element("strong", cell.kernel));
         if (Number.isFinite(cell.total_duration_ms)) {
           const timing = element("details", undefined, "muted");
@@ -264,30 +288,56 @@
           `Explain this ${cell.status} Python cell on ${cell.kernel}: ${cell.code_preview}`)));
         return card;
       }));
-      if (!rows.length) byId("history").append(element("p", "No cells executed yet.", "muted"));
+      if (!rows.length) byId("history").append(element("p", emptyHistoryMessage(selected), "muted"));
     }
-    function renderOverview(data) {
+    function unpackOverview(reply) {
+      const data = unpack(reply);
       if (data.status === "error") throw new Error(data.error || data.reason || "Kernel overview failed.");
       if (!Array.isArray(data.kernels) || !Array.isArray(data.history)) throw new Error("The tool did not return a kernel overview.");
-      revision++;
+      return data;
+    }
+    function renderOverview(data) {
       overview = data;
       byId("kernels").replaceChildren(...data.kernels.map(kernelCard));
       if (!data.kernels.length) byId("kernels").append(element("p", "No active kernels yet.", "muted"));
-      const names = [...new Set(data.history.map((cell) => cell.kernel))];
+      const canQuery = host.supports("serverTools");
+      const known = canQuery
+        ? [...data.kernels.map((kernel) => kernel.name), ...(Array.isArray(data.history_kernels) ? data.history_kernels : [])]
+        : data.history.map((cell) => cell.kernel);
       const selected = filter.value;
+      const names = [...new Set(selected && !known.includes(selected) ? [...known, selected] : known)];
+      byId("history-title").textContent = canQuery ? "Recent cells" : `Recent cells (shown ${data.history.length})`;
+      byId("filter-text").textContent = canQuery ? "Kernel" : `Kernel (these ${data.history.length})`;
       filter.replaceChildren(new Option("All kernels", ""), ...names.map((name) => new Option(name, name)));
-      if (names.includes(selected)) filter.value = selected;
-      byId("filter-label").hidden = names.length < 2;
+      if (selected && names.includes(selected)) filter.value = selected;
+      byId("filter-label").hidden = names.length < 2 && !filter.value;
       attachButton.hidden = !host.supports("updateModelContext", "text");
-      byId("status").textContent = host.supports("serverTools") ? "" : "The host provides this overview in read-only mode.";
+      byId("status").textContent = canQuery ? "" : "The host provides this overview in read-only mode.";
       renderHistory();
+      revision++;
     }
     async function refresh() {
+      const requested = filter.value || null;
       const before = ++revision;
-      const data = unpack(await host.tool("app_kernel_overview"));
-      if (before === revision) renderOverview(data);
+      const history = byId("history");
+      const label = requested ? `recent cells for ${requested}` : "recent cells";
+      history.replaceChildren(element("p", `Loading ${label}…`, "muted"));
+      try {
+        const reply = await host.tool("app_kernel_overview", requested ? { kernel: requested } : {});
+        if (before !== revision) return;
+        const data = unpackOverview(reply);
+        if ((data.history_filter || null) !== requested) throw new Error("The host returned history for a different selection.");
+        renderOverview(data);
+      } catch (error) {
+        if (before !== revision) return;
+        history.replaceChildren(element("p", `Could not load ${label}.`, "muted"));
+        throw error;
+      }
     }
-    filter.addEventListener("change", renderHistory);
+    filter.addEventListener("change", () => {
+      if (host.supports("serverTools")) handle(refresh);
+      else renderHistory();
+    });
     refreshButton.addEventListener("click", () => handle(refresh));
     attachButton.addEventListener("click", () => handle(async () => {
       const summary = overview.kernels.map((kernel) => `${kernel.name} (${kernel.alive ? "alive" : "stopped"}, Python ${kernel.python || "?"})`).join(", ");

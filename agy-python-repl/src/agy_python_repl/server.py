@@ -121,8 +121,8 @@ async def open_kernel_panel() -> ToolReply:
 
 
 @mcp.tool(name="app_kernel_overview", meta=APP_ONLY_META)
-async def app_kernel_overview() -> dict[str, Any]:
-    return _panel_manager().get_overview()
+async def app_kernel_overview(kernel: str | None = None) -> dict[str, Any]:
+    return _panel_manager().get_overview(kernel=kernel)
 
 
 @mcp.tool(name="app_kernel_action", meta=APP_ONLY_META)

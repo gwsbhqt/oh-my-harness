@@ -49,6 +49,8 @@ _SNAPSHOT_PROTECTION_MESSAGE = (
 
 # AGY adds a hook/timestamp prefix and clips tool text around 10 KiB.
 _HOST_TEXT_BYTES = 8 * 1024
+_HISTORY_CAPACITY = 100
+_OVERVIEW_HISTORY_LIMIT = 20
 
 
 def _json_text(value: Any) -> str:
@@ -211,6 +213,7 @@ class CellHistoryEntry:
     total_duration_ms: int
     timestamp: float
     truncated: bool = False
+    details_truncated: bool = False
 
 
 @dataclass(slots=True)
@@ -309,6 +312,7 @@ class KernelManager:
         self._kernels: dict[str, ManagedKernel] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._history: list[CellHistoryEntry] = []
+        self._recorded_kernels: set[str] = set()
 
     def _kernel_identity(self, kernel: str) -> tuple[str, Path]:
         name = kernel or "default"
@@ -523,7 +527,11 @@ class KernelManager:
                 break
 
         out = _output_receipt(out, res, self.data_dir / "overflow" / storage, self.max_output_chars)
+        is_truncated = bool(out.get("truncated"))
+        output_truncated = is_truncated and bool(out.get("output_truncated", True))
+        details_truncated = is_truncated and bool(out.get("details_truncated", False))
 
+        self._recorded_kernels.add(key)
         self._history.append(
             CellHistoryEntry(
                 cell_id=res.cell_id,
@@ -533,11 +541,12 @@ class KernelManager:
                 duration_ms=elapsed_ms,
                 total_duration_ms=int((time.monotonic() - service_started) * 1000),
                 timestamp=time.time(),
-                truncated=out.get("truncated", False),
+                truncated=output_truncated,
+                details_truncated=details_truncated,
             )
         )
-        if len(self._history) > 100:
-            self._history = self._history[-100:]
+        if len(self._history) > _HISTORY_CAPACITY:
+            self._history = self._history[-_HISTORY_CAPACITY:]
         return out
 
     @staticmethod
@@ -738,8 +747,10 @@ class KernelManager:
 
             raise ValueError(f"Unknown kernel_state action: {action!r}")
 
-    def get_overview(self) -> dict[str, Any]:
-        return {
+    def get_overview(self, *, kernel: str | None = None) -> dict[str, Any]:
+        selected = kernel if isinstance(kernel, str) and kernel else None
+        source = [h for h in self._history if h.kernel == selected] if selected is not None else self._history
+        overview: dict[str, Any] = {
             "kernels": [
                 {
                     "name": k.name,
@@ -762,10 +773,17 @@ class KernelManager:
                     "duration_ms": h.duration_ms,
                     "total_duration_ms": h.total_duration_ms,
                     "truncated": h.truncated,
+                    "details_truncated": h.details_truncated,
                 }
-                for h in reversed(self._history[-20:])
+                for h in reversed(source[-_OVERVIEW_HISTORY_LIMIT:])
             ],
+            "history_capacity": _HISTORY_CAPACITY,
+            "history_kernels": list(dict.fromkeys(h.kernel for h in reversed(self._history))),
         }
+        if selected is not None:
+            overview["history_filter"] = selected
+            overview["history_filter_recorded"] = selected in self._recorded_kernels
+        return overview
 
     async def shutdown_all(self) -> None:
         # Include in-flight starts and serialize each close with its final execution/save.

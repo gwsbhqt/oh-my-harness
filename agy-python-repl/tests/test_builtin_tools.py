@@ -180,7 +180,7 @@ await write(p, "first\r\n\r\nthird\nlast\n")''')
         all_text = ["docs/.private/secret.txt", "docs/deep/two.txt", "docs/one.txt"]
         await self.assert_cell_value(manager, "r = await glob('**/*.txt', d)\nsorted(r.paths)", all_text)
         await self.assert_cell_value(
-            manager, "r = await glob('**/node_modules/*.txt', d)\n(r.paths, (await read(r.paths[0])).text)",
+            manager, "r = await glob('**/node_modules/*.txt', d)\n(list(r.paths), (await read(r.paths[0])).text)",
             (["docs/node_modules/pkg.txt"], "token"),
         )
         preview = await self.cell(manager, "await glob('*.txt', d, limit=1)")
@@ -214,6 +214,79 @@ await write(p, "first\r\n\r\nthird\nlast\n")''')
             folder.mkdir(parents=True)
             (folder / "order.txt").write_text("ready\nready again\n", encoding="utf-8")
         return catalog
+
+    async def test_relative_search_list_previews_keep_readable_paths_for_directory_and_file_inputs(self) -> None:
+        quarter = self.workspace / "records/quarter"
+        quarter.mkdir(parents=True)
+        for name in ("one", "two"):
+            (quarter / f"{name}.txt").write_text("due\n", encoding="utf-8")
+        (self.workspace / "archive").mkdir()
+        result = await self.new_manager().run_code("""
+p = Path('records') / 'quarter'
+for root in (p, Path('archive') / '..' / p):
+    files = await glob('*.txt', root)
+    hits = await grep('due', root, include='*.txt')
+    single = await grep('due', root / 'one.txt', include='*.txt')
+    names = [str(root / name) for name in ('one.txt', 'two.txt')]
+    assert sorted(files.paths) == sorted(hits.paths) == names
+    assert sorted(m.path for m in hits.matches) == names
+    assert json.loads(json.dumps(single.paths)) == [names[0]]
+    assert (await read(Path(single.matches[0].path))).text == 'due'
+    for values in (files, hits, files.paths[:2], hits.matches[:2], hits.paths[:2], single.matches, single.paths):
+        view = repr(values)
+        assert view.count(str(root.absolute())) == 1, view
+        assert view.count(str(root)) == 1 and 'one.txt' in view, view
+    for outside in ('outside.txt', str(root / '..' / 'outside.txt'), str(Path.cwd() / 'outside.txt')):
+        sample = files.paths[:1]
+        sample.append(outside)
+        assert 'paths relative to' not in repr(sample) and repr(outside) in repr(sample)
+        mixed = hits.matches[:1]
+        mixed.append({'path': outside, 'line': 'later', 'lineNumber': 1})
+        assert 'paths relative to' not in repr(mixed) and repr(outside) in repr(mixed)
+await edit(single.paths[0], 'due', 'paid')
+default = await glob('*.txt')
+assert repr(default.paths[:2]) == repr(list(default.paths[:2]))
+""", cwd=self.workspace)
+        self.assertEqual(result["status"], "ok", result)
+        self.assertEqual((quarter / "one.txt").read_bytes(), b"paid\n")
+
+    async def test_restored_relative_search_lists_keep_aliases_and_search_time_root_after_chdir(self) -> None:
+        for home, word in [(self.workspace, "original"), (self.workspace / "elsewhere", "different")]:
+            folder = home / "records/quarter"
+            folder.mkdir(parents=True)
+            for name in ("one", "two"):
+                (folder / f"{name}.txt").write_text(f"{word} due\n", encoding="utf-8")
+        manager = self.new_manager()
+        pid = await self.cell(manager, """
+home = Path.cwd()
+p = Path('records/quarter')
+g = await glob('*.txt', p)
+s = await grep('due', p)
+paths, rows = g.paths, s.matches
+slice_paths, slice_rows, unique = paths[:2], rows[:2], s.paths[:2]
+# Earlier list snapshots stored the absolute display root but not the original search path.
+del paths._search_path, rows._search_path
+os.getpid()
+""")
+        saved = await manager.kernel_state("snapshot")
+        self.assertEqual(saved["status"], "ok", saved)
+        await manager.shutdown_all()
+        restored = await self.new_manager().run_code("""
+os.chdir(home / 'elsewhere')
+for view in (paths, rows, slice_paths, slice_rows, unique):
+    text = repr(view[:2])
+    assert text.count(str(home / p)) == 1 and str(Path.cwd() / p) not in text, text
+    assert text.count(str(p)) == 1 and 'one.txt' in text and 'two.txt' in text, text
+assert paths is g.paths and rows is s.matches
+assert (await read(paths[0])).text == 'different due'
+os.chdir(home)
+assert (await read(paths[0])).text == 'original due'
+os.getpid()
+""", cwd=self.workspace)
+        self.assertEqual(restored["status"], "ok", restored)
+        self.assertTrue(restored["restored"]["restored"], restored)
+        self.assertFalse(restored["restored"]["failed"])
+        self.assertNotEqual(pid, restored["result"])
 
     async def test_search_list_print_and_slices_retain_absolute_paths_and_full_rows(self) -> None:
         catalog = self.make_search_catalog()
@@ -376,7 +449,7 @@ os.getpid()
         self.assertIn("\nsrc/new/item.py", preview)
         await self.assert_cell_value(manager, "rows = [(p, (await read(p)).text) for p in _.paths]\nsorted(rows)",
                                      [(str(repo / "src/new/item.py"), "item"), (str(repo / "src/top.py"), "top")])
-        await self.assert_cell_value(manager, "(await glob('catalog/src/*.py', 'catalog')).paths",
+        await self.assert_cell_value(manager, "list((await glob('catalog/src/*.py', 'catalog')).paths)",
                                      ["catalog/catalog/src/nested.py"])
         await self.assert_cell_value(manager, "(await glob('catalog/src/*.py')).paths", ["catalog/src/top.py"])
         await self.assert_cell_value(manager, "(await glob('src/**/*.py')).paths", ["src/cwd.py"])
