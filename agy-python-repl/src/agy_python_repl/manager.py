@@ -11,13 +11,15 @@ import re
 import sys
 import tempfile
 import time
-from dataclasses import asdict, dataclass, field
+from contextlib import AsyncExitStack
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, BinaryIO
 
 import python_repl_core
 from python_repl_core.kernel_client import CellResult, KernelClient, KernelProtocolError
 from python_repl_core.output_budget import bound_text
+from python_repl_core.skill_dependencies import PREPARE_TIMEOUT_SECONDS
 from python_repl_core.skill_discovery import SkillEntry, discover_python_skills
 from python_repl_core.snapshot_store import SnapshotPair, read_manifest, reset_snapshot, try_publish_prepared_snapshot
 
@@ -38,6 +40,7 @@ def _name_warning(name: str, storage: Path) -> dict[str, str]:
     return {}
 
 
+_CONTROL_TIMEOUT_SECONDS = 30.0
 _BOOTSTRAP_REPORT_MIME = "application/vnd.agy-python-repl.bootstrap+json"
 _BUILTIN_SKILLS_DIR = Path(__file__).resolve().parents[2] / "skills"
 _SNAPSHOT_PROTECTION_MESSAGE = (
@@ -166,14 +169,19 @@ def _output_receipt(
         cap //= 2
 
 
-async def _control_cell(client: KernelClient, code: str, operation: str) -> CellResult:
-    result = await client.execute(code, timeout_s=30.0)
+async def _control_cell(client: KernelClient, code: str, operation: str, *, timeout_s: float | None = None) -> CellResult:
+    result = await client.execute(code, timeout_s=_CONTROL_TIMEOUT_SECONDS if timeout_s is None else timeout_s)
     if result.timed_out:
         raise KernelProtocolError(f"{operation} timed out")
     if result.status != "ok":
         error = result.error or {}
         raise KernelProtocolError(f"{operation} failed: {error.get('ename', 'Error')}: {error.get('evalue', result.status)}")
     return result
+
+
+def _bootstrap_value(result: CellResult) -> Any:
+    return next((frame[_BOOTSTRAP_REPORT_MIME] for frame in reversed(result.displays)
+                 if _BOOTSTRAP_REPORT_MIME in frame), None)
 
 
 async def _user_names(client: KernelClient) -> list[str]:
@@ -289,13 +297,16 @@ class ManagedKernel:
         if not isinstance(update, dict) or "error" not in update:
             return
         name, error = update.get("import_name"), update["error"]
-        failed = self.skill_report["failed"]
-        if not isinstance(name, str) or name not in failed:
+        failed, loaded = self.skill_report["failed"], self.skill_report["loaded"]
+        if not isinstance(name, str) or (name not in failed and name not in loaded):
             return
-        if error is None:
-            self.skill_report["loaded"] = sorted([*self.skill_report["loaded"], name])
+        if error is None and name in failed:
+            loaded.append(name)
+            loaded.sort()
             del failed[name]
         elif isinstance(error, str):
+            if name in loaded:
+                loaded.remove(name)
             failed[name] = error
 
     def skill_status(self) -> dict[str, Any]:
@@ -421,6 +432,7 @@ class KernelManager:
                 entry for entry in discover_python_skills(skill_roots=[_BUILTIN_SKILLS_DIR])
                 if entry.import_name not in configured
             )
+            entries = [replace(entry, source_root=os.path.realpath(entry.source_root)) for entry in entries]
         ownership_fd = ownership.fileno()
         snapshot, manifest = snapshot_paths(self.data_dir, storage)
         caller_path = os.environ.get("PYTHONPATH")
@@ -463,9 +475,14 @@ class KernelManager:
         )
         try:
             await client.start()
-            boot = await _control_cell(client, bootstrap_code, "Kernel bootstrap")
-            report = next((frame[_BOOTSTRAP_REPORT_MIME] for frame in reversed(boot.displays)
-                           if _BOOTSTRAP_REPORT_MIME in frame), None)
+            selected = _bootstrap_value(await _control_cell(client, bootstrap_code, "Kernel bootstrap"))
+            if type(selected) is not int or not 0 <= selected <= len(entries):
+                raise KernelProtocolError("Kernel bootstrap returned an invalid skill report")
+            if selected:
+                await _control_cell(client, "await skills._prepare_all()", "Preparing Python skill dependencies",
+                                    timeout_s=_CONTROL_TIMEOUT_SECONDS + selected * PREPARE_TIMEOUT_SECONDS)
+            bind = f"__import__('rlm.repl', fromlist=['emit']).emit({{{_BOOTSTRAP_REPORT_MIME!r}: skills._bind_all()}})"
+            report = _bootstrap_value(await _control_cell(client, bind, "Importing Python skills"))
             if not (
                 isinstance(report, dict)
                 and isinstance(report.get("loaded"), list)
@@ -506,22 +523,35 @@ class KernelManager:
         code: str,
         *,
         kernel: str = "default",
-        timeout_seconds: float = 60.0,
+        timeout_seconds: float | None = None,
         cwd: Path | None = None,
     ) -> dict[str, Any]:
         service_started = time.monotonic()
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout_seconds if timeout_seconds is not None else None
         key, storage = self._kernel_identity(kernel)
-        async with self._locks.setdefault(key, asyncio.Lock()):
-            managed = await self._ensure_kernel(key, storage, cwd=cwd)
+        async with AsyncExitStack() as stack:
+            startup = asyncio.timeout_at(deadline)
+            try:
+                async with startup:
+                    await stack.enter_async_context(self._locks.setdefault(key, asyncio.Lock()))
+                    managed = await self._ensure_kernel(key, storage, cwd=cwd)
+            except TimeoutError:
+                if not startup.expired():
+                    raise
+                return {"status": "timeout", "timeout_seconds": timeout_seconds, "code_started": False}
+            remaining = deadline - loop.time() if deadline is not None else 60.0
+            if remaining <= 0:
+                return {"status": "timeout", "timeout_seconds": timeout_seconds, "code_started": False}
             execution_started = time.monotonic()
-            res: CellResult = await managed.client.execute(code, timeout_s=timeout_seconds)
+            res: CellResult = await managed.client.execute(code, timeout_s=remaining)
             elapsed_ms = int((time.monotonic() - execution_started) * 1000)
             managed.last_used_at = time.time()
 
             status = "timeout" if res.timed_out else res.status
             out: dict[str, Any] = {"status": status}
             if status == "timeout":
-                out["timeout_seconds"] = timeout_seconds
+                out["timeout_seconds"] = timeout_seconds if deadline is not None else remaining
             if managed.pending_state_loss:
                 out["state_loss"] = "The previous kernel exited. Its live state was lost because no snapshot was restored."
                 managed.pending_state_loss = False

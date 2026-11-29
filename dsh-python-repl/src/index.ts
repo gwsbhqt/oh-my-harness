@@ -105,7 +105,7 @@ export const Config = Schema.object({
     .volatile()
     .min(1000)
     .default(30_000)
-    .description('Host-side ceiling for kernel handshake and complete bootstrap, including skill imports. Expiry kills this kernel; external effects are not rolled back.'),
+    .description('Host-side ceiling for handshake and bootstrap, including module imports. Skill dependency preparation has a separate per-skill budget.'),
   teardownGraceMs: Schema.natural()
     .volatile()
     .min(500)
@@ -659,8 +659,8 @@ export class PythonReplRuntime extends PtcRuntime {
       const report = session.skillReport
       parts.push(`Skill imports in this kernel: ${JSON.stringify(report.loaded)}.`)
       if (report.failed.length) parts.push(`Skill import failures: ${report.failed.map(s => `${s.skill}: ${s.reason}`).join('; ')}. See skills.describe for details.`)
-      const retryable = report.skills.flatMap(s => s.retryable === true && s.import_name ? [s.import_name] : [])
-      if (retryable.length) parts.push(`After fixing a dependency, use await skills.retry(${JSON.stringify(retryable[0])}) in this kernel. The eligible Python module names are ${JSON.stringify(retryable)}.`)
+      const retryable = report.skills.flatMap(s => s.retryable === true && !s.restart_required && s.import_name ? [s.import_name] : [])
+      if (retryable.length) parts.push(`After resolving a reported failure, use await skills.retry(${JSON.stringify(retryable[0])}) in this kernel. The eligible Python module names are ${JSON.stringify(retryable)}.`)
     } else {
       parts.push('No current kernel import/restore result is available. Do not assume old variables exist; inspect the next startup result.')
     }
@@ -1142,7 +1142,7 @@ async function uvPython(version: string): Promise<string> {
 export const KERNEL_PACKAGES = [
   'requests', 'httpx', 'pyyaml', 'tomli', 'python-dotenv', 'pandas', 'numpy', 'scipy',
   'beautifulsoup4', 'lxml', 'pydantic', 'tyro', 'dill', 'matplotlib', 'openpyxl',
-  'websockets>=15,<17',
+  'websockets>=15,<17', 'packaging>=24.2',
 ] as const
 
 /**

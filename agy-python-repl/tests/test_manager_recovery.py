@@ -126,6 +126,52 @@ class ManagerRecoveryTests(unittest.IsolatedAsyncioTestCase):
             await self.cell("1 + 1")
         self.assertEqual((await self.manager.kernel_state("list"))["active_kernels"], [])
 
+    async def test_startup_prepares_before_the_default_cell_and_spends_an_explicit_budget(self):
+        self.add_skill(self.user, "fixture")
+        skill = self.user / "agy-use"
+        (skill / "pyproject.toml").write_text('[project]\ndependencies = []\n')
+        (skill / "src/agy_use/__init__.py").write_text("import time\ntime.sleep(0.12)\norigin = 'fixture'\n")
+        user_code = "skills.agy_use.origin"
+        preparation_limits, import_limits, cell_limits = [], [], []
+        execute = manager_module.KernelClient.execute
+
+        async def observe(client, code, *, timeout_s=60.0):
+            if code == "await skills._prepare_all()":
+                preparation_limits.append(timeout_s)
+            if "skills._bind_all()" in code:
+                import_limits.append(timeout_s)
+            if code == user_code:
+                cell_limits.append(timeout_s)
+            return await execute(client, code, timeout_s=timeout_s)
+
+        with patch.object(manager_module.KernelClient, "execute", observe), \
+             patch.object(manager_module, "PREPARE_TIMEOUT_SECONDS", 2.0):
+            default = await self.cell(user_code)
+            explicit = await self.cell(user_code, kernel="explicit", timeout_seconds=3)
+            timed = await self.cell("Path('too-late').touch()", kernel="short", timeout_seconds=0.05)
+        self.assertEqual((default["result"], explicit["result"]), ("'fixture'", "'fixture'"))
+        self.assertTrue(preparation_limits and all(limit == 32 for limit in preparation_limits))
+        self.assertTrue(import_limits and all(limit == 30 for limit in import_limits))
+        self.assertEqual(cell_limits[0], 60.0)
+        self.assertGreater(cell_limits[1], 0)
+        self.assertLess(cell_limits[1], 3 - 0.12)
+        self.assertEqual(timed, {"status": "timeout", "timeout_seconds": 0.05, "code_started": False})
+        self.assertFalse((self.root / "too-late").exists())
+        self.assertNotIn("short", self.manager._kernels)
+
+    async def test_blocked_skill_import_uses_the_control_deadline_after_preparation(self):
+        self.add_skill(self.user, "fixture")
+        skill = self.user / "agy-use"
+        (skill / "pyproject.toml").write_text('[project]\ndependencies = []\n')
+        (skill / "src/agy_use/__init__.py").write_text(
+            "import time\nfrom pathlib import Path\nPath('importing').touch()\ntime.sleep(20)\n")
+        with patch.object(manager_module, "_CONTROL_TIMEOUT_SECONDS", 1.0):
+            with self.assertRaisesRegex(RuntimeError, "Importing Python skills timed out"):
+                await self.cell("Path('user-code').touch()")
+        self.assertTrue((self.root / "importing").exists())
+        self.assertFalse((self.root / "user-code").exists())
+        self.assertEqual((await self.manager.kernel_state("list"))["active_kernels"], [])
+
     async def test_timeout_keeps_live_pid_and_data_across_the_next_save(self) -> None:
         payload = {"rows": [1, 3, 5], "title": "雪"}
         await self.cell(f"import asyncio, os\npid = os.getpid()\npayload = {payload!r}")

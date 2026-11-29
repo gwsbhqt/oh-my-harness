@@ -54,7 +54,25 @@ def _background_doc(subagent):
     return "Run long work after this cell ends, as a DSH background job; DSH wakes you when it finishes."
 
 
-def _bootstrap(tool_names, top_level_names, epoch, skill_entries=(), disabled_skills=(), skill_renames=None):
+async def _prepare_skills(skill_entries, disabled_skills, skill_renames):
+    """Prepare only trusted skill declarations, before running any module-level skill code."""
+    import dsh_kernel as _bridge
+    import rlm.repl as _repl
+    import skills as _skills
+
+    def report_skill_retry(record):
+        update = {key: record[key] for key in ("skill", "import_name", "status", "retryable")}
+        for key in ("reason", "restart_required"):
+            if key in record:
+                update[key] = record[key]
+        _repl.emit({"application/vnd.dsh.skill-import+json": update})
+
+    _bridge.skills = _skills._SkillsNamespace(skill_renames, on_retry=report_skill_retry)
+    records = await _skills.prepare(skill_entries, disabled_skills)
+    _bridge.skills._report = _skills._load_report(records)
+
+
+def _bootstrap(tool_names, top_level_names, epoch):
     """Build the namespace. Returns the skill report for the host."""
     import rlm.repl as _repl
     import dsh_kernel as _bridge
@@ -74,13 +92,6 @@ def _bootstrap(tool_names, top_level_names, epoch, skill_entries=(), disabled_sk
     for name in tool_names:
         _bridge.tools._put(name, _bridge._proxy(name))
 
-    def report_skill_retry(record):
-        update = {key: record[key] for key in ("skill", "import_name", "status", "retryable")}
-        if "reason" in record:
-            update["reason"] = record["reason"]
-        _repl.emit({"application/vnd.dsh.skill-import+json": update})
-
-    _bridge.skills = _skills._SkillsNamespace(skill_renames, on_retry=report_skill_retry)
     # repl.helpers()/describe show this line; a subagent must not read "DSH wakes you".
     _Repl.background.__doc__ = _background_doc(_bridge._SUBAGENT)
     ns["tools"] = _bridge.tools
@@ -101,7 +112,7 @@ def _bootstrap(tool_names, top_level_names, epoch, skill_entries=(), disabled_sk
     # Skills are pre-imported here, before the first user cell: the model is
     # never asked to perform a load step (no skills.load). A skill that fails
     # is reported and excluded; the rest still load.
-    skill_report = _skills.load(list(skill_entries), _bridge.skills, list(disabled_skills))
+    skill_report = _skills.bind_prepared(_bridge.skills._records(), _bridge.skills)
     # Before any snapshot or restore: modules and skills are saved by name (python/snapshot_refs.py).
     import snapshot_refs as _snapshot_refs
 

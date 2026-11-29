@@ -24,6 +24,7 @@ from python_repl_core.introspect import (
     safe_type_name as _safe_type_name,
 )
 from python_repl_core.preview import preview as _preview
+from python_repl_core.skill_dependencies import prepare_skill_dependencies
 from python_repl_core.skills_runtime import _SkillsNamespace, install_skills_import_guard
 
 from agy_python_repl.builtin_tools import (
@@ -220,6 +221,25 @@ _TOOL_DICT_TYPES: tuple[type[dict], ...] = (*_RESULT_DICT_TYPES, _PreviewResult)
 _PREVIEW_DICT_TYPES: tuple[type[dict], ...] = (*_TOOL_DICT_TYPES, _ReadCopyResult, _SaveCopyResult)
 
 
+def _launcher_environment() -> tuple[Path | None, str | None]:
+    data = os.environ.get("PLUGIN_DATA")
+    constraints = os.environ.get("AGY_PYTHON_REPL_CONSTRAINTS")
+    if (data and constraints and constraints.strip() and sys.prefix != sys.base_prefix
+            and Path(sys.prefix).resolve() == (Path(data) / "venv").resolve()):
+        return Path(sys.prefix), constraints
+    return None, None
+
+
+def _restart_step(kernel: str | None = None) -> dict[str, Any]:
+    arguments = {"action": "restart"}
+    if kernel is not None:
+        arguments["kernel"] = kernel
+    return {
+        "tool": "kernel_state", "arguments": arguments,
+        "instruction": 'Use the kernel_state tool with action="restart" for this kernel to load the updated modules.',
+    }
+
+
 class _ReplHelper:
     """Kernel inspection, helper listing, package installation and recovery copies.
 
@@ -338,17 +358,12 @@ class _ReplHelper:
         """Install analysis libraries in the plugin environment and refresh the running kernel."""
         from python_repl_core import packages
 
-        data = os.environ.get("PLUGIN_DATA")
-        constraints = os.environ.get("AGY_PYTHON_REPL_CONSTRAINTS")
-        if not data or not constraints or Path(sys.prefix).resolve() != (Path(data) / "venv").resolve():
+        environment, constraints = _launcher_environment()
+        if environment is None:
             raise RuntimeError("repl.install requires the workbench launcher and its PLUGIN_DATA/venv environment")
         result = dict(await packages.install(list(specs), upgrade=upgrade, timeout=timeout, constraints=constraints))
         if result["stale"]:
-            result["next_step"] = {
-                "tool": "kernel_state",
-                "arguments": {"action": "restart"},
-                "instruction": "Restart this conversation's kernel to load the updated modules.",
-            }
+            result["next_step"] = _restart_step()
         return result
 
     def vars(self, query: str = "") -> list[str]:
@@ -367,16 +382,28 @@ def _report_skill_retry(name: str, error: str | None) -> None:
 def install_antigravity_surface(
     skill_entries: list[dict[str, Any]], *, kernel: str, copy_session: str | None = None,
     capture_dir: str | None = None,
-) -> dict[str, Any]:
-    """Prepare the cell namespace and return the skill load report."""
+) -> int:
+    """Bind the cell surface and return the number of selected skills to prepare."""
     import dill._dill as dill_impl
     from rlm import repl as prime
     from python_repl_core.snapshot_names import install_snapshot_names
 
     install_snapshot_names(dill_impl, legacy_underscore_aliases=False, copy_session=copy_session)
     ns = sys.modules["__main__"].__dict__
-    skills_ns = _SkillsNamespace(on_retry=_report_skill_retry)
-    report = skills_ns._register_all(skill_entries)
+    environment, constraints = _launcher_environment()
+
+    async def prepare_skill(directory: Path) -> dict[str, Any]:
+        result = await prepare_skill_dependencies(directory, environment=environment, constraints=constraints)
+        if result["status"] == "restart_required":
+            step = _restart_step(kernel)
+            result["next_step"] = step
+            result["reason"] += " " + step["instruction"]
+        elif result["status"] == "failed" and environment is None:
+            result["reason"] += " Automatic installation requires the Python REPL launcher and its PLUGIN_DATA/venv."
+        return result
+
+    skills_ns = _SkillsNamespace(on_retry=_report_skill_retry, prepare_dependencies=prepare_skill)
+    selected = skills_ns._register_all(skill_entries)
     install_skills_import_guard(ns, skills_ns)
 
     tools_surface = create_builtin_tools(capture_dir=Path(capture_dir) if capture_dir else None)
@@ -396,4 +423,4 @@ def install_antigravity_surface(
     # Old snapshots may contain user functions with names that later became built-ins.
     prime._RESTORE_SKIP.update({"skills", "repl"})
 
-    return report
+    return selected

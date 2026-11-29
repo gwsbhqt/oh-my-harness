@@ -19,10 +19,13 @@ chooses `repl.restart()`.
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
+import errno
 import importlib
 import importlib.metadata
 import importlib.util
 import os
+import re
 import shutil
 import site
 import sys
@@ -84,13 +87,20 @@ def _distributions(target: Path) -> dict[str, tuple[str, Path]]:
         except Exception:  # noqa: BLE001 - a broken dist-info is reported by the installer, not here
             continue
         if name:
-            found[name.lower().replace("_", "-").replace(".", "-")] = (version, info)
+            found[re.sub(r"[-_.]+", "-", name).lower()] = (version, info)
     return found
 
 
-def _top_level_modules(info: Path) -> list[str]:
+def installed_version_constraints() -> list[str]:
+    paths = sysconfig.get_paths()
+    versions = {}
+    for directory in {paths["purelib"], paths["platlib"]}:
+        versions.update(_distributions(Path(directory)))
+    return [f"{name}=={version}" for name, (version, _) in sorted(versions.items())]
+
+
+def _top_level_modules(dist: importlib.metadata.Distribution) -> list[str]:
     """Importable top-level names a distribution provides."""
-    dist = importlib.metadata.Distribution.at(info)
     listed = dist.read_text("top_level.txt")
     if listed:
         names = [line.strip() for line in listed.splitlines()]
@@ -137,6 +147,53 @@ class InstallResult(dict):
     __str__ = __repr__
 
 
+@asynccontextmanager
+async def installation_lock():
+    """Serialize resolver decisions and writes across kernels that share this venv."""
+    with (Path(sys.prefix) / ".python-repl-install.lock").open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+
+            def acquire():
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            def acquire():
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        while True:
+            try:
+                acquire()
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
+                    raise
+                await asyncio.sleep(0.05)
+        yield
+
+
+# Loaded modules keep their old objects until this process restarts.
+_stale_by_distribution: dict[str, set[str]] = {}
+_observed_versions: dict[str, str] = {}
+
+
+def observe_installed_version(name: str, dist: importlib.metadata.Distribution) -> None:
+    """Notice a shared venv update made by a different kernel since this skill was prepared."""
+    version = dist.version
+    previous = _observed_versions.get(name)
+    if previous is not None and previous != version:
+        loaded = set(_top_level_modules(dist)).intersection(sys.modules)
+        if loaded:
+            _stale_by_distribution.setdefault(name, set()).update(loaded)
+    _observed_versions[name] = version
+
+
+def stale_modules(distributions: set[str]) -> list[str]:
+    return sorted({module for name in distributions for module in _stale_by_distribution.get(name, ())})
+
+
 async def install(
     specs: list[str], *, upgrade: bool = False, timeout: float | None = 900, constraints: str | None = None,
 ) -> InstallResult:
@@ -148,6 +205,14 @@ async def install(
         raise ValueError(f"installer options are not accepted as requirements: {bad}; use upgrade=True for --upgrade")
     if sys.prefix == sys.base_prefix:
         raise RuntimeError(f"this kernel runs on {sys.executable}, not in its own venv, so repl.install is unavailable here")
+    async with installation_lock():
+        return await install_locked(specs, upgrade=upgrade, timeout=timeout, constraints=constraints)
+
+
+async def install_locked(
+    specs: list[str], *, upgrade: bool = False, timeout: float | None = 900, constraints: str | None = None,
+) -> InstallResult:
+    """Install after the caller has verified the venv and acquired its installation lock."""
     uv = shutil.which("uv")
     if uv is None:
         raise RuntimeError("repl.install needs `uv` on PATH, the installer the kernel venv was built with")
@@ -171,15 +236,18 @@ async def install(
     try:
         stdin = constraints.encode() if constraints is not None else None
         out, err = await asyncio.wait_for(proc.communicate(stdin), timeout)
-    except asyncio.TimeoutError:
-        proc.kill()
-        await proc.wait()
+    except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
+        if proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+        await proc.communicate()
         _refresh(target, seen_pth)
+        if isinstance(exc, asyncio.CancelledError):
+            raise
         raise RuntimeError(f"uv did not finish within {timeout} s and was killed; "
                            "the kernel venv may hold a partial install") from None
-    except asyncio.CancelledError:
-        proc.kill()
-        raise
     _refresh(target, seen_pth)
     if proc.returncode != 0:
         text = _tail(err.decode(errors="replace")) or _tail(out.decode(errors="replace"))
@@ -191,9 +259,14 @@ async def install(
         previous = before.get(name)
         if previous is None or previous[0] != version:
             changed.append({"name": name, "version": version, "previous": previous[0] if previous else None,
-                            "modules": _top_level_modules(info)})
+                            "modules": _top_level_modules(importlib.metadata.Distribution.at(info))})
     modules = sorted({m for c in changed for m in c["modules"]})
     stale = [m for m in modules if m in sys.modules]
+    for change in changed:
+        loaded = [name for name in change["modules"] if name in sys.modules]
+        if loaded:
+            _stale_by_distribution.setdefault(change["name"], set()).update(loaded)
+        _observed_versions[change["name"]] = change["version"]
     # find_spec on a TOP-LEVEL name locates it without executing it.
     importable = [m for m in modules if m not in sys.modules and importlib.util.find_spec(m) is not None]
     return InstallResult(environment=sys.prefix, changed=changed, importable_now=importable, stale=stale)

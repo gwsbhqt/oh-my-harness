@@ -577,7 +577,9 @@ def _exception_hint(exc: BaseException) -> str | None:
                 return (f"`await {_code(inner)}` takes the {'attribute' if isinstance(inner, ast.Attribute) else 'item'} before awaiting the call; "
                         f"if `{_code(inner.value.func)}` is async, write `(await {_code(inner.value)}){_code(inner)[len(_code(inner.value)):]}`.\n")
             if isinstance(inner, ast.Call):
-                return f"`{_code(inner.func)}` is a plain (synchronous) function: it already returned a {kind}, so remove the `await` in front of it.\n"
+                return (f"`{_code(inner.func)}` is a plain (synchronous) function: it already returned a {kind}, "
+                        "so remove the `await` in front of it. Before repeating a call that writes data, "
+                        "check its receipt or destination for an existing entry.\n")
             return f"`{_code(inner)}` is already a {kind}, not something to wait for: remove the `await`.\n"
         return f"The value after `await` is a {kind}: the function that produced it is synchronous, so remove the `await`.\n"
 

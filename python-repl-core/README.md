@@ -9,4 +9,5 @@ Provides:
 - `python_repl_core.preview`: Bounded, read-only object previewer.
 - `python_repl_core.output_budget`: Head/tail output truncation with overflow file spill.
 - `python_repl_core.skill_discovery` & `skills_runtime`: Trusted Python skill discovery and `skills.*` namespace loader.
+- `python_repl_core.skill_dependencies` checks declared runtime requirements before import and prepares missing packages in the host's kernel environment.
 - `python_repl_core.compat.rlm`: Minimal `bash` and `factory` shims for `rlm.repl`.

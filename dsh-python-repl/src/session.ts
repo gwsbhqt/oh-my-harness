@@ -67,7 +67,7 @@ export interface SessionOptions {
    * detach and notify the originating session exactly like a bash tool call.
    */
   sessionId?: string
-  /** Total host-side ceiling for handshake and initialization. */
+  /** Shared host-side ceiling for handshake and module imports, excluding dependency preparation. */
   startupTimeoutMs?: number
   /** Incoming frame memory ceiling; defaults to 64 MiB, not a total-output limit. */
   maxFrameBytes?: number
@@ -605,20 +605,23 @@ export class ReplSession {
     const report = this.#skillReport
     if (kernel !== this.#kernel || !kernel.ready || this.#disposed || report === undefined
       || !cellId.startsWith(`cell-${kernel.epoch}-`) || !update || typeof update !== 'object' || Array.isArray(update)) return
-    const { skill, import_name, status, retryable, reason } = update as Record<string, unknown>
+    const { skill, import_name, status, retryable, reason, restart_required } = update as Record<string, unknown>
     if (typeof skill !== 'string' || typeof import_name !== 'string' || typeof retryable !== 'boolean') return
     const current = report.skills.find(row => row.skill === skill && row.import_name === import_name)
-    if (current?.retryable !== true || current.status !== 'unavailable') return
+    if (!current || (current.status !== 'available' && !(current.status === 'unavailable' && current.retryable === true))) return
+    if (current.status === 'available' && status !== 'unavailable') return
     const next = { ...current, retryable }
     if (status === 'available' && !retryable) delete next.reason
     else if (status === 'unavailable' && typeof reason === 'string' && reason.length > 0) next.reason = reason
     else return
     next.status = status
+    if (status === 'unavailable' && restart_required === true) next.restart_required = true
+    else delete next.restart_required
     delete next.traceback
     const skills = report.skills.map(row => row === current ? next : row)
     // Python sorts import names by Unicode code point, which UTF-8 byte order preserves.
-    const loaded = status === 'available'
-      ? [...report.loaded, import_name].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))) : report.loaded
+    const loaded = skills.flatMap(row => row.status === 'available' && row.import_name ? [row.import_name] : [])
+      .sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)))
     this.#skillReport = {
       skills, loaded,
       failed: skills.filter((row): row is typeof row & { reason: string } => row.status === 'unavailable' && typeof row.reason === 'string'),
@@ -1391,14 +1394,20 @@ export class ReplSession {
     const skills = JSON.stringify(JSON.stringify(this.#options.skills ?? []))
     const disabled = JSON.stringify([...(this.#options.disabledSkills ?? [])])
     const renames = JSON.stringify(JSON.stringify(this.#options.skillRenames ?? {}))
-    // Skill imports run arbitrary module code, so the
-    // bootstrap gets a host-owned deadline: a Python-side timeout cannot fire
-    // while that code blocks the event loop.
+    // Dependency installation has its own per-skill timeout. Handshake and actual module execution
+    // still share the startup budget, including for skills that declare dependencies.
     const bootstrapTimeoutMs = Math.max(0, deadline - performance.now())
+    const prepared = await kernel.execute(`prepare-skills-${this.#epoch}`,
+      `await __import__("bootstrap")._prepare_skills(__import__("json").loads(${skills}), ${disabled}, __import__("json").loads(${renames}))`)
+    if (this.#disposed) throw new Error('session disposed')
+    if (signal?.aborted) throw new Error('cell cancelled during skill preparation')
+    if (prepared.status !== 'ok') {
+      const detail = prepared.error === undefined ? prepared.status : `${prepared.error.ename}: ${prepared.error.evalue}`
+      throw new Error(`dsh-python-repl: kernel skill preparation failed — ${detail}`)
+    }
     const outcome = await this.#withDeadline(kernel.execute(
       `boot-${this.#epoch}`,
-      'print(__import__("json").dumps(__import__("bootstrap")._bootstrap(' 
-        + `${names}, ${top}, ${this.#epoch}, __import__("json").loads(${skills}), ${disabled}, __import__("json").loads(${renames}))))`,
+      `print(__import__("json").dumps(__import__("bootstrap")._bootstrap(${names}, ${top}, ${this.#epoch})))`,
     ), bootstrapTimeoutMs)
     if (this.#disposed) throw new Error('session disposed')
     if (signal?.aborted) throw new Error('cell cancelled during initialization')

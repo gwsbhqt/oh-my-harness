@@ -533,6 +533,11 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("unavailable", render_kernel_state("vars", {}))
         self.assertIn("missing", render_run_code({}))
         self.assertIn("No error details", render_run_code({"status": "error"}))
+        for detail in ("'dict' object can't be awaited", "object dict can't be used in 'await' expression"):
+            text = render_run_code({"status": "error", "error": {"ename": "TypeError", "evalue": detail}})
+            self.assertIn("check its receipt or destination", text)
+        unrelated = render_run_code({"status": "error", "error": {"ename": "TypeError", "evalue": "invalid index type"}})
+        self.assertNotIn("check its receipt", unrelated)
         self.assertIn("No capture path", render_run_code({"status": "ok", "truncated": True}))
         self.assertIn("could not be confirmed", render_run_code({"status": "ok", "restored": {}}))
         indexed = {"directory": "/example/captures", "files": ["cell_stdout.txt", "cell_result.txt"]}

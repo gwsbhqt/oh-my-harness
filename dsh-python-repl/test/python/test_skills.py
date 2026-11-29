@@ -213,6 +213,77 @@ class SkillCatalog(unittest.TestCase):
 
     tearDown = SkillLoading.tearDown
 
+    def test_legacy_entries_without_status_keep_the_selected_source_and_document(self):
+        write_skill(self.root, "reader", import_name="good_skill", body="value = 42")
+        write_skill(self.root, "guide")
+        write_skill(self.root, "missing-source", import_name="broken")
+        entries = found(self.root)
+        for entry in entries:
+            del entry["status"]
+            if entry["skill"] == "missing-source":
+                del entry["src"]
+        with mock.patch("python_repl_core.skill_dependencies.prepare_skill_dependencies") as installer:
+            report = skills_mod.load(entries, self.namespace)
+            self.assertEqual(report["loaded"], ["good_skill"])
+            self.assertEqual(self.namespace.good_skill.value, 42)
+            self.assertEqual(report["failed"][0]["skill"], "missing-source")
+            self.assertIn("Invalid skill source", report["failed"][0]["reason"])
+            self.assertEqual(asyncio.run(self.namespace.describe("guide"))["items"][0]["status"], "docs-only")
+            installer.assert_not_awaited()
+
+    def test_prepare_and_ensure_only_use_selected_python_sources(self):
+        selected = write_skill(self.root, "reader", import_name="good_skill")
+        for name, package, body in (
+            ("guide", None, ""), ("turned-off", "switched_off", ""),
+            ("same-a", "dupe", ""), ("same-b", "dupe", ""),
+            ("host-only", "needs_prime", "from rlm import bash"),
+            ("shadow", "json", ""), ("rejected", "broken", ""),
+            ("wrong-directory", "wrong_source", ""), ("invalid-name", "bad!", ""),
+        ):
+            write_skill(self.root, name, import_name=package, body=body)
+        for directory in self.root.iterdir():
+            (directory / "pyproject.toml").write_text('[project]\ndependencies = ["sample"]\n')
+        entries = found(self.root)
+        for entry in entries:
+            if entry["skill"] == "wrong-directory":
+                entry["src"] = str(selected / "src")
+            elif entry["skill"] == "rejected":
+                entry.update(status="unavailable", reason="host rejected these instructions")
+        ready = {"status": "ready", "changed": [], "stale": []}
+        with mock.patch("python_repl_core.skill_dependencies.prepare_skill_dependencies", return_value=ready) as installer:
+            report = skills_mod.load(entries, self.namespace, disabled=["turned-off"])
+            self.assertEqual(report["loaded"], ["good_skill"])
+            installer.assert_awaited_once_with(selected.resolve(), environment=sys.prefix)
+            for entry in entries:
+                if entry["skill"] == "reader":
+                    continue
+                result = asyncio.run(self.namespace.ensure(entry["skill"]))
+                self.assertEqual(result["status"], "failed", entry)
+                self.assertTrue(result["reason"])
+            self.assertEqual(asyncio.run(self.namespace.ensure("dupe"))["status"], "failed")
+            self.assertEqual(asyncio.run(self.namespace.ensure("unknown"))["status"], "failed")
+            installer.assert_awaited_once()
+            bound = self.namespace.good_skill
+            self.assertEqual(asyncio.run(self.namespace.ensure("reader")), {"import_name": "good_skill", **ready})
+            self.assertIs(self.namespace.good_skill, bound)
+            self.assertEqual(installer.await_count, 2)
+
+    def test_ensure_cancellation_leaves_the_confirmed_binding_and_report_intact(self):
+        selected = write_skill(self.root, "reader", import_name="good_skill")
+        events = []
+        namespace = skills_mod._SkillsNamespace(on_retry=events.append)
+        skills_mod.load(found(self.root), namespace)
+        bound = namespace.good_skill
+        (selected / "pyproject.toml").write_text('[project]\ndependencies = ["sample"]\n')
+        with mock.patch("python_repl_core.skill_dependencies.prepare_skill_dependencies", side_effect=asyncio.CancelledError):
+            with self.assertRaises(asyncio.CancelledError):
+                asyncio.run(namespace.ensure("reader"))
+            with self.assertRaises(asyncio.CancelledError):
+                skills_mod.load(found(self.root), skills_mod._SkillsNamespace())
+        self.assertIs(namespace.good_skill, bound)
+        self.assertEqual(namespace._report["loaded"], ["good_skill"])
+        self.assertEqual(events, [])
+
     def test_retry_updates_the_selected_record_and_preserves_other_skills(self):
         events = []
         namespace = skills_mod._SkillsNamespace(on_retry=events.append)
@@ -399,7 +470,7 @@ run.__wrapped__ = trap
         self.assertNotIn("instructions", result)
 
     def test_pagination_query_and_collision_access(self):
-        for name in ("list", "read", "class", "retry"):
+        for name in ("list", "read", "class", "retry", "ensure"):
             write_skill(self.root, name, import_name=name, body="def run(): return 1")
         try:
             skills_mod.load(found(self.root), self.namespace)
@@ -411,12 +482,14 @@ run.__wrapped__ = trap
             self.assertEqual(asyncio.run(self.namespace.describe("list"))["items"][0]["access"], "skills['list']")
             self.assertEqual(asyncio.run(self.namespace.describe("class"))["items"][0]["access"], "skills['class']")
             self.assertEqual(asyncio.run(self.namespace.describe("read"))["items"][0]["access"], "skills.read")
+            self.assertEqual(asyncio.run(self.namespace.describe("ensure"))["items"][0]["access"], "skills['ensure']")
+            self.assertEqual(asyncio.run(self.namespace["ensure"]()), 1)
             self.assertIn("retry", dir(self.namespace))
             self.assertEqual(asyncio.run(self.namespace.describe("retry"))["items"][0]["access"], "skills['retry']")
             self.assertEqual(asyncio.run(self.namespace["retry"]()), 1)
             self.assertEqual(asyncio.run(self.namespace["list"]()), 1, "a sync run is awaited, as in Prime")
         finally:
-            for name in ("list", "read", "class", "retry"):
+            for name in ("list", "read", "class", "retry", "ensure"):
                 sys.modules.pop(name, None)
 
 

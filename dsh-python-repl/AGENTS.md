@@ -27,7 +27,7 @@
 - 模型写持久 Python 代码格，支持顶层 await、末表达式展示；不提供顶层 return，不做 AST return 仿真。
 - 能力目录按需披露，避免把所有能力放到顶层。read/write/edit/bash/glob/grep 六个固定工具顶层直达；其他 DSH 工具在 tools，技能在 skills。MCP 工具由 dsh-mcp-client 注册成普通工具，按注册名留在 tools 里；它不提供「服务 → 工具」的对应关系，拆名字只能靠猜，所以不设按服务分组的 mcp 命名空间。
 - tools/skills 同构提供异步 list/describe。特殊/元方法冲突名字用索引；无顶层 call_tool。
-- 技能启动时预导入，不提供 skills.load。运行时导入出错的条目可在补齐依赖后用 `await skills.retry("内核名称")` 单独重试。只在同一内核的已确认重试结果到达时更新面板和动态提示。tools/skills 摘要常驻提示，完整签名/说明按需 describe。元查询不是权限授予，业务只用本格 PTC binding。
+- 技能启动时预导入。先校验选中的技能目录和模块来源，再在内核专用环境准备清单依赖。依赖准备独立计时，握手与模块执行继续共用启动时限。`await skills.ensure("内核名称")` 可重新检查已加载的技能，返回 `ready` 后才允许通过技能命名空间使用，业务函数留给调用方显式执行。`await skills.retry("内核名称")` 保留单项导入重试和原异常。只在同一内核确认状态变化后更新面板和动态提示。tools/skills 摘要常驻提示，完整签名/说明按需 describe。元查询不是权限授予，业务只用本格 PTC binding。
 - 命名空间不同可以同名（skills.read 与顶层 read）；同 importName 技能仍拒绝冲突，其他正常技能继续。内部桥名字不能自动覆盖，元方法冲突可用索引访问。
 - 保留 Python 内建、asyncio、最近非 None 结果 `_` 和真实 ToolCallError；内部状态不公开。MCP 层级必须有可靠宿主映射，不拆工具名猜测。
 - 产品按能力命名 dsh-python-repl；Prime 仅作为核心代码和设计来源，继续保留 vendor/prime、许可证、来源清单与补丁记录。
@@ -114,8 +114,8 @@
   `vendor/PROVENANCE.md` 记录哈希，`test/python/test_vendor_integration.py` 每次跑测试都校验哈希、校验 vendor 目录里除上游文件外空无一物。细节见 `python/compat/README.md`。
 - Python 测试放 `test/python/`，和 TS 测试同级；`python/` 只放运行时源码。
 - 内核不直接读源码里的 `python/` 和 `vendor/`：宿主启动时按内容复制一份到 `DSH_HOME/plugins/python-repl/kernel-sources/<哈希>/`，内核只从副本加载（`src/kernel-sources.ts`，保留当前加最近两份）。这样内核的 Python 总和正在跑的 `lib/` 配套，源码目录被挪走、删掉或改了都不影响已在跑的 DSH。测试应覆盖构建后移动或修改源码目录的情况，确认当前内核仍能从固定副本启动并与宿主产物配套。改这两处照常重启生效；复制失败时宿主记一条 warn，退回读源码。
-- 内核跑在宿主建的专用 venv 里，照 Prime 的 kernel-venv：`DSH_HOME/plugins/python-repl/kernel-venv/<小版本>`，用配置的 Python 建，建时一次装好 Prime 的 12 个预装包、快照要的 `dill`，再加 matplotlib 和 openpyxl（`KERNEL_PACKAGES`），提示词照 Prime 写明预装了哪些。venv 里的标记记着用哪个 Python、装了哪份清单：一致就什么都不做、不联网；换了 Python 重建，换了清单只补装；建或装失败，这一格报错带原因，下一格重试。`repl.install` 用 `uv pip install --python <内核的 python>` 装进同一个 venv；内核不在 venv 里就拒绝，免得装进本机共用的 Python。不按每个工作区分环境：分析用的库各工作区一样，项目自己的依赖走项目环境。
-- 仓库里只导入 `projectSkillRoots` 指定的目录，不扫整个工作区；除上面的固定清单外不自动装包（装库只走模型显式调用的 `repl.install`）、不静默吞导入失败。
+- 内核跑在宿主建的专用 venv 里，照 Prime 的 kernel-venv：`DSH_HOME/plugins/python-repl/kernel-venv/<小版本>`，用配置的 Python 建，建时一次装好 Prime 的 12 个预装包、快照要的 `dill`，再加数据分析、连接工具以及解析技能依赖所需的包（见 `KERNEL_PACKAGES`），提示词照 Prime 写明预装了哪些。venv 里的标记记着用哪个 Python、装了哪份清单：一致就什么都不做、不联网；换了 Python 重建，换了清单只补装；建或装失败，这一格报错带原因，下一格重试。`repl.install` 用 `uv pip install --python <内核的 python>` 装进同一个 venv；内核不在 venv 里就拒绝，免得装进本机共用的 Python。不按每个工作区分环境：分析用的库各工作区一样，项目自己的依赖走项目环境。
+- 仓库技能来自 `projectSkillRoots` 指定的目录。自动准备只处理宿主选定、来源唯一且通过检查的 Python 技能自身的运行依赖。文档、禁用、覆盖和无效来源不参与。分析用的其他库可通过 `repl.install` 显式安装。
 - 运行状态归 DSH_HOME，不写源码树；公开文档使用配置路径或虚构路径，不得把私人机器路径硬编码进发布代码。
 - package 名 dsh-python-repl；loader id / settings namespace python-repl。
 - 构建与测试脚本已建立（`pnpm run check` = typecheck + build + TS 测试 + Python 测试）；`lib/` 是 tsdown 产物，不入库。

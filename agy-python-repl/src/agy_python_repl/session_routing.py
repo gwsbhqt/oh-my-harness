@@ -96,8 +96,9 @@ def extract_repl_call(payload: dict[str, Any]) -> tuple[str, dict[str, Any], boo
 def call_key(tool: str, args: dict[str, Any]) -> str:
     cwd = args.get("cwd") or None
     if tool == "run_code":
-        timeout = float(args.get("timeout_seconds", 60.0))
-        if not math.isfinite(timeout):
+        given = args.get("timeout_seconds")
+        timeout = float(given) if given is not None else None
+        if timeout is not None and not math.isfinite(timeout):
             raise ValueError("The timeout must be finite.")
         fields = (tool, args["code"], timeout, cwd)
     elif tool == "kernel_state":

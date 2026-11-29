@@ -71,7 +71,7 @@ export interface PanelSkillReport {
   loaded: string[]
   skills: Array<{
     skill: string; status: string; import_name?: string | null; description?: string
-    reason?: string; traceback?: string; retryable?: boolean
+    reason?: string; traceback?: string; retryable?: boolean; restart_required?: boolean
   }>
   failed: Array<{ skill: string; reason: string }>
 }

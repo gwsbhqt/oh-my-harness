@@ -1,4 +1,4 @@
-import { readdirSync, statSync } from 'node:fs'
+import { readdirSync, realpathSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { readSkillDocument, selectPythonSkillDocument, SkillDocumentError, type SkillDocumentFile } from './skill-document.ts'
@@ -109,9 +109,14 @@ export function discoverSkills(roots: readonly string[], base: string = process.
       continue
     }
     for (const entry of entries) {
-      const path = join(root, entry)
+      const listed = join(root, entry)
+      if (!isDirectory(listed) || !isFile(join(listed, 'SKILL.md'))) continue
+      let path: string
+      try { path = realpathSync(listed) } catch (error) {
+        result.issues.push(`${listed}: ${error instanceof Error ? error.message : String(error)}`)
+        continue
+      }
       const md = join(path, 'SKILL.md')
-      if (!isDirectory(path) || !isFile(md)) continue
       let meta: Record<string, unknown>
       try {
         meta = readSkillDocument(path, 'SKILL.md').metadata
@@ -148,7 +153,7 @@ export function discoverSkills(roots: readonly string[], base: string = process.
         }
       }
       result.skills.push({
-        skill, description: selectedDescription, path, instructions_file,
+        skill, description: selectedDescription, path: listed, instructions_file,
         import_name: found.name, src: found.name === null ? null : src,
         status: document_error !== undefined ? 'unavailable' : found.name === null ? 'docs-only' : 'discovered',
         ...(selectedDescription === description ? {} : { standard_description: description }),

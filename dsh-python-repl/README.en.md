@@ -26,7 +26,7 @@ These are real recordings using fictional data and local example pages. No accou
 - Top-level `await`, expression results, and variables and functions shared across cells.
 - Namespace snapshots that can restore serializable state after a kernel or Harness restart. Files, connections, processes, and running tasks are not restored as live resources; missing state is reported.
 - Harness tools through `tools`, with `read`, `write`, `edit`, `bash`, `glob`, and `grep` also available as fixed helpers. Tool calls use the current cell's Harness permissions.
-- Python functions supplied by trusted skills, discovered before startup and imported before the first user cell. One failing skill does not prevent the others from loading. If a dependency is missing, install it with `await repl.install("package-name")`, then run the `await skills.retry("module_name")` command shown in the kernel panel and continue with your variables.
+- Before the first user cell, the kernel prepares the declared dependencies of selected, trusted Python skills and imports the available skills. A failure is reported for that skill alone.
 - Package installations use your user-level `uv.toml` or the file selected by `UV_CONFIG_FILE`. If that file sets `[pip].target`, select a source-only configuration so modules, commands and data are installed in the kernel environment.
 - A kernel tab for inspecting names and explicitly controlling the session kernel, bounded output with retrievable full text, and background Python work through `repl.background`.
 
@@ -127,7 +127,7 @@ Options are stored under the `python-repl` loader id. The plugin settings card e
 | `skillRenames` | `{}` | Old import names mapped to current import names, only for missing-name suggestions. No aliases are created, and only available skills are suggested. |
 | `residentTools` | See below | Extra Harness tools whose full contracts appear beside the six fixed helpers. Other tools have summaries and on-demand descriptions. |
 | `maxFrameBytes` | `67108864` | Maximum size of one kernel protocol frame. Oversized frames retire the kernel. |
-| `startupTimeoutMs` | `30000` | Deadline for handshake and initialization, including skill imports and restore. |
+| `startupTimeoutMs` | `30000` | Time shared by the handshake and skill module imports. Preparing declared dependencies has a separate deadline. |
 | `teardownGraceMs` | `5000` | Host-side deadline for end-of-cell cleanup. |
 | `interruptGraceMs` | `5000` | Grace period when a cancelled cell still runs as the next cell arrives; expiry kills the kernel. |
 | `toolCallTimeoutMs` | `0` | Optional bridge reply deadline. Zero follows Harness tool lifetimes, including human waits. |
@@ -152,7 +152,11 @@ Project skills are selected when the session first starts its Python kernel. Cha
 
 Each trusted skill has a standard `SKILL.md` identity and a Python package under `src/<import_name>/`. When present, `PYSKILL.md` supplies Python instructions; otherwise `SKILL.md` is used. Invalid Python instructions are reported without silently switching documents. Import names replace hyphens with underscores. Skills are available through `skills.<import_name>`; use `await skills.list()` and `await skills.describe("demo_reader")` to discover their functions and instructions.
 
-When an import fails, the kernel panel shows the reason. After installing a missing dependency, call `await skills.retry("demo_reader")` with the Python module name shown in the failed entry. The current kernel keeps your analysis variables. The panel and subsequent model context show the outcome, including the latest reason if the import fails again.
+A skill can declare runtime requirements in `project.dependencies` in its `pyproject.toml`. The kernel checks versions and environment markers and uses uv to install missing packages in its dedicated environment. Skills without a manifest follow the original import path. The kernel panel and `await skills.list()` show preparation and import failures.
+
+Run `receipt = await skills.ensure("demo_reader")` to check a skill again, including one already imported. A `status` of `ready` means you can call `skills.demo_reader`. For `failed`, read `reason`. For `restart_required`, run `await repl.restart()` and use the new kernel in the next cell. `changed` lists packages changed by this check and `stale` lists modules that need a restart. Preparation preserves an already-loaded skill object. Its functions run only when called.
+
+For a retryable failure, use `await skills.retry("demo_reader")` after resolving the cause. Pass the module name shown on the panel. The panel and subsequent model context show the result.
 
 Use the returned skill entry’s `directory` to resolve relative references. When `dsh-grep-scope` reports a missing reference under the wrong skill root, the kernel suggests a new `path` if the session catalog identifies one available directory for that skill. Use that path to repeat the original search.
 

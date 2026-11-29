@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 from typing import Any
 
 from python_repl_core.output_budget import bound_text
@@ -157,8 +158,9 @@ def render_run_code(receipt: dict[str, Any]) -> str:
     if status == "timeout":
         limit = receipt.get("timeout_seconds")
         budget = f" The {limit:g}s cell limit was reached." if type(limit) in (int, float) else ""
+        timing = "The limit expired before the code started." if receipt.get("code_started") is False else "Execution timed out."
         parts.append(
-            f"Execution timed out.{budget} For a longer cell, "
+            f"{timing}{budget} For a longer cell, "
             "pass `timeout_seconds` alongside `code` on the `run_code` tool call."
         )
     elif status == "error":
@@ -230,6 +232,11 @@ def render_run_code(receipt: dict[str, Any]) -> str:
     elif error or status == "error":
         summary = ": ".join(filter(None, (error.get("ename"), error.get("evalue"))))
         parts.append(summary or "No error details were returned.")
+    if error.get("ename") == "TypeError" and re.fullmatch(
+        r"'[\w.]+' object can't be awaited|object [\w.]+ can't be used in 'await' expression", error.get("evalue", ""),
+    ):
+        parts.append("Python evaluated the expression before attempting to await its result. "
+                     "Before repeating a call that writes data, check its receipt or destination for an existing entry.")
     if hint := receipt.get("reuse_hint"):
         parts.append(f"Hint: {' '.join(hint.split())}")
     return _join(parts)

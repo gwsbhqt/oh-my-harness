@@ -7,8 +7,7 @@ Deliberate limits, all from AGENTS.md:
 
 - Only explicitly configured trusted roots are scanned. Never the whole
   workspace.
-- Nothing is pip-installed here. A missing dependency is reported, not fixed;
-  the model can fix it with `repl.install` and retry that skill in the same kernel.
+- Only a selected Python skill's declared dependencies may be prepared in the kernel venv.
 - A skill that fails to import is reported and EXCLUDED; the others still load.
 - Two skills claiming the same import name: NEITHER loads. No scan-order winner.
 - Import failures are never swallowed silently.
@@ -16,7 +15,9 @@ Deliberate limits, all from AGENTS.md:
 
 from __future__ import annotations
 
+import asyncio
 import importlib
+import importlib.machinery
 import importlib.util
 import inspect
 import keyword
@@ -115,46 +116,61 @@ def _candidate(entry: dict[str, Any]) -> dict[str, Any]:
         return {**entry, "status": "unavailable", "reason": entry["document_error"]}
     if entry.get("instructions_file") not in {"SKILL.md", "PYSKILL.md"}:
         return {**entry, "status": "unavailable", "reason": "host did not select a valid skill instruction document"}
-    if entry.get("import_name"):
+    # Older discovery entries carry the host-selected import name and document but omit status.
+    status = entry.get("status", "discovered" if entry.get("import_name") else "docs-only")
+    if status == "discovered" and entry.get("import_name") and not entry.get("reason"):
         return {**entry, "status": "candidate"}
-    return {**entry, "status": "docs-only", "reason": "no Python package under src/; this skill is instructions only"}
+    if status == "docs-only":
+        return {**entry, "status": "docs-only",
+                "reason": entry.get("reason") or "no Python package under src/; this skill is instructions only"}
+    return {**entry, "status": "unavailable", "reason": entry.get("reason") or "no selected Python skill source"}
 
 
-def _bind_skill(record: dict[str, Any], namespace: Any) -> str | None:
-    """Bind the selected package, returning a reason if its source cannot be used."""
-    name, src = record["import_name"], record["src"]
+def _source_error(record: dict[str, Any]) -> str | None:
+    """Check the selected package without importing it or making an ineligible source importable."""
+    name = record["import_name"]
     if not name.isidentifier():
         return f"{name!r} is not a valid Python module name"
-
-    prime_dep = _static_prime_dependency(Path(src) / name)
+    src = Path(record["src"])
+    package = src / name
+    expected = package / "__init__.py"
+    if not expected.is_file() or not expected.resolve().is_relative_to(src):
+        return f"no Python package at the selected source {expected}"
+    prime_dep = _static_prime_dependency(package)
     if prime_dep is not None:
         return (f"depends on Prime's own host runtime ({prime_dep}); this deployment provides DSH "
                 "capabilities through `from dsh_kernel import tools` instead")
 
-    # Like Prime's editable installs, a skill never shadows the stdlib or an installed package.
+    if name in sys.modules:
+        origin = getattr(sys.modules[name], "__file__", None)
+        if origin and Path(origin).resolve() == expected.resolve():
+            return None
+        return (f"import name {name!r} is already taken by another module ({origin or 'a built-in'}); "
+                "rename the skill package so it cannot shadow or be shadowed by it")
+
+    # Simulate appending src, the source order used by the actual import. A sibling or site package wins.
+    spec = importlib.util.find_spec(name)
+    if spec is None or (spec.origin is None and spec.submodule_search_locations is not None):
+        spec = importlib.machinery.PathFinder.find_spec(name, [*sys.path, str(src)])
+    origin = spec.origin if spec and spec.has_location else None
+    if origin and Path(origin).resolve() == expected.resolve():
+        return None
+    return (f"{name!r} resolved to {origin or 'no source file'}, which is outside the skill directory "
+            f"{package}; refusing to bind an unrelated module")
+
+
+def _bind_skill(record: dict[str, Any], namespace: Any) -> str | None:
+    """Bind only the selected module, including if its dependencies changed import resolution."""
+    reason = _source_error(record)
+    if reason:
+        return reason
+    name, src = record["import_name"], record["src"]
     if src not in sys.path:
         sys.path.append(src)
-    def source_error(origin):
-        if origin and Path(origin).resolve().is_relative_to(src):
-            return None
-        return (f"{name!r} resolved to {origin or 'no source file'}, which is outside "
-                f"the skill directory {src}; refusing to bind an unrelated module")
-
-    cached = name in sys.modules
-    if not cached:
-        spec = importlib.util.find_spec(name)
-        error = source_error(spec.origin if spec and spec.has_location else None)
-        if error:
-            return error
-
     module = importlib.import_module(name)
     origin = getattr(module, "__file__", None)
-    error = source_error(origin)
-    if error:
-        if cached:
-            return (f"import name {name!r} is already taken by another module ({origin or 'a built-in'}); "
-                    "rename the skill package so it cannot shadow or be shadowed by it")
-        return error
+    if not origin or Path(origin).resolve() != (Path(src) / name / "__init__.py").resolve():
+        return f"{name!r} resolved to {origin or 'no source file'} outside the selected skill package"
     bound = _callable_module(module, name)
     record["entry"] = "run" if isinstance(bound, _CallableSkill) else None
     namespace._put(name, bound)
@@ -165,7 +181,7 @@ def _import_record(record: dict[str, Any], namespace: Any, *, retry: bool = Fals
     try:
         reason = _bind_skill(record, namespace)
     except BaseException as exc:  # Startup isolates module failures. A cancelled retry leaves its prior result intact.
-        if retry and not isinstance(exc, Exception):
+        if isinstance(exc, asyncio.CancelledError) or (retry and not isinstance(exc, Exception)):
             raise
         record.update(status="unavailable", reason=f"{type(exc).__name__}: {exc}", traceback=traceback.format_exc(limit=5))
         if isinstance(exc, Exception):
@@ -190,49 +206,92 @@ def _load_report(records: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def load(entries: list[dict[str, Any]], namespace: Any, disabled: list[str] | tuple[str, ...] = ()) -> dict[str, Any]:
-    """Vet and import every Python skill the host found; bind the good ones into `namespace`.
+def _failure(reason: str) -> dict[str, Any]:
+    return {"status": "failed", "changed": [], "stale": [], "reason": reason}
 
-    Returns a report the host shows verbatim — loaded names, and for each
-    failure a reason a human can act on.
 
-    `disabled` names skills the user switched off (skill settings provider): the
-    host already left them out of `entries`; they are reported as "disabled".
-    """
-    candidates = [_candidate(entry) for entry in entries]
-    candidates += [
+async def _prepare_record(record: dict[str, Any]) -> dict[str, Any]:
+    """Validate the source first. Only a selected Python skill can request packages."""
+    try:
+        record.pop("restart_required", None)
+        reason = _source_error(record)
+    except Exception as exc:
+        reason = f"{type(exc).__name__}: {exc}"
+    if reason:
+        record.update(status="unavailable", reason=reason)
+        if "retryable" in record:
+            record["retryable"] = False
+        return _failure(reason)
+
+    try:
+        directory = Path(record["src"]).parent
+        # Preserve manifest-free skills even in legacy kernels without the PEP 508 parser.
+        try:
+            (directory / "pyproject.toml").lstat()
+        except FileNotFoundError:
+            return {"status": "ready", "changed": [], "stale": []}
+        from python_repl_core.skill_dependencies import prepare_skill_dependencies
+
+        result = await prepare_skill_dependencies(directory, environment=sys.prefix)
+    except Exception as exc:
+        result = _failure(f"{type(exc).__name__}: {exc}")
+    if result["status"] != "ready":
+        if result["status"] == "restart_required":
+            record["restart_required"] = True
+            result = {**result, "next_step": "Call await repl.restart() and use the skill in the next cell."}
+        record.update(status="unavailable", retryable=True,
+                      reason=" ".join(filter(None, (result["reason"], result.get("next_step")))))
+    return result
+
+
+async def prepare(entries: list[dict[str, Any]], disabled: list[str] | tuple[str, ...] = ()) -> list[dict[str, Any]]:
+    """Select sources and prepare their declarations without executing skill code."""
+    candidates = [_candidate(entry) for entry in entries if entry["skill"] not in disabled]
+    candidates.extend(
         {"skill": name, "import_name": None, "status": "disabled", "reason": "turned off in the skill exposure settings"}
         for name in disabled
-    ]
+    )
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for record in candidates:
+        if record["status"] == "candidate":
+            for label, name in (("skill name", record["skill"]), ("import name", record["import_name"])):
+                groups.setdefault((label, name), []).append(record)
+    for (label, name), group in groups.items():
+        if len(group) > 1:
+            where = ", ".join(str(r.get("path") or "unknown source") for r in group)
+            for record in group:
+                record.update(status="unavailable", reason=(f"ambiguous {label} {name!r} is claimed by {len(group)} skills "
+                              f"({where}); none is loaded — resolve the collision explicitly"))
 
-    # Conflict pre-check BEFORE any import, so a losing candidate never runs
-    # module-level code. Same import name twice => neither loads.
-    by_import: dict[str, list[dict[str, Any]]] = {}
     for record in candidates:
         if record["status"] != "candidate":
             continue
-        by_import.setdefault(record["import_name"], []).append(record)
-    for import_name, group in by_import.items():
-        if len(group) > 1:
-            where = ", ".join(r["path"] for r in group)
-            for record in group:
-                record["status"] = "unavailable"
-                record["reason"] = (
-                    f"import name {import_name!r} is claimed by {len(group)} skills ({where}); "
-                    "none is loaded — resolve the collision explicitly"
-                )
+        try:
+            directory = Path(record.get("path")).resolve(strict=True)
+            src = Path(record.get("src")).resolve(strict=True)
+            if src != directory / "src":
+                raise ValueError(f"{src} is not the src directory of the selected skill {directory}")
+            record["src"] = str(src)
+        except (OSError, TypeError, ValueError, RuntimeError) as exc:
+            record.update(status="unavailable", reason=f"Invalid skill source: {exc}")
+            continue
+        await _prepare_record(record)
+    return candidates
 
-    for record in candidates:
+
+def bind_prepared(records: list[dict[str, Any]], namespace: Any) -> dict[str, Any]:
+    for record in records:
         if record["status"] == "candidate":
-            # A trusted directory may be a symlink. Keep the source selected at startup for retries.
-            record["src"] = str(Path(record["src"]).resolve())
             _import_record(record, namespace)
-
-    report = _load_report(candidates)
+    report = _load_report(records)
     if isinstance(namespace, _SkillsNamespace):
         namespace._report = report
     return report
 
+
+def load(entries: list[dict[str, Any]], namespace: Any, disabled: list[str] | tuple[str, ...] = ()) -> dict[str, Any]:
+    """Synchronous entry for callers outside the running kernel's event loop."""
+    return bind_prepared(asyncio.run(prepare(entries, disabled)), namespace)
 
 
 def _instructions(record: dict[str, Any]) -> str | None:
@@ -252,7 +311,7 @@ def _instructions(record: dict[str, Any]) -> str | None:
 
 
 def _access(name: str) -> str:
-    if name.isidentifier() and not keyword.iskeyword(name) and not name.startswith("_") and name not in {"list", "describe", "retry"}:
+    if name.isidentifier() and not keyword.iskeyword(name) and not name.startswith("_") and name not in {"list", "describe", "retry", "ensure"}:
         return f"skills.{name}"
     return f"skills[{name!r}]"
 
@@ -293,6 +352,8 @@ class _SkillsNamespace(_Namespace):
         super().__init__("skills")
         self._report = None
         self._on_retry = on_retry
+        self._locks = {}
+        self._hidden_bindings = {}
         self._renames = {key.lower(): value for key, value in (renames or {}).items()}
 
     def _records(self):
@@ -308,31 +369,78 @@ class _SkillsNamespace(_Namespace):
         return matches or [r for r in records if r["skill"] == target]
 
     def __dir__(self):
-        return sorted({*super().__dir__(), "retry"})
+        return sorted({*super().__dir__(), "retry", "ensure"})
 
-    async def retry(self, target: str) -> dict[str, str]:
-        """Retry a failed Python import using the trusted source selected for this kernel."""
+    def _select(self, target: str, *, retry: bool):
         if type(target) is not str:
             raise TypeError("target must be a skill name")
-        matches = self._named_records(target, for_retry=True)
+        if retry:
+            matches = self._named_records(target, for_retry=True)
+        else:
+            matches = [r for r in self._records() if target in (r["skill"], r.get("import_name"))]
         if len(matches) != 1:
             if matches:
                 raise KeyError(f"Ambiguous skill {target!r}")
             raise KeyError(f"Unknown skill {target!r}. {_SKILL_RECOVERY_HINT}")
-        record = matches[0]
+        return matches[0]
+
+    async def ensure(self, target: str) -> dict[str, Any]:
+        """Prepare one selected skill without calling it. Only status='ready' permits use in this kernel."""
+        try:
+            record = self._select(target, retry=False)
+        except KeyError as exc:
+            return {"import_name": None, **_failure(exc.args[0])}
         name = record.get("import_name")
-        if record["status"] == "available":
-            return {"import_name": name, "status": "already_loaded"}
-        if not record.get("retryable"):
-            raise ValueError(f"Cannot retry {target!r}: {record.get('reason', record['status'])}")
+        async with self._locks.setdefault(name, asyncio.Lock()):
+            if record["status"] != "available" and not record.get("retryable"):
+                return {"import_name": name, **_failure(record.get("reason", record["status"]))}
+            result, _ = await self._refresh(record)
+            return {"import_name": name, **result}
+
+    async def retry(self, target: str) -> dict[str, str]:
+        """Retry a failed Python import using the trusted source selected for this kernel."""
+        record = self._select(target, retry=True)
+        name = record.get("import_name")
+        async with self._locks.setdefault(name, asyncio.Lock()):
+            if record["status"] == "available":
+                return {"import_name": name, "status": "already_loaded"}
+            if not record.get("retryable"):
+                raise ValueError(f"Cannot retry {target!r}: {record.get('reason', record['status'])}")
+            result, error = await self._refresh(record)
+            if error is not None:
+                raise error
+            if result["status"] != "ready":
+                raise ImportError(record["reason"])
+            return {"import_name": name, "status": "loaded"}
+
+    async def _refresh(self, record):
+        name = record["import_name"]
         importlib.invalidate_caches()
-        error = _import_record(record, self, retry=True)
+        # A cancelled install or import must leave the last confirmed report and binding intact.
+        updated = record.copy()
+        result = await _prepare_record(updated)
+        error = None
+        if result["status"] != "ready":
+            updated.pop("traceback", None)
+            if name in self._members:
+                self._hidden_bindings[name] = self._members.pop(name)
+        elif name in self._members:
+            return result, None
+        elif name in self._hidden_bindings:
+            self._put(name, self._hidden_bindings.pop(name))
+            updated.update(status="available", retryable=False)
+            updated.pop("reason", None)
+        else:
+            error = _import_record(updated, self, retry=True)
+            if error is not None:
+                result = {**result, "status": "failed", "reason": updated["reason"]}
+        updated.setdefault("retryable", False)
+        record.clear()
+        record.update(updated)
         self._report = _load_report(self._records())
         if self._on_retry is not None:
             self._on_retry(record.copy())
-        if error is not None:
-            raise error
-        return {"import_name": name, "status": "loaded"}
+        return result, error
 
     def __getattr__(self, name):
         try:

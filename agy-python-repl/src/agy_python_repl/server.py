@@ -70,9 +70,10 @@ async def run_code(
         "slices, alternate calculations and confidence checks out of the output unless requested."
     ))],
     timeout_seconds: Annotated[
-        float,
-        Field(description="Wall-clock limit for the entire run_code cell, in seconds (default 60)."),
-    ] = 60.0,
+        float | SkipJsonSchema[None],
+        Field(description=("An explicit limit covers kernel startup and the cell, in seconds. "
+                           "If omitted, the cell gets 60 seconds after startup."), json_schema_extra={"default": 60.0}),
+    ] = None,
     cwd: str | None = None,
     kernel: SkipJsonSchema[str | None] = None,
 ) -> ToolReply:

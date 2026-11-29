@@ -42,6 +42,22 @@ class SkillLookupTests(unittest.IsolatedAsyncioTestCase):
     async def cell(self, code: str) -> dict:
         return await self.manager.run_code(code, cwd=self.root)
 
+    async def test_unlaunched_kernel_reports_missing_dependencies_and_keeps_other_skills_available(self):
+        doc = self.add_skill(self.first, code="from pathlib import Path\nPath('unprepared').touch()")
+        doc.with_name("pyproject.toml").write_text('[project]\ndependencies = ["absent-order-library==1"]\n')
+        self.add_skill(self.first, name="healthy")
+        first = await self.cell("(skills.healthy.answer, hasattr(skills, 'fixture_reader'), "
+                                "(await skills.ensure('fixture-reader')))")
+        self.assertEqual(first["status"], "ok", first)
+        healthy, available, result = ast.literal_eval(first["result"])
+        self.assertEqual((healthy, available, result["status"]), (42, False, "failed"))
+        self.assertIn("absent-order-library", result["reason"])
+        self.assertIn("PLUGIN_DATA/venv", result["reason"])
+        self.assertFalse((self.root / "unprepared").exists())
+        state = (await self.manager.kernel_state("list"))["active_kernels"][0]
+        self.assertIn("fixture_reader", state["skills_failed"])
+        self.assertIn("healthy", state["skills_loaded"])
+
     async def test_list_displays_failed_skills_first_and_preserves_json_rows(self) -> None:
         self.add_skill(self.first, name="reader")
         self.add_skill(self.first, name="broken-reader", code="raise ImportError('missing example library')")

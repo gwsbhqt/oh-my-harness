@@ -27,7 +27,7 @@
 - 把能保存的状态写成命名空间快照。Python 内核或 DSH 重启后可以恢复。文件、连接、进程和正在运行的任务不能恢复成原来的活资源；缺了什么会明确报告。
 - 通过 `tools` 调用 DSH 工具。`read`、`write`、`edit`、`bash`、`glob`、`grep` 也有固定的快捷入口。每次工具调用都使用当前代码格的 DSH 权限。
 - `files = await glob("*.py")` 返回的 `files.paths` 保留原始路径字符串。要取文件名可写 `[p.name for p in files.iter_paths()]`。这批 `Path` 沿用回执里的相对或绝对路径，打开相对路径时使用原工作目录。`grep` 的每条匹配 `m` 都可用 `m.location` 打印文件和行号，`m.lineNumber` 是数字行号，`m.line` 是匹配的正文。
-- 启动前发现可信技能，在第一个用户代码格执行前导入它们提供的 Python 函数。一个技能导入失败，不影响其他技能加载。缺少依赖时，可用 `await repl.install("包名")` 安装，再用内核面板显示的 `await skills.retry("模块名")` 重试。当前会话里的变量可以接着用。
+- 第一个用户代码格运行前，内核为选中的可信 Python 技能准备声明的依赖，再导入可用技能。某个技能准备失败时，其他技能照常使用。
 - 安装 Python 库时沿用个人的 `uv.toml`，也可用 `UV_CONFIG_FILE` 指定软件源配置。若选中的配置里有 `[pip].target`，请另选只指定软件源的配置，库、命令和数据都会装进内核环境。
 - 在内核标签页查看名字，明确控制当前会话的 Python 内核。输出显示有上限，但可以取回完整文本。需要后台执行的 Python 工作可用 `repl.background`。
 
@@ -128,7 +128,7 @@ pnpm --dir dsh-python-repl run check
 | `skillRenames` | `{}` | 旧导入名到当前导入名的对应关系，只用于缺失名字时的建议。不创建别名，也只建议可用技能。 |
 | `residentTools` | 见下文 | 除六个固定快捷工具外，完整调用说明也常驻的 DSH 工具。其他工具只显示摘要，需要时再查详细说明。 |
 | `maxFrameBytes` | `67108864` | 内核通信中单帧的最大大小。超限会停用该内核。 |
-| `startupTimeoutMs` | `30000` | 握手和初始化的等待上限，包含技能导入和状态恢复。 |
+| `startupTimeoutMs` | `30000` | 握手和技能模块导入共用的等待上限。准备声明的依赖另行计时。 |
 | `teardownGraceMs` | `5000` | 宿主等待代码格结束清理的时间上限。 |
 | `interruptGraceMs` | `5000` | 已取消的代码格在下一格到来时仍未停止，可再等多久；超过就结束内核。 |
 | `toolCallTimeoutMs` | `0` | 可选的工具桥回复等待上限。零表示跟随 DSH 工具的生命周期，包括等待用户。 |
@@ -172,7 +172,11 @@ print(receipt)
 
 每个可信技能都有标准的 `SKILL.md` 身份说明，以及 `src/<import_name>/` 下的 Python 包。如果存在 `PYSKILL.md`，就用它提供 Python 使用说明；否则使用 `SKILL.md`。Python 说明无效时会报告错误，不会悄悄改读另一个文件。导入名中的连字符会换成下划线。通过 `skills.<import_name>` 使用技能。`await skills.list()` 简要显示本页的失败原因和技能名称，返回值里的 `items` 保留完整记录，`next_cursor` 可取下一页。用 `await skills.describe("demo_reader")` 查函数和说明。
 
-技能因导入出错时，内核页会显示原因。补齐缺失依赖后，在同一内核运行 `await skills.retry("demo_reader")`，参数用内核页上这条技能的「内核名称」。已有分析变量可以继续使用。内核页和后续模型提示都会显示这次重试的结果。再次失败会显示新的原因。
+技能目录中的 `pyproject.toml` 可用 `project.dependencies` 声明运行依赖。内核按当前 Python 检查版本和环境标记，需要时用 uv 把缺少的包安装到专用虚拟环境。没有这份清单的技能沿用原来的导入方式。内核页和 `await skills.list()` 会显示准备或导入失败的原因。
+
+运行 `receipt = await skills.ensure("demo_reader")` 可以重新检查一项技能，包括已经导入的技能。返回的 `status` 为 `ready` 时，可通过 `skills.demo_reader` 调用它。`failed` 时查看 `reason`，`restart_required` 时执行 `await repl.restart()`，在下一格使用新内核。`changed` 列出本次安装更改的包，`stale` 列出需要重启才能更新的模块。准备过程保留已加载的技能对象，业务函数只在显式调用时执行。
+
+可重试的失败仍支持 `await skills.retry("demo_reader")`。修好失败原因后，用内核页显示的「内核名称」重试即可，面板和后续模型提示会同步结果。
 
 用返回条目中的 `directory` 解析技能说明里的相对路径。用 `dsh-grep-scope` 搜索参考文件时，如果搜错技能目录并收到路径不存在的报错，内核会从本会话的清单里查找同名技能。找到唯一可用的目录时，提示会给出可以替换的 `path`。
 

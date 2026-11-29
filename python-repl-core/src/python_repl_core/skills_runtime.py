@@ -6,10 +6,12 @@ import builtins
 import importlib
 import importlib.util
 import sys
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
+from .skill_dependencies import prepare_skill_dependencies
 from .skill_listing import SkillList
 
 
@@ -22,32 +24,70 @@ _SKILL_LOOKUP_HINT = (
 class _SkillsNamespace:
     """Exposes discovered Python skills as `skills.<import_name>`."""
 
-    def __init__(self, *, on_retry: Callable[[str, str | None], None] | None = None) -> None:
+    def __init__(
+        self, *, on_retry: Callable[[str, str | None], None] | None = None,
+        prepare_dependencies: Callable[[Path], Awaitable[dict[str, Any]]] | None = None,
+    ) -> None:
         self._loaded: dict[str, Any] = {}
         self._entries: dict[str, dict[str, Any]] = {}
         self._failed: dict[str, str] = {}
         self._conflicts: dict[str, list[dict[str, Any]]] = {}
         self._on_retry = on_retry
+        self._prepare_dependencies = prepare_dependencies or partial(prepare_skill_dependencies, environment=None)
 
-    def _import_entry(self, entry: dict[str, Any]) -> Exception | None:
+    @staticmethod
+    def _check_source(entry: dict[str, Any]) -> None:
         name, source = entry["import_name"], entry["source_root"]
-        # Another skill or a later cell may have moved this source behind a namesake.
-        if source in sys.path:
-            sys.path.remove(source)
         sys.path.insert(0, source)
         try:
             spec = importlib.util.find_spec(name)
             origin = Path(spec.origin).resolve() if spec and spec.has_location and spec.origin else None
-            if origin is None or not origin.is_relative_to(source):
+            if origin is None or not origin.is_relative_to(source) or not origin.is_file():
                 raise ImportError(f"Cannot import skill {name!r} from its discovered source {source}")
-            self._loaded[name] = importlib.import_module(name)
-        except Exception as exc:
-            self._failed[name] = f"{type(exc).__name__}: {exc}"
-            return exc
-        self._failed.pop(name, None)
-        return None
+        finally:
+            sys.path.remove(source)
 
-    def _register_all(self, entries: list[dict[str, Any]]) -> dict[str, Any]:
+    def _import_entry(self, entry: dict[str, Any]) -> None:
+        key, source = entry["import_name"], entry["source_root"]
+        if key in self._loaded:
+            return
+        # A different skill or cell can change import resolution while preparation awaits uv.
+        self._check_source(entry)
+        if source in sys.path:
+            sys.path.remove(source)
+        sys.path.insert(0, source)
+        self._loaded[key] = importlib.import_module(key)
+
+    async def _prepare_entry(
+        self, entry: dict[str, Any], *, bind: bool = False, raise_on_error: bool = False,
+    ) -> dict[str, Any]:
+        key = entry["import_name"]
+        receipt = {"status": "ready", "changed": [], "stale": []}
+        error = None
+        try:
+            directory = Path(entry["directory"])
+            if not directory.is_dir() or directory.resolve() != directory:
+                raise ImportError(f"The discovered directory for {key!r} is no longer available: {directory}")
+            self._check_source(entry)
+            receipt = await self._prepare_dependencies(directory)
+            if receipt["status"] != "ready":
+                error = RuntimeError(receipt["reason"])
+            elif bind:
+                self._import_entry(entry)
+        except Exception as exc:
+            error = exc
+            receipt = {**receipt, "status": "failed", "reason": f"{type(exc).__name__}: {exc}"}
+        if error is None:
+            self._failed.pop(key, None)
+        else:
+            self._failed[key] = receipt["reason"]
+        if bind and self._on_retry:
+            self._on_retry(key, self._failed.get(key))
+        if error is not None and raise_on_error:
+            raise error
+        return {"import_name": key, **receipt}
+
+    def _register_all(self, entries: list[dict[str, Any]]) -> int:
         by_name: dict[str, list[dict[str, Any]]] = {}
         for entry in entries:
             by_name.setdefault(entry["import_name"], []).append(entry)
@@ -59,32 +99,46 @@ class _SkillsNamespace:
                 self._conflicts[name] = chosen
                 self._failed[name] = f"Ambiguous duplicate skill {name!r}"
                 continue
-            entry = {**chosen[0], "source_root": str(Path(chosen[0]["source_root"]).resolve())}
+            entry = chosen[0]
             self._entries[name] = entry
             if reason := entry.get("document_error"):
                 self._failed[name] = (f"{reason}. Fix the instructions and use a new kernel name or reopen the workbench "
                                       "to discover the skill again.")
-            else:
-                self._import_entry(entry)
+        return len(self._entries.keys() - self._failed.keys())
+
+    async def _prepare_all(self) -> None:
+        for name, entry in self._entries.items():
+            if name not in self._failed:
+                await self._prepare_entry(entry)
+
+    def _bind_all(self) -> dict[str, Any]:
+        for name, entry in self._entries.items():
+            if name not in self._failed:
+                try:
+                    self._import_entry(entry)
+                except Exception as exc:
+                    self._failed[name] = f"{type(exc).__name__}: {exc}"
         return {"loaded": sorted(self._loaded), "failed": self._failed.copy()}
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
             raise AttributeError(name)
-        if name in self._loaded:
-            return self._loaded[name]
         if name in self._conflicts:
             raise AttributeError(f"Skill {name!r} was not loaded due to duplicate conflict")
         if name in self._failed:
             raise AttributeError(self._failure(name, name))
+        if name in self._loaded:
+            return self._loaded[name]
         raise AttributeError(f"No Python skill named {name!r}. {_SKILL_LOOKUP_HINT}")
 
     def _failure(self, key: str, display_name: str) -> str:
-        status = "has invalid instructions" if self._entries[key].get("document_error") else "failed to import"
-        return f"Skill {display_name!r} {status}: {self._failed[key]}"
+        if self._entries[key].get("document_error"):
+            return f"Skill {display_name!r} has invalid instructions: {self._failed[key]}"
+        return (f"Skill {display_name!r} is unavailable: {self._failed[key]}. "
+                f"Check its requirements and import with `await skills.ensure({display_name!r})`.")
 
     def __dir__(self) -> list[str]:
-        return sorted([*self._loaded, "list", "describe", "retry"])
+        return sorted((self._loaded.keys() - self._failed.keys()) | {"list", "describe", "ensure", "retry"})
 
     async def list(self) -> list[dict[str, Any]]:
         records = list(self._entries.items())
@@ -111,20 +165,28 @@ class _SkillsNamespace:
             raise KeyError(f"Unknown skill {import_name!r}. {_SKILL_LOOKUP_HINT}")
         return entry
 
+    async def ensure(self, import_name: str) -> dict[str, Any]:
+        """Check a selected skill's requirements and make it available without calling its functions."""
+        try:
+            entry = self._lookup(import_name)
+        except KeyError as exc:
+            return {"import_name": import_name, "status": "failed", "reason": exc.args[0], "changed": [], "stale": []}
+        key = entry["import_name"]
+        if entry.get("document_error"):
+            return {"import_name": key, "status": "failed", "reason": self._failed[key], "changed": [], "stale": []}
+        importlib.invalidate_caches()
+        return await self._prepare_entry(entry, bind=True)
+
     async def retry(self, import_name: str) -> dict[str, str]:
         """Retry one failed import from the source selected when this kernel started."""
         entry = self._lookup(import_name)
         key = entry["import_name"]
-        if key in self._loaded:
+        if key in self._loaded and key not in self._failed:
             return {"import_name": key, "status": "already_loaded"}
         if entry.get("document_error"):
             raise ValueError(f"Cannot retry {import_name!r}: {self._failed[key]}")
         importlib.invalidate_caches()
-        error = self._import_entry(entry)
-        if self._on_retry:
-            self._on_retry(key, self._failed.get(key))
-        if error is not None:
-            raise error
+        await self._prepare_entry(entry, bind=True, raise_on_error=True)
         return {"import_name": key, "status": "loaded"}
 
     async def describe(self, import_name: str) -> dict[str, Any]:

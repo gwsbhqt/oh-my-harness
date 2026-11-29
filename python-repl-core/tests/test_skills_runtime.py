@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import AsyncMock, call, patch
 
 from python_repl_core import panel_preview
 from python_repl_core.introspect import measure_size
@@ -37,6 +38,12 @@ class SkillListDisplayTests(unittest.TestCase):
         self.assertEqual(len(rows[-1]["error"]), 5004)
 
 
+def preload(namespace, entries):
+    namespace._register_all(entries)
+    asyncio.run(namespace._prepare_all())
+    return namespace._bind_all()
+
+
 class SkillsImportGuardTests(unittest.TestCase):
     def setUp(self) -> None:
         self._orig_import = builtins.__import__
@@ -56,7 +63,7 @@ class SkillsImportGuardTests(unittest.TestCase):
         (self.root / "fixture-reader" / "PYSKILL.md").write_text("# fixture-reader\n", encoding="utf-8")
 
         self.skills_ns = _SkillsNamespace()
-        report = self.skills_ns._register_all([
+        report = preload(self.skills_ns, [
             {
                 "name": "fixture-reader",
                 "import_name": "fixture_reader",
@@ -77,6 +84,57 @@ class SkillsImportGuardTests(unittest.TestCase):
         for name in list(sys.modules):
             if name not in self._orig_modules:
                 sys.modules.pop(name, None)
+
+    def test_ensure_rechecks_loaded_modules_without_importing_them_again(self) -> None:
+        entry = self.skills_ns._entries["fixture_reader"]
+        directory = Path(entry["directory"])
+        ready = {"status": "ready", "changed": [], "stale": []}
+        failed = {**ready, "status": "failed", "reason": "missing fixture library"}
+        stale = {**ready, "status": "restart_required", "stale": ["fixture_lib"], "reason": "restart this kernel"}
+        prepare = AsyncMock(side_effect=[ready, failed, stale, ready, asyncio.CancelledError("caller cancelled")])
+        updates = []
+        ns = _SkillsNamespace(prepare_dependencies=prepare, on_retry=lambda key, reason: updates.append((key, reason)))
+        preload(ns, [entry])
+        original = ns.fixture_reader
+        with patch("importlib.import_module", side_effect=AssertionError("already imported")):
+            for expected in (failed, stale):
+                result = asyncio.run(ns.ensure("fixture-reader"))
+                self.assertEqual(result, {"import_name": "fixture_reader", **expected})
+                self.assertNotIn("fixture_reader", dir(ns))
+                with self.assertRaisesRegex(AttributeError, expected["reason"]):
+                    ns.fixture_reader
+            self.assertEqual(asyncio.run(ns.ensure("fixture_reader")), {"import_name": "fixture_reader", **ready})
+            with self.assertRaisesRegex(asyncio.CancelledError, "caller cancelled"):
+                asyncio.run(ns.ensure("fixture_reader"))
+        self.assertIs(ns.fixture_reader, original)
+        self.assertEqual(prepare.await_args_list, [call(directory)] * 5)
+        self.assertEqual(updates, [("fixture_reader", failed["reason"]), ("fixture_reader", stale["reason"]),
+                                   ("fixture_reader", None)])
+
+    def test_only_the_selected_valid_source_reaches_dependency_preparation(self) -> None:
+        entry = self.skills_ns._entries["fixture_reader"]
+        prepare = AsyncMock(return_value={"status": "ready", "changed": [], "stale": []})
+        ns = _SkillsNamespace(prepare_dependencies=prepare)
+        obsolete = {**entry, "directory": str(self.root / "shadowed")}
+
+        def other(name, **fields):
+            return {**entry, "name": name, "import_name": name.replace("-", "_"), **fields}
+
+        broken = other("broken-doc", document_error="invalid instructions")
+        duplicate = other("duplicate")
+        missing = other("absent-source")
+        # The current interpreter already has a built-in module with this name.
+        builtin = other("sys")
+        (Path(entry["source_root"]) / "sys.py").write_text("raise AssertionError('wrong source')")
+        report = preload(ns, [obsolete, {**entry, "is_project": True}, broken, duplicate,
+                                               duplicate, missing, builtin])
+        self.assertEqual(report["loaded"], ["fixture_reader"])
+        for name in ("broken-doc", "duplicate", "absent-source", "sys", "not-discovered"):
+            with self.subTest(skill=name):
+                receipt = asyncio.run(ns.ensure(name))
+                self.assertEqual(receipt["status"], "failed")
+                self.assertTrue(receipt["reason"])
+        prepare.assert_awaited_once_with(Path(entry["directory"]))
 
     def test_supports_bare_from_and_dotted_skill_imports(self) -> None:
         exec("import skills", self.ns)
@@ -143,7 +201,7 @@ class SkillsImportGuardTests(unittest.TestCase):
             "doc_path": str(other / "PYSKILL.md"),
         }
         duplicate = _SkillsNamespace()
-        duplicate._register_all([first, second])
+        preload(duplicate, [first, second])
         listed = asyncio.run(duplicate.list())
         self.assertEqual({row["directory"] for row in listed}, {first["directory"], second["directory"]})
         self.assertTrue(all(row["status"] == "failed" for row in listed))

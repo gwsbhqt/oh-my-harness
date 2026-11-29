@@ -387,7 +387,7 @@ class KernelProcessProtocol(unittest.TestCase):
         events = self.run_cell(
             "boot",
             "import bootstrap as _b, json as _j; "
-            "print(_j.dumps(_b._bootstrap(['echo'], ['bash'], 1, [])))",
+            "await _b._prepare_skills([], [], {}); print(_j.dumps(_b._bootstrap(['echo'], ['bash'], 1)))",
         )
         payload = None
         for event in events:

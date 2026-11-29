@@ -72,6 +72,7 @@ class AwaitingSyncResults(unittest.TestCase):
         text = hint("r = await skills.demo_sync.status()\n", skills=sync_skill())
         self.assertIn("`skills.demo_sync.status` is a plain (synchronous) function", text)
         self.assertIn("already returned a dict, so remove the `await`", text)
+        self.assertIn("check its receipt or destination", text)
 
     def test_await_on_a_nested_tool_result(self):
         nested = dsh_kernel._wrap_nested({"a": {"b": 1}})

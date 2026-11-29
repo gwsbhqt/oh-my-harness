@@ -120,6 +120,87 @@ class PackageInstallTests(unittest.IsolatedAsyncioTestCase):
         return ast.literal_eval(result["result"])
 
     @unittest.skipUnless(shutil.which("uv"), "the plugin launcher requires uv")
+    async def test_first_desktop_cell_uses_declared_wheel_and_rechecks_only_its_skill(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        workspace = root / "order project"
+        wheels = root / "wheelhouse"
+        wheels.mkdir()
+        make_wheel(wheels, "sample_order_lib", "1.0")
+        make_wheel(wheels, "sample_extra_lib", "1.0")
+        config = root / ".config/uv/uv.toml"
+        config.parent.mkdir(parents=True)
+        config.write_text(f"[pip]\nno-index = true\nfind-links = [{json.dumps(str(wheels))}]\n")
+
+        def skill(directory, name, dependencies, code):
+            project = directory / ".agents/skills" / name
+            package = project / "src" / name.replace("-", "_")
+            package.mkdir(parents=True)
+            (package / "__init__.py").write_text(code)
+            (project / "SKILL.md").write_text(f"---\nname: {name}\ndescription: Order lookup\n---\n")
+            manifest = project / "pyproject.toml"
+            manifest.write_text(f"[project]\ndependencies = {json.dumps(dependencies)}\n")
+            return manifest
+
+        bad_import = "from pathlib import Path\nPath('wrong-import').touch()\n"
+        skill(root, "order-reader", ["unused-shadow-package"], bad_import)
+        skill(workspace, "broken-reader", ["dill==0"], bad_import)
+        selected = skill(workspace, "order-reader", ["sample-order-lib>=1"],
+                         "from pathlib import Path\n"
+                         "def read_order():\n"
+                         "    from sample_order_lib import VALUE\n"
+                         "    with Path('order-calls').open('a') as out: out.write(VALUE + '\\n')\n"
+                         "    return VALUE\n")
+        params, data = launcher(root, workspace)
+        async with self.plugin_session(params) as call_tool:
+            async def cell(code, name="orders"):
+                reply = await call_tool("run_code", {"code": code, "kernel": name})
+                self.assertFalse(reply.isError, reply.content)
+                self.assertEqual(reply.structuredContent["status"], "ok", reply.structuredContent)
+                return ast.literal_eval(reply.structuredContent["result"])
+
+            # The first cell calls the lazy business import directly, before list/describe/ensure or any manual install.
+            first = await cell("kept = 11\norder = skills.order_reader.read_order()\n"
+                               "(order, str(Path(sys.modules['sample_order_lib'].__file__).resolve()), "
+                               "Path('order-calls').read_text())")
+            self.assertEqual((first[0], first[2]), ("1.0", "1.0\n"))
+            self.assertTrue(Path(first[1]).is_relative_to(data / "venv"))
+            self.assertFalse((workspace / "wrong-import").exists())
+            failure = await cell("await skills.ensure('broken-reader')")
+            self.assertEqual(failure["status"], "failed")
+            self.assertIn("dill", failure["reason"])
+            peer_pid = await cell("kept = 32\nos.getpid()", name="peer")
+
+            selected.write_text('[project]\ndependencies = ["sample-order-lib>=1", "sample-extra-lib==1.0"]\n')
+            checked = await cell("origin = id(skills.order_reader)\nawait skills.ensure('order-reader')")
+            self.assertEqual(checked["status"], "ready", checked)
+            self.assertEqual([change["name"] for change in checked["changed"]], ["sample-extra-lib"])
+            self.assertEqual(await cell("(origin == id(skills.order_reader), Path('order-calls').read_text())"),
+                             (True, "1.0\n"))
+
+            update = make_wheel(wheels, "sample_order_lib", "2.0")
+            await cell(f"await repl.install({str(update)!r}, upgrade=True)")
+            stale = await cell("await skills.ensure('order_reader')")
+            self.assertEqual(stale["status"], "restart_required", stale)
+            self.assertEqual(stale["stale"], ["sample_order_lib"])
+            self.assertIn("kernel_state", stale["reason"])
+            states = (await call_tool("kernel_state", {"action": "list"})).structuredContent["active_kernels"]
+            states = {s["name"]: s for s in states}
+            orders, peer = (f"{PRIMARY_SESSION}:{name}" for name in ("orders", "peer"))
+            self.assertIn("order_reader", states[orders]["skills_failed"])
+            self.assertNotIn("order_reader", states[orders]["skills_loaded"])
+            self.assertIn("order_reader", states[peer]["skills_loaded"])
+            self.assertFalse(await cell("hasattr(skills, 'order_reader')"))
+            step = stale["next_step"]
+            restart = await call_tool(step["tool"], step["arguments"])
+            self.assertFalse(restart.isError, restart.content)
+            self.assertEqual((restart.structuredContent["kernel"], restart.structuredContent["status"]), (orders, "ok"))
+            self.assertEqual(await cell("import sample_order_lib\n(kept, sample_order_lib.VALUE, "
+                                        "(await skills.ensure('order-reader'))['status'])"), (11, "2.0", "ready"))
+            self.assertEqual(await cell("(kept, os.getpid())", name="peer"), (32, peer_pid))
+        self.assertEqual((workspace / "order-calls").read_text(), "1.0\n")
+        self.assertFalse((workspace / "wrong-import").exists())
+
+    @unittest.skipUnless(shutil.which("uv"), "the plugin launcher requires uv")
     async def test_project_commands_keep_the_callers_pythonpath(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         project = root / "order project"

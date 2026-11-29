@@ -92,6 +92,21 @@ class SessionRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(reply.isError, reply.content)
         return decision, reply.structuredContent
 
+    async def test_omitted_and_explicit_sixty_second_limits_reach_the_handler_distinctly(self):
+        async with self.server() as client:
+            code = "os.getpid()"
+            for index, args in enumerate(({"code": code}, {"code": code, "timeout_seconds": 60})):
+                payload = self.payload(CONV_A, index, "run_code", args)
+                decision, wire = self.prepare(payload)
+                self.assertEqual(decision, {"decision": "allow"})
+                other = {"code": code} if "timeout_seconds" in wire else {"code": code, "timeout_seconds": 60}
+                mismatch = await client.call_tool("run_code", other)
+                self.assertTrue(mismatch.isError, mismatch.content)
+                self.assertIn("No matching", mismatch.content[0].text)
+                matched = await self.execute(client, payload, wire)
+                self.assertFalse(matched.isError, matched.content)
+                self.assertEqual(matched.structuredContent["status"], "ok")
+
     async def test_ordinary_calls_and_read_only_panel(self):
         async with self.server() as client:
             tools = {t.name: t for t in (await client.list_tools()).tools}

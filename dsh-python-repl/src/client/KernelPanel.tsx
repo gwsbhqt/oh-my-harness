@@ -277,8 +277,9 @@ function recordDetails(selection: RecordSelection, state: PanelState | null, now
   if (selection.type === 'skill') {
     const skill = state?.skillReport?.skills.find(item => item.skill === selection.name && (item.import_name ?? null) === selection.importName)
     const status = skill ? skillStatus[skill.status] : undefined
-    const note = skill?.retryable && skill.import_name
-      ? `修好依赖后，可在当前会话运行 await skills.retry(${JSON.stringify(skill.import_name)})。`
+    const note = skill?.restart_required ? '在当前会话运行 await repl.restart()，下一段代码即可用新内核重新检查该技能。'
+      : skill?.retryable && skill.import_name
+      ? `处理报错原因后，可在当前会话运行 await skills.retry(${JSON.stringify(skill.import_name)})。`
       : skill ? '当前内核最近一次导入的结果。' : '这个技能已经不在当前导入记录中。'
     return { title: selection.name, summary: '技能导入记录', note, facts: [
       ['状态', skill ? <span className="kb-tone" data-tone={status?.tone ?? 'idle'}>{status?.label ?? skill.status}</span> : '已不在记录中'],
