@@ -1,6 +1,7 @@
 """Explicit copies must survive a protected kernel without changing its original snapshot."""
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 
@@ -122,6 +123,87 @@ class RecoveryCopies(unittest.IsolatedAsyncioTestCase):
         for detail in checked["stdout"].splitlines():
             self.assertIn(detail, created["result"])
         self.assertIn("No copy saved.", (await self.cell("await repl.save_copy('missing_order')"))["result"])
+
+    async def test_copied_function_keeps_its_own_mutated_values_across_service_reloads(self):
+        await self.cell(
+            'copied_count = None\n'
+            'basket = ["live-one"]\ndef count_saved(): return len(basket)\n'
+            'record = await repl.save_copy("basket", "count_saved")\n'
+            'old = await repl.read_copy(record["copy_id"])\n'
+            'copied_count = old["values"]["count_saved"]\n'
+            'old["values"]["current"] = count_saved\n'
+            'old["values"]["basket"].extend(["copy-two", "copy-three"])\nbasket.append("live-two")'
+        )
+        for reload in range(2):
+            await self.manager.shutdown_all()
+            self.start_manager()
+            result = await self.cell(
+                'assert count_saved.__globals__ is globals()\n'
+                'assert copied_count.__globals__["basket"] is (old["values"]["basket"] if "old" in globals() else copied_basket)\n'
+                '(copied_count(), count_saved())'
+            )
+            self.assertEqual(result["result"], repr((3 + reload, 2)))
+            if reload == 0:
+                await self.cell(
+                    'assert old["values"]["current"] is count_saved\n'
+                    'assert old["values"]["current"].__globals__ is globals()\n'
+                    'assert copied_count is old["values"]["count_saved"]\n'
+                    'copied_basket = old["values"]["basket"]\n'
+                    'assert (await repl.read_copy(record["copy_id"]))["values"]["count_saved"]() == 1\n'
+                    'del old\ncopied_basket.append("copy-four")\nbasket = ["rebuilt", "live"]'
+                )
+
+    async def test_legacy_copy_receipt_distinguishes_its_basket_from_live_dependencies(self):
+        # Rebuild the old receipt shape without scoping metadata, using ordinary callable/data records.
+        await self.cell(
+            'basket = ["live"]\nrate = 1\nshared = []\n'
+            'def live_price(): return rate\ndef live_total(): return len(shared)\n'
+            'record = await repl.save_copy("basket")\n'
+            'receipt_type = type(await repl.read_copy(record["copy_id"]))\n'
+            'copy_scope = {"__name__": "__main__", "basket": ["one", "two"]}\n'
+            'exec("def count_saved(): return len(basket)", copy_scope)\n'
+            'old = receipt_type(values={"count_saved": copy_scope["count_saved"], "basket": copy_scope["basket"], '
+            '"rate": rate, "shared": shared, "price": live_price, "total": live_total}, failed=[], skipped=[])\n'
+            'copied = old["values"]["count_saved"]\n'
+            'del copy_scope, receipt_type'
+        )
+        await self.manager.shutdown_all()
+        self.start_manager()
+        checked = await self.cell(
+            'rate = 7\nshared = [1, 2, 3]\nbasket = []\n'
+            'assert old["values"]["count_saved"] is copied\n'
+            'assert copied.__globals__["basket"] is old["values"]["basket"]\n'
+            'assert old["values"]["price"] is live_price and old["values"]["total"] is live_total\n'
+            '(copied(), live_price(), live_total())'
+        )
+        self.assertEqual(checked["result"], "(2, 7, 3)")
+
+    @unittest.skipUnless(sys.version_info[:2] == (3, 14), "requires deferred annotations")
+    async def test_annotated_copy_retains_its_scope_and_later_live_member(self):
+        await self.cell(
+            "from typing import TYPE_CHECKING\n"
+            "if TYPE_CHECKING:\n    from collections.abc import Sequence\n"
+            "basket = [10]\n"
+            "def count_rows(rows: Sequence[str]) -> int: return len(basket) + len(rows)\n"
+            "saved = await repl.save_copy('basket', 'count_rows')\n"
+            "view = await repl.read_copy(saved['copy_id'])\n"
+            "detached = view['values']['count_rows']\n"
+            "view['values']['basket'].append(11)\n"
+            "view['values']['live'] = count_rows\n"
+            "basket.extend([20, 30])"
+        )
+        await self.manager.shutdown_all()
+        self.start_manager()
+        await self.cell(
+            "from collections.abc import Sequence\nfrom collections import deque\n"
+            "values = view['values']\n"
+            "assert detached is values['count_rows'] and detached.__globals__['basket'] is values['basket']\n"
+            "assert detached(['a']) == 3 and values['live'] is count_rows and count_rows(['a']) == 4\n"
+            "assert 'Sequence' not in detached.__globals__\n"
+            "detached.__globals__['Sequence'] = deque\n"
+            "assert detached.__annotations__['rows'] == deque[str]\n"
+            "assert count_rows.__annotations__['rows'] == Sequence[str]"
+        )
 
     async def test_read_copy_bounds_many_values_and_reports_failed_and_skipped_reasons(self):
         dep_dir = self.root / "ephemeral-dep"

@@ -6,6 +6,7 @@ import sys
 from contextvars import ContextVar
 from itertools import chain
 from pathlib import Path
+from types import FunctionType
 from typing import Any
 
 from . import snapshot_annotations
@@ -82,10 +83,15 @@ _ATOMS = {id(t) for t in (type(None), bool, int, float, complex, str, bytes, ran
 _REFERENCE_TAG = "dsh.shared.v1"
 
 
+class _CopyFunctionScope:
+    """Identity token stored only on functions reconstructed from an explicit copy."""
+
+
 class _RestoreReferences:
     def __init__(self, legacy_underscore_aliases: bool):
         self.legacy_names = set() if legacy_underscore_aliases else None
         self.current_name = None
+        self.legacy_copy_values = []
         self.reading_header = True  # A legacy snapshot's first unpickle is its outer record dictionary.
         self.values = {}       # wire token -> canonical object from a successfully loaded record
         self.by_root = {}      # staged root identity -> shared object identities in that record
@@ -175,6 +181,11 @@ def shared_references(roots: dict, namespace: dict, candidates=None, *, for_pick
                     owners[identity] = (name, value)
                 if for_pickle is not None and kind not in _CHILDREN:
                     for_pickle.custom_roots.add(name)
+                if (cls is FunctionType and value.__dict__.get(_CopyFunctionScope) is value
+                        and value.__globals__ is not namespace):
+                    # The copied function may be serialized before the receipt that owns the same data.
+                    stack.append((dep for key, dep in value.__globals__.items() if key != "__builtins__"))
+                    break
                 if kind not in walkers:
                     mro = type.__dict__["__mro__"].__get__(cls)
                     walkers[kind] = next((_CHILDREN[id(t)] for t in mro if id(t) in _CHILDREN), None)
@@ -316,6 +327,20 @@ class _SnapshotNames:
         return self.ns.pop(name, default)
 
 
+def _mark_legacy_copy_functions(values, restored):
+    if type(values) is not dict:
+        return
+    for fn in dict.values(values):
+        if type(fn) is not FunctionType or fn.__module__ != "__main__":
+            continue
+        for key, dep in fn.__globals__.items():
+            # Interned scalars and dependencies shared with the live name cannot establish origin.
+            if (type(key) is str and any(type(dep) is cls for cls in (list, dict, set, bytearray))
+                    and values.get(key) is dep and restored.get(_named_token(key)) is not dep):
+                fn.__dict__[_CopyFunctionScope] = fn
+                break
+
+
 def read_snapshot_values(stream, saved_names: list[str]) -> tuple[dict, list[dict]]:
     """Load a new framed snapshot without rebinding its functions or classes to the live main module."""
     import io
@@ -334,12 +359,20 @@ def read_snapshot_values(stream, saved_names: list[str]) -> tuple[dict, list[dic
         if set(records) != set(saved_names):
             raise ValueError("recovery copy records do not match its manifest")
         detached_main = types.ModuleType("__main__")
+        create_function = dill._dill._create_function
+        created_functions = []
+
+        def create_copy_function(*args):
+            function = create_function(*args)
+            created_functions.append(function)
+            return function
 
         class CopyUnpickler(repl._snapshot_unpickler(dill)):
             def find_class(self, module, name):
                 if module == "__main__" or (module, name) == ("__builtin__", "__main__"):
                     raise pickle.UnpicklingError("copy contains a reference to the live __main__ namespace")
-                return super().find_class(module, name)
+                target = super().find_class(module, name)
+                return create_copy_function if target is create_function else target
 
         values = {}
         failed = []
@@ -349,14 +382,19 @@ def read_snapshot_values(stream, saved_names: list[str]) -> tuple[dict, list[dic
                 reader = CopyUnpickler(io.BytesIO(records[name]), ignore=True)
                 reader._main = detached_main
                 values[name] = reader.load()
+                # Pickle can replace a function's entire __dict__ after constructing it.
+                for function in created_functions:
+                    function.__dict__[_CopyFunctionScope] = function
             except Exception as exc:
                 failed.append({"name": name, "reason": f"{type(exc).__name__}: {repl._safe_str(exc)[:200]}"})
+            finally:
+                created_functions.clear()
         return values, failed
     finally:
         _restoring.reset(token)
 
 
-def install_snapshot_names(dill_impl: Any, *, legacy_underscore_aliases: bool) -> None:
+def install_snapshot_names(dill_impl: Any, *, legacy_underscore_aliases: bool, copy_result_type=None) -> None:
     """Keep user underscore names and cross-record identities in Prime's framed snapshot."""
     import rlm.repl as repl
 
@@ -441,6 +479,9 @@ def install_snapshot_names(dill_impl: Any, *, legacy_underscore_aliases: bool) -
                         value = _decode_record_names(value, state.legacy_names)
                 elif type(name) is str:
                     value = state.values.setdefault(_named_token(name), value)
+                    if type(value) is copy_result_type and not getattr(value, "_copy_scopes_saved", False):
+                        state.legacy_copy_values.append(dict.get(value, "values"))
+                        value._copy_scopes_saved = True
                 if self.pending:  # a failed record must leave no partial objects behind
                     state.values.update(self.pending)
                     state.by_root.setdefault(id(value), set()).update(id(item) for item in self.pending.values())
@@ -461,11 +502,18 @@ def install_snapshot_names(dill_impl: Any, *, legacy_underscore_aliases: bool) -
         return original_revive(value, ns, backfill, memo)
 
     def revive(value, ns, backfill=None, memo=None):
+        state = _restoring.get() if memo is None else None
+        if state is not None and state.legacy_copy_values:
+            # Prime has now staged all records, including aliases and live dependencies in later records.
+            for values in state.legacy_copy_values:
+                _mark_legacy_copy_functions(values, state.values)
+            state.legacy_copy_values.clear()
+        if type(value) is FunctionType and value.__dict__.get(_CopyFunctionScope) is value:
+            return value
         # Prime rebuilds functions and some immutable containers. A shared
         # pickle object must also map to one rebound object across records.
         if memo is not None:
             return revive_one(value, ns, backfill, memo)
-        state = _restoring.get()
         linked = state.by_root.get(id(value)) if state is not None else None
         if linked:
             memo = {i: state.revived[i] for i in linked if i in state.revived}

@@ -203,7 +203,7 @@ class _SaveCopyResult(_CopyResult):
 class _ReadCopyResult(_CopyResult):
     """Compact view for `repl.read_copy` without expanding stored values."""
 
-    __slots__ = ()
+    __slots__ = ("_copy_scopes_saved",)
 
     def _unavailable_view(self) -> str:
         parts = []
@@ -325,7 +325,9 @@ class _ReplHelper:
 
     async def read_copy(self, copy_id: str) -> dict:
         """Read selected values without replacing live names; also reports failed and skipped names."""
-        return _ReadCopyResult(recovery_copies.read(self._copy_session, copy_id))
+        result = _ReadCopyResult(recovery_copies.read(self._copy_session, copy_id))
+        result._copy_scopes_saved = True
+        return result
 
     def preview(self, value: Any, *, chars: int = 4000, items: int = 20, depth: int = 8) -> dict[str, Any]:
         """Synchronous (no await): return a bounded preview dict ({text, truncated, reasons, ...}) without expanding large values."""
@@ -443,7 +445,7 @@ def install_antigravity_surface(
     from rlm import repl as prime
     from python_repl_core.snapshot_names import install_snapshot_names
 
-    install_snapshot_names(dill_impl, legacy_underscore_aliases=False)
+    install_snapshot_names(dill_impl, legacy_underscore_aliases=False, copy_result_type=_ReadCopyResult)
     ns = sys.modules["__main__"].__dict__
     skills_ns = _SkillsNamespace(on_retry=_report_skill_retry)
     report = skills_ns._register_all(skill_entries)

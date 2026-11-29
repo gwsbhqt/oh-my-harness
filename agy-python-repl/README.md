@@ -18,6 +18,8 @@ To keep new work while the previous snapshot is protected, run `saved = await re
 
 When you return to the same conversation and kernel, `await repl.list_copies()` lists its copies. Read one with `copy = await repl.read_copy(copy_id)`. Its `values` dictionary holds the objects you can use. The `failed` and `skipped` lists explain which names could not be restored or saved.
 
+After a kernel restart, functions in a recovery copy keep using that copy’s data, including edits made in memory. Some older snapshots stored a function and its data separately and lost the link between them. In that case, reading the original `copy_id` again returns the values as they were when you saved the copy.
+
 ## Requirements
 
 - The launcher uses [uv](https://docs.astral.sh/uv/) to provision Python 3.14 and the locked kernel dependencies. It stores the environment in the plugin data directory.
