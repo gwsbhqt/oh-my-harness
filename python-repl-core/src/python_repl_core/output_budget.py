@@ -6,6 +6,17 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+def compact_text(value: object, limit: int) -> str:
+    """Bound a one-line display field in UTF-8 bytes without invoking user code."""
+    if type(value) is not str:
+        return "<invalid text>"
+    prefix = "".join(char if char.isprintable() else " " for char in value[:limit])
+    encoded = prefix.encode("utf-8", errors="replace")
+    if len(value) > limit or len(encoded) > limit:
+        return encoded[:limit - len("…".encode())].decode("utf-8", errors="ignore").strip() + "…"
+    return prefix.strip()
+
+
 @dataclass(slots=True)
 class BoundedText:
     text: str

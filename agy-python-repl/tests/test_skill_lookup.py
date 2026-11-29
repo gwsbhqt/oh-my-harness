@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -40,6 +41,23 @@ class SkillLookupTests(unittest.IsolatedAsyncioTestCase):
 
     async def cell(self, code: str) -> dict:
         return await self.manager.run_code(code, cwd=self.root)
+
+    async def test_list_displays_failed_skills_first_and_preserves_json_rows(self) -> None:
+        self.add_skill(self.first, name="reader")
+        self.add_skill(self.first, name="broken-reader", code="raise ImportError('missing example library')")
+        view = await self.cell("rows = await skills.list()\nrows")
+        self.assertEqual(view["status"], "ok", view)
+        text = view["result"]
+        self.assertLess(text.index("broken-reader — ImportError: missing example library"), text.index("Available"))
+        self.assertNotIn(str(self.first), text)
+        self.assertNotIn("directory", text)
+        data = await self.cell("print(json.dumps(rows))")
+        rows = json.loads(data["stdout"])
+        self.assertTrue({"reader", "broken-reader"}.issubset(row["name"] for row in rows))
+        ready = next(row for row in rows if row["name"] == "reader")
+        self.assertEqual(ready["directory"], str(self.first / "reader"))
+        self.assertEqual(ready["description"], "Fixture")
+        self.assertLess(len(text), len(data["stdout"]) // 2)
 
     async def test_listed_name_and_import_name_read_the_same_project_instructions(self) -> None:
         self.add_skill(self.first)

@@ -127,10 +127,23 @@ class AgyPythonReplTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_timeout_returns_timeout_result_without_cancelled_error(self) -> None:
         import time
+        from agy_python_repl.display import render_run_code
+        from agy_python_repl.server import mcp
+
+        run_tool = next(tool for tool in await mcp.list_tools() if tool.name == "run_code")
+        self.assertIn("timeout_seconds", run_tool.description or "")
+        to_prop = run_tool.inputSchema["properties"]["timeout_seconds"]
+        self.assertEqual(to_prop["default"], 60.0)
+        self.assertIn("60", to_prop.get("description", ""))
+
         started = time.monotonic()
         r = await self.manager.run_code("import asyncio\nawait asyncio.sleep(10)", timeout_seconds=0.05)
         elapsed = time.monotonic() - started
         self.assertEqual(r["status"], "timeout")
+        self.assertEqual(r["timeout_seconds"], 0.05)
+        self.assertIn("0.05s cell limit", render_run_code(r))
+        self.assertIn("timeout_seconds", render_run_code(r))
+        self.assertIn("run_code", render_run_code(r))
         self.assertLess(elapsed, 2.0)
 
     async def test_concurrent_first_cells_preserve_both_variables(self) -> None:
@@ -242,7 +255,8 @@ class AgyPythonReplTests(unittest.IsolatedAsyncioTestCase):
         start = self.run_hook("SessionStart", {"conversationId": "new-review"})
         msg = start["injectSteps"][0]["systemMessage"]["systemMessage"]
         for word in (f"mcp_{SERVER_NAME}_run_code", f"mcp_{SERVER_NAME}_kernel_state",
-                     f"ServerName={SERVER_NAME}", "call_mcp_tool", "source", "SKILL.md", "read_file", "follow-up"):
+                     f"ServerName={SERVER_NAME}", "call_mcp_tool", "first path or package lookup", "source",
+                     "SKILL.md", "read_file", "follow-up"):
             self.assertIn(word, msg)
         self.assertEqual(invocation("new-review", 0, 2, "Compare the three implementations."), {})
         self.assertEqual(invocation("new-review", 21, 51, "Compare the three implementations."), {})

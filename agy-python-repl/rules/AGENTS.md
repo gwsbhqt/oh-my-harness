@@ -1,6 +1,6 @@
 # Python REPL
 
-Continue each `run_code` cell in this conversation's live Python namespace. Use the workbench for operations it can perform, including reading and searching files, testing, building, and analyzing data. Batch independent work in one cell. Use host-native tools when the task needs an editor diff, interactive terminal or approval, browser or media surface, agent delegation, or a managed background job.
+Start local Python work in this conversation's `run_code`, including one-off path and import lookups. `Path(path).expanduser().resolve()` gives the real filesystem path in the current kernel. Read and search files, run project tests and builds, and analyze their results there. Batch independent work in one cell. Use host-native tools when the task needs an editor diff, interactive terminal or approval, browser or media surface, agent delegation, or a managed background job.
 
 ## Continue with the state you have
 
@@ -29,6 +29,6 @@ Continue each `run_code` cell in this conversation's live Python namespace. Use 
 ## Start and recover
 
 - Use `run_code` directly when advertised. For a deferred tool, use the listed `ServerName` and `ToolName="run_code"` in `call_mcp_tool`. A conversation gets its own kernel. Session selection happens outside the code arguments.
-- `await skills.list()` and `await skills.describe("name")` find Python skills. Install a missing analysis library with `await repl.install("openpyxl")`. Run project commands in their own environment. When an upgraded module is listed as stale, use `kernel_state(action="restart")` and inspect the restoration result. `await skills.retry("name")` retries a failed skill import after its dependency is available.
-- If a snapshot skips an imported module, save any data you changed on it in separate variables and check the snapshot before reloading, then repeat the original import to restore its alias.
+- `await skills.list()` shows names and failure reasons. Its rows retain full descriptions and paths. Use `await skills.describe("name")` for instructions. Install a missing analysis library with `await repl.install("openpyxl")`. Run project commands in their own environment. When an upgraded module is listed as stale, use `kernel_state(action="restart")` and inspect the restoration result. `await skills.retry("name")` retries a failed skill import after its dependency is available.
+- Restored module names and aliases refer to a fresh import. Bind values added to a module at runtime to their own variables to keep them. A failed save or restore keeps the original kernel available during restart.
 - A partial restore protects the original snapshot. Save selected work with `await repl.save_copy("name")` and retrieve it with `await repl.list_copies()` and `await repl.read_copy(copy_id)`. Reset the kernel and remove its saved state only when the user asks.

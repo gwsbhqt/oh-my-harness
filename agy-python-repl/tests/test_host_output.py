@@ -228,10 +228,23 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
             timed, text = await self.cell(client, "import asyncio\nprint('started')\nawait asyncio.sleep(30)",
                                           timeout_seconds=0.1)
             self.assertEqual(timed["status"], "timeout")
+            self.assertEqual(timed["timeout_seconds"], 0.1)
             self.assertIn("Execution timed out.", text)
+            self.assertIn("0.1s cell limit", text)
+            self.assertIn("`timeout_seconds`", text)
+            self.assertIn("`run_code`", text)
             self.assertIn("started", text)
             self.assertIn("KeyboardInterrupt", text)
             self.assertEqual((await self.cell(client, "1 + 1"))[1], "2")
+            fail_cell, fail_text = await self.cell(client, "r_fail = await bash('exit 7')\nr_fail.exitCode")
+            self.assertEqual(fail_cell["status"], "ok")
+            self.assertEqual(fail_text, "7")
+            self.assertNotIn("timeout_seconds", fail_text)
+            sub_to, sub_text = await self.cell(client, "r_sub = await bash('sleep 2', timeout_ms=50)\n(r_sub.timedOut, r_sub.exitCode)")
+            self.assertEqual(sub_to["status"], "ok")
+            self.assertEqual(sub_text, "(True, None)")
+            self.assertNotIn("Execution timed out.", sub_text)
+            self.assertNotIn("run_code", sub_text)
 
     async def test_kernel_exit_and_missing_snapshot_report_lost_state(self) -> None:
         async with self.server() as (_, client):

@@ -520,6 +520,8 @@ class KernelManager:
 
             status = "timeout" if res.timed_out else res.status
             out: dict[str, Any] = {"status": status}
+            if status == "timeout":
+                out["timeout_seconds"] = timeout_seconds
             if managed.pending_state_loss:
                 out["state_loss"] = "The previous kernel exited. Its live state was lost because no snapshot was restored."
                 managed.pending_state_loss = False

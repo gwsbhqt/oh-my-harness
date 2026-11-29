@@ -4,9 +4,10 @@ from __future__ import annotations
 import pickle
 import sys
 from contextvars import ContextVar
+from importlib import import_module
 from itertools import chain
 from pathlib import Path
-from types import FunctionType
+from types import FunctionType, ModuleType
 from typing import Any
 
 from . import snapshot_annotations
@@ -478,8 +479,19 @@ def read_snapshot_values(stream, saved_names: list[str]) -> tuple[dict, list[dic
         _restoring.reset(token)
 
 
+def module_by_name(module: ModuleType) -> bool:
+    """Only reimport a module registered with its own import specification and loader."""
+    fields = vars(module)
+    name = fields.get("__name__")
+    spec = fields.get("__spec__")
+    loader = fields.get("__loader__")
+    return (type(name) is str and name != "__main__" and not name.startswith("__runtime__")
+            and sys.modules.get(name) is module and loader is not None and getattr(spec, "loader", None) is loader
+            and sys.modules.get(getattr(spec, "name", None)) is module)
+
+
 def install_snapshot_names(dill_impl: Any, *, legacy_underscore_aliases: bool, copy_result_type=ReadCopyResult,
-                           copy_session=None) -> None:
+                           copy_session=None, module_importer=import_module, dill_module_fallback=False) -> None:
     """Keep user underscore names and cross-record identities in Prime's framed snapshot."""
     import rlm.repl as repl
 
@@ -492,6 +504,18 @@ def install_snapshot_names(dill_impl: Any, *, legacy_underscore_aliases: bool, c
     original_revive = repl._revive_with_live_globals
     original_read_records = repl._read_snapshot_records
     guarded_unpickler = repl._snapshot_unpickler
+    original_module = dill_impl.Pickler.dispatch[ModuleType]
+
+    def save_module(pickler, module):
+        if module_by_name(module):
+            pickler.save_reduce(module_importer, (module.__name__,), obj=module)
+        elif dill_module_fallback or module is sys.modules["__main__"]:
+            original_module(pickler, module)
+        else:
+            # dill can import an unrelated module with this name and silently drop the user's state.
+            raise pickle.PicklingError(f"module {module.__name__!r} has no stable import identity")
+
+    dill_impl.Pickler.dispatch[ModuleType] = save_module
     dill_impl.Pickler.dispatch[_SharedRoot] = _save_shared_root
     dill_impl.Pickler.dispatch[_TableRoot] = _save_table_root
 

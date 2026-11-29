@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from dsh_kernel import _Namespace, _page
+from python_repl_core.skill_listing import SkillPage
 
 #: Appended to lookups that name a skill the kernel never discovered. A DSH kernel
 #: discovers project skills (.agents/skills) only when its session starts in that
@@ -375,13 +376,13 @@ class _SkillsNamespace(_Namespace):
         items = [item for item in items if query in (item["id"] + " " + item["name"] + " " + item["summary"]).lower()]
         page, next_cursor = _page(items, limit, cursor, "skills.list")
         state = "ready" if self._report is not None else "not-initialized"
-        return {
+        return SkillPage({
             "items": page, "total": len(items), "next_cursor": next_cursor,
             "status": state,
             "reason": ("Python skills have not been initialized." if state == "not-initialized" else
                        "No Python skills found in the configured skillRoots." if not self._records() else None),
             "note": "Python instructions prefer PYSKILL.md; SKILL.md is selected only when it is absent. Other host text skills use tools.skill.",
-        }
+        })
 
     async def describe(self, targets):
         if type(targets) is str:

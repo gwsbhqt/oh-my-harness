@@ -5,6 +5,8 @@ from __future__ import annotations
 from types import MemberDescriptorType
 from typing import Any
 
+from .skill_listing import storage_type as skill_storage_type
+
 _MAX_CHARS = 50_000
 _MAX_ITEMS = 100
 _MAX_DEPTH = 32
@@ -102,7 +104,7 @@ def preview(value: Any, *, chars: int = 4000, items: int = 20, depth: int = 8,
             mark("work_limit")
             raise _StopPreview
         nodes += 1
-        cls = type(item)
+        cls = skill_storage_type(type(item))
         if _list_view is not None and cls is _list_view[0]:
             cls = list
             if _list_view[1].__get__(item) is True:

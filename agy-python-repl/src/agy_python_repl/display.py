@@ -155,7 +155,12 @@ def render_run_code(receipt: dict[str, Any]) -> str:
     parts: list[str] = []
     status = receipt.get("status")
     if status == "timeout":
-        parts.append("Execution timed out.")
+        limit = receipt.get("timeout_seconds")
+        budget = f" The {limit:g}s cell limit was reached." if type(limit) in (int, float) else ""
+        parts.append(
+            f"Execution timed out.{budget} For a longer cell, "
+            "pass `timeout_seconds` alongside `code` on the `run_code` tool call."
+        )
     elif status == "error":
         parts.append("Execution failed.")
     elif status != "ok":

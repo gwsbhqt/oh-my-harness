@@ -22,7 +22,7 @@ _CORE_SRC = Path(__file__).resolve().parents[2] / "python-repl-core" / "src"
 if _CORE_SRC.is_dir() and str(_CORE_SRC) not in sys.path:
     sys.path.insert(0, str(_CORE_SRC))
 
-from python_repl_core.snapshot_names import install_snapshot_names, shared_references  # noqa: E402
+from python_repl_core.snapshot_names import install_snapshot_names, module_by_name as by_name, shared_references  # noqa: E402, F401
 
 _installed = False
 
@@ -42,14 +42,6 @@ def skill(name: str) -> Any:
 def skills_namespace() -> Any:
     """Restore side of the skills namespace: the new kernel's live `__main__.skills`."""
     return sys.modules["__main__"].__dict__["skills"]
-
-
-def by_name(module: ModuleType) -> bool:
-    """Whether a new kernel gets this exact module back from `import <name>`."""
-    name = getattr(module, "__name__", None)
-    if type(name) is not str or name == "__main__" or name.startswith("__runtime__"):
-        return False
-    return sys.modules.get(name) is module and getattr(module, "__spec__", None) is not None
 
 
 def _install_skills_namespace(dill_impl: Any) -> None:
@@ -81,17 +73,9 @@ def install(*, legacy_underscore_aliases: bool = True) -> bool:
         import dill._dill as dill_impl
     except Exception:  # noqa: BLE001 - snapshots are off without dill anyway
         return False
-    original = dill_impl.Pickler.dispatch[ModuleType]
-
-    def save_module(pickler: Any, obj: ModuleType) -> None:
-        if by_name(obj):
-            pickler.save_reduce(reimport, (obj.__name__,), obj=obj)
-        else:
-            original(pickler, obj)
-
-    dill_impl.Pickler.dispatch[ModuleType] = save_module
     _install_skills_namespace(dill_impl)
     install_snapshot_names(dill_impl, legacy_underscore_aliases=legacy_underscore_aliases,
-                           copy_session=os.environ.get("DSH_PYTHON_REPL_STATE_DIR"))
+                           copy_session=os.environ.get("DSH_PYTHON_REPL_STATE_DIR"),
+                           module_importer=reimport, dill_module_fallback=True)
     _installed = True
     return True

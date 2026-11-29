@@ -9,6 +9,8 @@ import math
 import time
 import types
 
+from .skill_listing import storage_type as skill_storage_type
+
 MAX_BYTES = 40 * 1024
 
 
@@ -121,7 +123,7 @@ class _Budget:
     def value(self, value, depth=0):
         if not self.check():
             return "[budget limit]"
-        cls = type(value)
+        cls = skill_storage_type(type(value))
         if value is None or cls is bool:
             return value
         if cls is str:
@@ -317,7 +319,7 @@ def preview(ns, name, requested_epoch, epoch):
         return {"status": "missing", "reason": "变量已不存在"}
     result = _source(value, budget)
     if result is None:
-        cls = type(value)
+        cls = skill_storage_type(type(value))
         scalar = cls is str or cls is int or cls is float or cls is bool or value is None
         container = any(cls is candidate for candidate in (list, tuple, dict, set, frozenset, bytes, bytearray))
         result = {"kind": "json" if scalar or container else "metadata", "value": budget.value(value)}

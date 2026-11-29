@@ -9,6 +9,7 @@ from typing import Annotated, Any, Literal
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult, TextContent
+from pydantic import Field
 from pydantic.json_schema import SkipJsonSchema
 
 from agy_python_repl.display import render_kernel_state, render_run_code
@@ -58,12 +59,16 @@ def _reply(receipt: dict[str, Any], text: str) -> CallToolResult:
     description=(
         "Run Python in this persistent kernel. Reuse existing variables, functions and prebound tools. "
         "Assignments are silent. A final expression displays a single value. For several named results, "
-        "finish checks inside the cell, then print each on its own labeled line in the user's language."
+        "finish checks inside the cell, then print each on its own labeled line in the user's language. "
+        "For a test or build that needs more than 60 seconds, set `timeout_seconds` on this call."
     ),
 )
 async def run_code(
     code: str,
-    timeout_seconds: float = 60.0,
+    timeout_seconds: Annotated[
+        float,
+        Field(description="Wall-clock limit for the entire run_code cell, in seconds (default 60)."),
+    ] = 60.0,
     cwd: str | None = None,
     kernel: SkipJsonSchema[str | None] = None,
 ) -> ToolReply:

@@ -17,9 +17,10 @@ from agy_python_repl.session_routing import SERVER_NAME
 
 
 START_GUIDANCE = (
-    f"Use mcp_{SERVER_NAME}_run_code for Python cells and mcp_{SERVER_NAME}_kernel_state for recovery. "
+    f"Start ordinary Python work in mcp_{SERVER_NAME}_run_code, including the first path or package lookup. "
+    f"Use mcp_{SERVER_NAME}_kernel_state for recovery. "
     f"For deferred tools, call_mcp_tool with ServerName={SERVER_NAME} and the requested ToolName. "
-    "Reuse the live repo, Path objects, functions and complete results for follow-up. "
+    "Resolve filesystem paths with the prebound Path in that cell. Reuse its results for follow-up. "
     "Check live state with repl.vars('name'), repl.preview(v), await repl.helpers('name'), await repl.size(v), or repl. "
     "For source reviews, follow any required SKILL.md read_file and search only the relevant files. "
     "Compute and check counts in one cell. Leave a single value last, or print one labeled line per named "

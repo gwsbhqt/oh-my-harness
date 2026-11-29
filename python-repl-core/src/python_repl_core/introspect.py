@@ -8,6 +8,7 @@ from types import MemberDescriptorType
 from typing import Any
 
 from .recovery_copies import ReadCopyResult, SaveCopyResult
+from .skill_listing import SkillList, SkillPage
 
 #: Conservative default sizing/work budget, not a guarantee about the host's
 #: display threshold or its rich-formatting behavior.
@@ -99,9 +100,9 @@ def measure_size(
         host_length = list.__len__(value)
         if list_view[1].__get__(value) is True:
             unknown_advice = "length counts retained items from an incomplete search"
-    elif list_types and _is_exact(cls_root, list_types):
+    elif cls_root is SkillList or (list_types and _is_exact(cls_root, list_types)):
         host_length = list.__len__(value)
-    elif dict_types and _is_exact(cls_root, dict_types):
+    elif cls_root is SkillPage or (dict_types and _is_exact(cls_root, dict_types)):
         host_length = dict.__len__(value)
     if host_length is not None:
         return {

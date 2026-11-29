@@ -9,6 +9,8 @@ import uuid
 from itertools import islice
 from pathlib import Path
 
+from .output_budget import compact_text
+
 _ID = re.compile(r"[0-9a-f]{32}")
 _PAYLOAD = "values.dill"
 _MANIFEST = "manifest.json"
@@ -27,19 +29,9 @@ class _CopyResult(dict):
             return self[name]
         raise AttributeError(name)
 
-    @staticmethod
-    def _text(value, limit):
-        if type(value) is not str:
-            return "<invalid text>"
-        prefix = "".join(char if char.isprintable() else " " for char in value[:limit])
-        encoded = prefix.encode("utf-8", errors="replace")
-        if len(value) > limit or len(encoded) > limit:
-            return encoded[:limit - len("…".encode())].decode("utf-8", errors="ignore").strip() + "…"
-        return prefix.strip()
-
     @classmethod
     def _names(cls, names):
-        shown = ", ".join(cls._text(name, 48) for name in islice(names, cls._MAX_NAMES))
+        shown = ", ".join(compact_text(name, 48) for name in islice(names, cls._MAX_NAMES))
         remaining = len(names) - cls._MAX_NAMES
         return f"{shown} (+{remaining} more)" if remaining > 0 else shown
 
@@ -48,11 +40,11 @@ class _CopyResult(dict):
         lines = [f"{label} ({len(items)}):"]
         for issue in islice(items, cls._MAX_ISSUES):
             if type(issue) is dict:
-                name = cls._text(issue.get("name", "<unknown>"), 48)
-                reason = cls._text(issue.get("reason", ""), cls._MAX_REASON_CHARS)
+                name = compact_text(issue.get("name", "<unknown>"), 48)
+                reason = compact_text(issue.get("reason", ""), cls._MAX_REASON_CHARS)
                 lines.append(f"  - {name}: {reason}" if reason else f"  - {name}")
             else:
-                lines.append(f"  - {cls._text(issue, cls._MAX_REASON_CHARS)}")
+                lines.append(f"  - {compact_text(issue, cls._MAX_REASON_CHARS)}")
         if len(items) > cls._MAX_ISSUES:
             lines.append(f"  … +{len(items) - cls._MAX_ISSUES} more in {binding}[{label!r}]")
         return lines
@@ -69,7 +61,7 @@ class SaveCopyResult(_CopyResult):
         if type(saved) is not list or type(skipped) is not list:
             return "── save_copy · unavailable view ──"
         copy_id = self.get("copy_id")
-        lines = ["No copy saved." if copy_id is None else f"Copy ID: {self._text(copy_id, 48)}"]
+        lines = ["No copy saved." if copy_id is None else f"Copy ID: {compact_text(copy_id, 48)}"]
         if saved:
             lines.append(f"Saved ({len(saved)}): {self._names(saved)}")
         if skipped:
@@ -98,7 +90,7 @@ class ReadCopyResult(_CopyResult):
                     fields.append(f"{name}={len(self[name])}")
                 else:
                     actual = type.__dict__["__name__"].__get__(type(self[name]))
-                    fields.append(f"{name}={self._text(actual, 48)}(invalid)")
+                    fields.append(f"{name}={compact_text(actual, 48)}(invalid)")
             return f"── read_copy · unavailable view ({', '.join(fields)}) ──"
         lines = [f"── read_copy · {len(values)} values · {len(failed)} failed · {len(skipped)} skipped (view of a dict) ──",
                  f'values ({len(values)}): {self._names(values)}  [access via c["values"][name]]' if values else "values (0): (none)"]

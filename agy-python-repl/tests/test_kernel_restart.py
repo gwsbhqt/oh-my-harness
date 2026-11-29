@@ -60,6 +60,82 @@ class KernelRestartTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((inactive["status"], inactive["original_kept"]), ("error", False))
         self.assertNotIn("not-running", self.manager._kernels)
 
+    async def test_imported_package_paths_survive_an_immediate_restart(self):
+        pid, _ = await self.cell("os.getpid()", cwd=self.project)
+        paths = "(agy_python_repl.__file__, python_repl_core.__file__)"
+        before, _ = await self.cell("import agy_python_repl, python_repl_core\n" + paths)
+        restarted = await self.restart()
+        self.assertEqual(restarted["status"], "ok", restarted)
+        self.assertTrue({"agy_python_repl", "python_repl_core"}.issubset(restarted["restored"]))
+        after, _ = await self.cell(f"(os.getpid(), {paths}, agy_python_repl is sys.modules['agy_python_repl'], "
+                                   "python_repl_core is sys.modules['python_repl_core'])")
+        self.assertNotEqual(after[0], pid)
+        self.assertEqual(after[1:], (before, True, True))
+
+    async def test_module_aliases_and_functions_use_the_current_import(self):
+        module = self.project / "fixture_reader.py"
+        source = ("import json\nscan = json.JSONDecoder().scan_once\n"
+                  "def read(text): return VERSION, scan(text, 0)[0]\n")
+        module.write_text(source + "VERSION = 'first'\n")
+        before, _ = await self.cell("import fixture_reader as reader\nfrom fixture_reader import read as parse\n"
+                                    "holder = [reader]\nreader.note = kept = [17]\n"
+                                    "def call(text): return reader.read(text)\n"
+                                    "call('[7]')", cwd=self.project)
+        self.assertEqual(before, ("first", [7]))
+        module.write_text(source + "VERSION = 'updated'\n")
+        restarted = await self.restart()
+        self.assertEqual(restarted["status"], "ok", restarted)
+        after, _ = await self.cell("(reader is holder[0] is __import__('fixture_reader'), "
+                                   "parse is reader.read, call('[11]'), parse('[13]'), hasattr(reader, 'note'), kept)")
+        self.assertEqual(after, (True, True, ("updated", [11]), ("updated", [13]), False, [17]))
+
+    async def test_skipped_user_values_keep_the_original_kernel_and_can_be_rebound(self):
+        pid, _ = await self.cell("import math, types, python_repl_core\nuser = types.ModuleType('math')\n"
+                                 "user.__spec__ = math.__spec__\nuser.rows = [17]\nos.getpid()", cwd=self.project)
+        refused = await self.restart()
+        self.assertEqual((refused["status"], refused.get("original_kept")), ("error", True), refused)
+        self.assertEqual([item["name"] for item in refused["skipped"]], ["user"])
+        kept, _ = await self.cell("(os.getpid(), user is math, user.rows)")
+        self.assertEqual(kept, (pid, False, [17]))
+
+        await self.cell("user = json.JSONDecoder().scan_once\nuser('[19]', 0)[0]")
+        refused = await self.restart()
+        self.assertEqual((refused["status"], refused.get("original_kept")), ("error", True), refused)
+        self.assertEqual([item["name"] for item in refused["skipped"]], ["user"])
+        self.assertIn("_json.Scanner", refused["skipped"][0]["reason"])
+        kept, _ = await self.cell("(os.getpid(), user('[23]', 0)[0])")
+        self.assertEqual(kept, (pid, [23]))
+
+        await self.cell("user = [29]\nuser")
+        restarted = await self.restart()
+        self.assertEqual(restarted["status"], "ok", restarted)
+        self.assertIn("user", restarted["restored"])
+        self.assertEqual((await self.cell("user"))[0], [29])
+
+    async def test_dynamic_module_registration_does_not_lose_user_state(self):
+        for name, spec in (("empty", "__import__('importlib').machinery.ModuleSpec('colorsys', None)"),
+                           ("borrowed", "__import__('colorsys').__spec__")):
+            with self.subTest(spec=name):
+                pid, _ = await self.cell("import types\nuser = types.ModuleType('colorsys')\n"
+                                         f"user.__spec__ = {spec}\nuser.rows = [17]\n"
+                                         "sys.modules['colorsys'] = user\nos.getpid()", name, self.project)
+                refused = await self.restart(name)
+                self.assertEqual((refused["status"], refused.get("original_kept")), ("error", True), refused)
+                self.assertEqual([item["name"] for item in refused["skipped"]], ["user"])
+                self.assertEqual((await self.cell("(os.getpid(), user.rows)", name))[0], (pid, [17]))
+
+    async def test_disappearing_import_keeps_the_original_module_and_its_data(self):
+        module = self.project / "fixture_temporary.py"
+        module.write_text("rows = [31]\n")
+        pid, _ = await self.cell("import fixture_temporary as transient\ntransient.rows.append(37)\n"
+                                 "os.getpid()", cwd=self.project)
+        module.unlink()
+        refused = await self.restart()
+        self.assertEqual((refused["status"], refused.get("original_kept")), ("error", True), refused)
+        self.assertEqual([item["name"] for item in refused["failed"]], ["transient"])
+        self.assertIn("ModuleNotFoundError", refused["failed"][0]["reason"])
+        self.assertEqual((await self.cell("(os.getpid(), transient.rows)"))[0], (pid, [31, 37]))
+
     async def test_write_failure_and_skipped_value_keep_the_running_process(self):
         pid, _ = await self.cell("values = [7]\nos.getpid()", cwd=self.project)
         saved = await self.manager.kernel_state("snapshot", kernel="analysis")

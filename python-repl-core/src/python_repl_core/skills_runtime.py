@@ -10,6 +10,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from .skill_listing import SkillList
+
 
 _SKILL_LOOKUP_HINT = (
     "Call `await skills.list()` to see the names discovered by this kernel. "
@@ -85,7 +87,10 @@ class _SkillsNamespace:
         return sorted([*self._loaded, "list", "describe", "retry"])
 
     async def list(self) -> list[dict[str, Any]]:
-        return [
+        records = list(self._entries.items())
+        for name, candidates in self._conflicts.items():
+            records.extend((name, entry) for entry in candidates)
+        return SkillList(
             {
                 "import_name": name,
                 "name": entry["name"],
@@ -93,8 +98,8 @@ class _SkillsNamespace:
                 "directory": entry["directory"],
                 **({"status": "failed", "error": self._failed[name]} if name in self._failed else {"status": "loaded"}),
             }
-            for name, entry in sorted(self._entries.items())
-        ]
+            for name, entry in sorted(records, key=lambda item: item[0])
+        )
 
     def _lookup(self, import_name: str) -> dict[str, Any]:
         key = import_name.replace("-", "_")

@@ -9,7 +9,32 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from python_repl_core import panel_preview
+from python_repl_core.introspect import measure_size
+from python_repl_core.preview import preview
+from python_repl_core.skill_listing import SkillList, SkillPage
 from python_repl_core.skills_runtime import _SkillsNamespace, install_skills_import_guard
+
+
+class SkillListDisplayTests(unittest.TestCase):
+    def test_list_and_page_remain_inspectable_containers(self) -> None:
+        rows = [{"name": "example-reader", "status": "available", "description": "fixture detail"}]
+        for value in (SkillList(rows), SkillPage(items=rows, total=1, next_cursor=None)):
+            with self.subTest(value=type(value).__name__):
+                self.assertEqual(measure_size(value)["length"], len(value))
+                self.assertIn("fixture detail", preview(value)["text"])
+                inspected = panel_preview.preview({"catalog": value}, "catalog", 1, 1)
+                self.assertEqual(inspected["kind"], "json")
+                self.assertIn("example-reader", str(inspected["value"]))
+
+    def test_long_failure_reasons_and_names_are_bounded_without_losing_rows(self) -> None:
+        rows = SkillList({"name": f"skill-{i}", "status": "loaded"} for i in range(60))
+        rows.append({"name": "broken", "status": "failed", "error": "one\n" + "界" * 5000})
+        text = str(rows)
+        self.assertLess(text.index("Unavailable"), text.index("Available"))
+        self.assertIn("(+48 more)", text)
+        self.assertLess(len(text.encode()), 500)
+        self.assertEqual(len(rows[-1]["error"]), 5004)
 
 
 class SkillsImportGuardTests(unittest.TestCase):
@@ -119,6 +144,10 @@ class SkillsImportGuardTests(unittest.TestCase):
         }
         duplicate = _SkillsNamespace()
         duplicate._register_all([first, second])
+        listed = asyncio.run(duplicate.list())
+        self.assertEqual({row["directory"] for row in listed}, {first["directory"], second["directory"]})
+        self.assertTrue(all(row["status"] == "failed" for row in listed))
+        self.assertIn("Ambiguous duplicate skill", str(listed))
         with self.assertRaisesRegex(KeyError, "duplicate definitions") as error:
             asyncio.run(duplicate.describe("fixture-reader"))
         self.assertNotIn("await skills.list()", str(error.exception))
