@@ -39,7 +39,7 @@ export const MANY_IMAGE_LONG_EDGE_LIMIT = 2000
 export const DEFAULT_MAX_IMAGES_PER_REQUEST = 30
 
 /**
- * 张数裁剪的步长：超限时一次裁掉「超出部分向上取整到步长」张。
+ * 默认裁剪步长。每条线路的实际步长最多等于它的张数上限。
  *
  * 为什么不是超一张裁一张：投影替换的是**最老**的那几张图，前缀一变，
  * 它之后的 KV 缓存全部作废（缓存只按前缀复用）。步长 1 意味着每贴一张新图
@@ -180,7 +180,7 @@ export function patchAttachments(
 export interface ImageCountPolicy {
   /** 一个请求最多保留多少张图。 */
   maxImages: number
-  /** 超限时一次裁掉多少张的步长。 */
+  /** 配置的裁剪步长，应用时按 maxImages 收紧。 */
   countQuantum: number
   /** 每张被省略的图换成什么文字。 */
   placeholder: (ref: ImageAttachmentRef) => string
@@ -189,15 +189,9 @@ export interface ImageCountPolicy {
 /**
  * 按张数上限投影一次请求历史。
  *
- * 0.1.7 的图片省略是**标记制**：`offloaded: true` 是一个持久事实，
- * 路由只负责把带标记的图换成占位文字（`projectOffloadedImages()`）。
- * 本插件扮演「做决定的那一方」：数保留中的图片出现次数，超限时给**最老的**
- * 若干张打上标记（浅拷贝，不改任何原消息——没超限时返回原数组本身），
- * 替换文字交给宿主自己的投影器。裁剪数量按步长向上取整，与宿主
- * `offloadedImagePrefixCount()` 在纯张数预算下的结果一致。
- *
- * 字节预算仍然归适配器（pi-ai 的 `maxRequestImageBytes`），两边叠加、
- * 互不冲突。
+ * 只统计尚未标记 offloaded 的图片。超限时按该线路的有效步长向上取整，
+ * 在请求副本中标记最老的一批图片，由宿主的 `projectOffloadedImages()` 生成占位文字。
+ * 适配器仍可按自己的张数与字节预算要求宿主继续省略图片。
  *
  * @param messages - 完整请求历史，最老的在前
  * @param policy - 张数上限、步长与占位符
@@ -220,11 +214,9 @@ export function projectImageCount(
 
   const excess = retained.length - policy.maxImages
   if (excess <= 0) return messages
-  // 步长向上取整；裁的数量不能超过实际存在的张数
-  const remove = Math.min(
-    Math.ceil(excess / policy.countQuantum) * policy.countQuantum,
-    retained.length,
-  )
+  // 向上取整最多多省略 quantum - 1 张。步长不超过正数上限时，最新一张总能保留。
+  const quantum = Math.max(1, Math.min(policy.countQuantum, policy.maxImages))
+  const remove = Math.ceil(excess / quantum) * quantum
 
   // 给最老的 remove 张打标记：只浅拷贝被动到的消息与块。
   const marks = new Map<number, Set<number>>()
@@ -359,7 +351,7 @@ export interface ImageCapConfig {
  * 某个 provider 生效的张数上限。
  *
  * `providerMaxImages` 里给了就用它（逐条线路放宽/收紧），否则用全局值。
- * 例如 claude 官方上限 100 张，就写 `providerMaxImages: { claude: 100 }`。
+ * 例如 `providerMaxImages: { 'example-provider': 3 }` 将该线路的额度设为 3 张。
  *
  * @param config - 当前生效的插件配置
  * @param provider - 请求上的 provider 路由名
@@ -383,7 +375,7 @@ export const Config = z.object({
   maxImagesPerRequest: z.natural().min(1).default(DEFAULT_MAX_IMAGES_PER_REQUEST).volatile(),
   /** 张数裁剪步长；越大越省缓存，越小越省图。 */
   imageCountQuantum: z.natural().min(1).default(DEFAULT_IMAGE_COUNT_QUANTUM).volatile(),
-  /** 逐条线路覆盖张数上限：`{ claude: 100 }`；没写的线路用上面的全局值。 */
+  /** 逐条线路覆盖张数上限，未配置的线路使用全局值。 */
   providerMaxImages: z.dict(z.natural().min(1)).default({}).volatile(),
 })
 

@@ -495,7 +495,11 @@ test('张数上限：一个步长区间内前缀稳定（这正是步长换来�
   // 两次请求必须省略同一批图，否则每贴一张新截图，整段历史都要重读一遍。
   const at31 = omittedIds([imagesMessage(31)], 30, 8)
   assert.deepEqual(omittedIds([imagesMessage(38)], 30, 8), at31, '同一步长区间内省略的还是那 8 张')
-  assert.notDeepEqual(omittedIds([imagesMessage(39)], 30, 8), at31, '越过下一个台阶才动前缀')
+  assert.deepEqual(
+    omittedIds([imagesMessage(39)], 30, 8),
+    Array.from({ length: 16 }, (_, index) => `img-${index}`),
+    '下一批次省略最老的 16 张',
+  )
 })
 
 test('张数上限：工具结果消息里的截图同样计入', () => {
@@ -518,8 +522,10 @@ test('张数上限：工具结果消息里的截图同样计入', () => {
 test('张数上限：已经 offloaded 的图不占张数（它们发出的已是占位文字）', () => {
   // 压缩那一路先标记了一批；本插件数上限时不能把它们再算进去，
   // 否则会把「已经换成文字的图」当图数，误裁还有效的图。
+  const previousText = { type: 'text' as const, text: '[已省略的附件]' }
   const marked = createUserMessage({
     content: [
+      previousText,
       { type: 'image' as const, attachment: imageRef(0), offloaded: true as const },
       { type: 'image' as const, attachment: imageRef(1) },
     ],
@@ -528,6 +534,15 @@ test('张数上限：已经 offloaded 的图不占张数（它们发出的已是
   assert.equal(countImages([marked]), 2, 'countImages 数全部图片块（日志用）')
   const out = projectImageCount([marked], { maxImages: 1, countQuantum: 1, placeholder: () => '[省略]' })
   assert.equal(out[0], marked, '保留中的只有 1 张、上限 1：不该再裁')
+
+  const messages = [imagesMessage(3, 2), marked]
+  const original = structuredClone(messages)
+  const projected = projectImageCount(messages, { maxImages: 2, countQuantum: 8, placeholder: ref => String(ref.attachmentId) })
+  assert.deepEqual(projected.map(message => message.content), [
+    [{ type: 'text', text: 'img-2' }, { type: 'text', text: 'img-3' }, { type: 'image', attachment: imageRef(4) }],
+    [previousText, { type: 'text', text: 'img-0' }, { type: 'image', attachment: imageRef(1) }],
+  ])
+  assert.deepEqual(messages, original)
 })
 
 test('占位符用的是 DSH 自己的 offloadedImageText：带附件 id 与只读路径', () => {
@@ -825,7 +840,7 @@ test('接线：llm 上没有 adapterStream 时告警，而不是静默失效', (
  * `adapterStream()`。少拦到一条，「张数上限」在真实链路上就是漏的。
  */
 class RecordingAdapter extends LlmAdapter {
-  seen: { images: number; texts: string[] }[] = []
+  seen: GenerateOptions['messages'][] = []
 
   override async resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
     return {
@@ -838,16 +853,38 @@ class RecordingAdapter extends LlmAdapter {
   }
 
   override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
-    this.seen.push({
-      images: countImages(options.messages),
-      texts: options.messages
-        .flatMap(message => message.content)
-        .filter(block => block.type === 'text')
-        .map(block => (block as { text: string }).text),
-    })
+    this.seen.push(options.messages)
     yield { type: 'finish', reason: { kind: 'stop' } } as unknown as StreamChunk
   }
 }
+
+test('端到端：全局和 provider 的小上限按各自批次保留最新图', async (t) => {
+  const llm = new LlmRuntime(new Context())
+  const adapter = new RecordingAdapter()
+  llm.registerAdapter(['global-route', 'single-route', 'triple-route'], adapter)
+  const { ctx, disposes } = fakeCtx({ llm })
+  apply(ctx, Config({ maxImagesPerRequest: 2, providerMaxImages: { 'single-route': 1, 'triple-route': 3 } }))
+  t.after(() => disposes.forEach(dispose => dispose?.()))
+
+  for (const [provider, count, omitted] of [
+    ['single-route', 2, 1],
+    ['global-route', 3, 2],
+    ['global-route', 6, 4],
+    ['triple-route', 8, 6],
+    ['triple-route', 9, 6],
+    ['triple-route', 10, 9],
+  ] as const) {
+    const messages = [imagesMessage(count - 1), imagesMessage(1, count - 1)]
+    const request = requestWith(provider, messages)
+    const prepared = await llm.prepareCall(request)
+    await drain(prepared.stream(request))
+
+    assert.deepEqual(adapter.seen.at(-1)!.flatMap(message => message.content), [
+      ...Array.from({ length: omitted }, (_, index) => ({ type: 'text', text: offloadedImageText(imageRef(index)) })),
+      ...imagesMessage(count - omitted, omitted).content,
+    ], `${provider}，共 ${count} 张`)
+  }
+})
 
 test('端到端：真实 LlmRuntime 上，两条入口都被张数投影拦到', async () => {
   const llm = new LlmRuntime(new Context())
@@ -861,12 +898,12 @@ test('端到端：真实 LlmRuntime 上，两条入口都被张数投影拦到',
 
   const messages = [imagesMessage(31)]
   await drain(llm.stream({ provider: 'fake', model: 'm', messages }))
-  assert.equal(adapter.seen[0]!.images, 23, 'llm.stream() 这条入口必须被拦到')
-  assert.ok(adapter.seen[0]!.texts.some(text => text.includes('img-0')), '占位符要落到真实请求里')
+  assert.equal(countImages(adapter.seen[0]!), 23, 'llm.stream() 这条入口必须被拦到')
+  assert.deepEqual(adapter.seen[0]![0]!.content[0], { type: 'text', text: '[省略 img-0]' })
 
   const prepared = await llm.prepareCall({ provider: 'fake', model: 'm' })
   await drain(prepared.stream({ provider: 'fake', model: 'm', messages }))
-  assert.equal(adapter.seen[1]!.images, 23, 'preparedCall.stream() 这条入口必须被拦到')
+  assert.equal(countImages(adapter.seen[1]!), 23, 'preparedCall.stream() 这条入口必须被拦到')
 
   // loop 造的请求是**深冻结**的，真实链路上就是这种形状
   const frozen = Object.freeze({
@@ -875,13 +912,13 @@ test('端到端：真实 LlmRuntime 上，两条入口都被张数投影拦到',
     messages: Object.freeze([imagesMessage(31)]) as unknown as Message[],
   })
   await drain(llm.stream(frozen))
-  assert.equal(adapter.seen[2]!.images, 23, '冻结请求也要能裁')
+  assert.equal(countImages(adapter.seen[2]!), 23, '冻结请求也要能裁')
 
   // 没超限的请求原样透传
   await drain(llm.stream({ provider: 'fake', model: 'm', messages: [imagesMessage(30)] }))
-  assert.equal(adapter.seen[3]!.images, 30, '没超限不该被动')
+  assert.equal(countImages(adapter.seen[3]!), 30, '没超限不该被动')
 
   restore?.()
   await drain(llm.stream({ provider: 'fake', model: 'm', messages }))
-  assert.equal(adapter.seen[4]!.images, 31, '卸载后回到「没装插件」的行为')
+  assert.equal(countImages(adapter.seen[4]!), 31, '卸载后回到「没装插件」的行为')
 })

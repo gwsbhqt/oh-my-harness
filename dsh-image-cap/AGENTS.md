@@ -5,11 +5,11 @@
 ## 维护不变式
 
 - 长边：只在宿主计算的请求目标超过上限时，用宿主 `longEdgeDimensions()` 得到更小目标，再交给 `attachments.readImageRequest()`。不能放宽已有的面积或字节限制。
-- 张数：在 `LlmRuntime.adapterStream()` 交给适配器之前，仅对 agent-loop 请求投影。这个入口同时覆盖 `llm.stream()` 与 `preparedCall.stream()`，避免修改日志或触发请求重建不变式。
-- 超限时省略最老图片，按 `imageCountQuantum` 向上取整。用宿主 `offloaded: true` 和 `projectOffloadedImages()` 生成附带附件信息的文字占位；不自行拼造附件路径，不修改原消息。
+- 张数：在 `LlmRuntime.adapterStream()` 交给适配器之前限制张数，覆盖 `llm.stream()` 与 `preparedCall.stream()` 发出的请求，避免修改日志或触发请求重建不变式。
+- 超限时省略最老图片，超出数量按批次向上取整，批次取 `imageCountQuantum` 和当前线路上限中的较小值。用宿主 `offloaded: true` 和 `projectOffloadedImages()` 生成附带附件信息的文字占位；不自行拼造附件路径，不修改原消息。
 - 只覆盖经过这些宿主服务的请求。外部工具自己发出的网络请求不经过本插件。
 - 包装方法安装前捕获原实现。真实 Cordis 服务经代理读取方法时可能每次返回新包装，不能靠直接比较读取到的方法判断所有权。使用共用 `installMethodPatch()`；卸载只撤自己的一层，保留别人的层，并支持乱序热重载。
-- 配置读取、投影或占位符处理出错时原请求照常交给宿主，并记录警告。宿主结构变化可能使限制失效，升级后必须跑契约测试。
+- 读取张数配置或生成占位失败时，原请求照常交给宿主。缺少张数限制的宿主接入方法时记录警告。宿主结构变化可能使限制失效，升级后必须跑契约测试。
 
 ## 配置
 
