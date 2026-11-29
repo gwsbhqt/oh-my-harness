@@ -105,6 +105,29 @@ test('HTML 文档中缩进和跨行的图片与链接也检查发布目标', () 
   assert.deepEqual(documentationIssues(fixture).map(({ target, line }) => ({ target, line })), [{ target: 'missing.svg', line: 3 }])
 })
 
+test('本地 HTML 段落只匹配原生目标，标签与属性名忽略大小写，值保留原样', () => {
+  const page = [
+    '    <section title="2 > 1" ID="Case&amp;more" id="duplicate"></section>',
+    "    <A NaMe=legacy></A><div id=bare></div><b id=\"can't\"></b>",
+    '<h2>Heading</h2><input name="field"><p data-id="partial" title=\'id="quoted"\'></p><div id="part:~:literal"></div>',
+    '<!-- <div id="comment"></div><a href="#ghost"> -->',
+    '<SCRIPT ID=code>const text = \'<a id="script" href="#ghost">\';</SCRIPT>',
+    '<style>p::after { content: \'<i id="style">\' }</style>',
+    '<a href="#legacy">ok</a><a href="#missing">broken</a>',
+  ].join('\n')
+  const good = ['Case%26more', 'legacy', 'bare', 'can%27t', 'code', 'TOP', ':~:text=Heading', 'bare:~:text=Heading', 'part%3A~%3Aliteral']
+  const bad = ['case%26more', 'duplicate', 'heading', 'field', 'partial', 'quoted', 'comment', 'script', 'style', 'absent:~:text=Heading']
+  const fixture = new Map([
+    ['README.md', [...good, ...bad].map(id => `[section](page.HTM#${id})`).join('\n')],
+    ['page.HTM', page],
+  ])
+  assert.deepEqual(documentationIssues(fixture).map(({ file, line, target }) => [file, line, target]), [
+    ...bad.map((id, i) => ['README.md', good.length + i + 1, `page.HTM#${id}`]),
+    ['page.HTM', 7, '#missing'],
+  ])
+  assert.deepEqual([...documentAnchors('    <a id=example></a>\n<A NAME=Real></A>')], ['Real'])
+})
+
 test('响应式图片逐一检查 source 与 img 的 srcset，不漏手机图或高分辨率候选', () => {
   const fixture = new Map([
     ['README.md', [

@@ -90,25 +90,56 @@ function sourceSetTargets(source) {
   return targets
 }
 
-export function documentLinks(source, { markdown = true } = {}) {
-  const text = markdown ? blankInlineCode(prose(source)) : source.replace(/<!--[^]*?-->/g, blank)
-  const links = []
-  const add = (match, target) => links.push({ target: entities(target.replace(/^<|>$/g, '').replace(/\\([\\()[\]<> ])/g, '$1')), line: lineAt(text, match.index) })
-  for (const match of text.matchAll(/\]\(\s*(<[^>\n]+>|(?:\\.|[^()\s]|\([^()\n]*\))+)(?:\s+["'][^\n]*?["'])?\s*\)/g)) add(match, match[1])
-  for (const match of text.matchAll(/^ {0,3}\[[^\]\n]+\]:\s*(<[^>\n]+>|\S+)/gm)) add(match, match[1])
-  for (const tag of text.matchAll(/<[A-Za-z][^>]*>/g)) {
-    for (const attr of tag[0].matchAll(/\b(href|src|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) {
-      const value = attr[2] ?? attr[3] ?? attr[4]
-      const targets = attr[1].toLowerCase() === 'srcset' ? sourceSetTargets(value) : [value]
-      for (const target of targets) add({ index: tag.index + attr.index }, target)
+// Read whole attributes so quoted markup, data-id, and duplicate attributes
+// cannot manufacture targets that the browser would never see.
+function* htmlAttributes(text) {
+  const tags = /<!--[\s\S]*?(?:-->|$)|<([a-z][^\t\n\f\r />]*)(?=[\t\n\f\r />])((?:[^>"']|"[^"]*"|'[^']*')*)>/gi
+  for (let tag; (tag = tags.exec(text));) {
+    if (!tag[1]) continue
+    const element = tag[1].toLowerCase()
+    const attributes = /([^\t\n\f\r />=]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r >]+)))?/g
+    const seen = new Set()
+    for (const attr of tag[2].matchAll(attributes)) {
+      const name = attr[1].toLowerCase()
+      if (seen.has(name)) continue
+      seen.add(name)
+      const value = attr[2] ?? attr[3] ?? attr[4] ?? ''
+      yield { element, name, value, index: tag.index + 1 + tag[1].length + attr.index }
     }
+    if (['script', 'style', 'textarea', 'title'].includes(element)) {
+      const close = new RegExp(`</${element}(?=[\\t\\n\\f\\r />])[^>]*>`, 'ig')
+      close.lastIndex = tags.lastIndex
+      tags.lastIndex = close.exec(text) ? close.lastIndex : text.length
+    }
+  }
+}
+
+export function documentLinks(source, { markdown = true } = {}) {
+  const text = markdown ? blankInlineCode(prose(source)) : source
+  const links = []
+  if (markdown) {
+    const add = (match, target) => links.push({ target: entities(target.replace(/^<|>$/g, '').replace(/\\([\\()[\]<> ])/g, '$1')), line: lineAt(text, match.index) })
+    for (const match of text.matchAll(/\]\(\s*(<[^>\n]+>|(?:\\.|[^()\s]|\([^()\n]*\))+)(?:\s+["'][^\n]*?["'])?\s*\)/g)) add(match, match[1])
+    for (const match of text.matchAll(/^ {0,3}\[[^\]\n]+\]:\s*(<[^>\n]+>|\S+)/gm)) add(match, match[1])
+  }
+  for (const { name, value, index } of htmlAttributes(text)) {
+    if (name !== 'href' && name !== 'src' && name !== 'srcset') continue
+    const targets = name === 'srcset' ? sourceSetTargets(entities(value)) : [entities(value)]
+    for (const target of targets) links.push({ target, line: lineAt(text, index) })
   }
   return links
 }
 
-export function documentAnchors(source) {
-  const text = prose(source)
-  const anchors = new Set()
+export function documentAnchors(source, { markdown = true } = {}) {
+  const text = markdown ? prose(source) : source
+  const anchors = markdown ? headingAnchors(text) : new Set()
+  for (const { element, name, value } of htmlAttributes(markdown ? blankInlineCode(text) : text)) {
+    if (name === 'id' || (element === 'a' && name === 'name')) anchors.add(entities(value))
+  }
+  return anchors
+}
+
+function headingAnchors(text) {
   const generated = new Set()
   const lines = text.split('\n')
   for (let i = 0; i < lines.length; i++) {
@@ -120,12 +151,8 @@ export function documentAnchors(source) {
     let anchor = base
     for (let suffix = 1; generated.has(anchor); suffix++) anchor = `${base}-${suffix}`
     generated.add(anchor)
-    anchors.add(anchor)
   }
-  for (const tag of blankInlineCode(text).matchAll(/<[A-Za-z][^>]*>/g)) {
-    for (const match of tag[0].matchAll(/\b(?:id|name)\s*=\s*["']([^"']+)["']/g)) anchors.add(entities(match[1]))
-  }
-  return anchors
+  return generated
 }
 
 export function documentationIssues(files) {
@@ -145,15 +172,18 @@ export function documentationIssues(files) {
       try {
         const hash = target.indexOf('#')
         destination = decodeURIComponent((hash < 0 ? target : target.slice(0, hash)).split('?')[0])
-        fragment = hash < 0 ? '' : decodeURIComponent(target.slice(hash + 1))
+        // Text-fragment directives scroll to page text. Only the preceding part names an anchor.
+        fragment = hash < 0 ? '' : decodeURIComponent(target.slice(hash + 1).split(':~:', 1)[0])
       } catch { report('invalid URL encoding'); continue }
       let resolved = destination ? path.posix.normalize(path.posix.join(destination.startsWith('/') ? '.' : path.posix.dirname(file), destination)) : file
       resolved = resolved.replace(/\/$/, '') || '.'
       if (resolved === '..' || resolved.startsWith('../')) { report('link leaves the published repository'); continue }
       if (!files.has(resolved) && !directories.has(resolved)) { report('target is not a published file or directory'); continue }
       if (directories.has(resolved)) resolved = ['README.md', 'README.en.md'].map(name => path.posix.join(resolved, name)).find(name => files.has(name)) ?? resolved
-      if (!fragment || !resolved.endsWith('.md')) continue
-      if (!anchors.has(resolved)) anchors.set(resolved, documentAnchors(files.get(resolved) ?? ''))
+      const html = /\.html?$/i.test(resolved)
+      if (!fragment || (!html && !/\.md$/i.test(resolved))) continue
+      if (html && fragment.toLowerCase() === 'top') continue
+      if (!anchors.has(resolved)) anchors.set(resolved, documentAnchors(files.get(resolved) ?? '', { markdown: !html }))
       if (!anchors.get(resolved).has(fragment)) report('heading or explicit anchor does not exist')
     }
   }
