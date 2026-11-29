@@ -294,6 +294,35 @@ def test_common_video_formats_extract_requested_frames(tmp_path, monkeypatch):
                     assert pixel[channel] > 180 and all(pixel[i] < 70 for i in range(3) if i != channel)
 
 
+def test_reordered_video_frames_match_one_pass_playback(tmp_path):
+    import shutil
+    import subprocess
+    import pytest
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("视频测试需要 ffmpeg 和 ffprobe")
+
+    count, width, height = 12, 64, 48
+    for i in range(count):
+        color = (17 * i, 41 * i % 256, 73 * i % 256)
+        _img(tmp_path / f"source-{i:02d}.png", (width, height), color)
+    video = tmp_path / "reordered.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-framerate", "30000/1001", "-i", str(tmp_path / "source-%02d.png"),
+                    "-c:v", "libx264", "-x264-params", "bframes=3:b-adapt=0:scenecut=0", "-pix_fmt", "yuv420p",
+                    str(video)], check=True, capture_output=True)
+    reference = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(video), "-map", "0:v:0",
+                                         "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"])
+    size = width * height * 3
+    assert len(reference) == count * size
+    samples = [((i + 0.5) * 1001 / 30000, i) for i in (1, 5, 2, 11, 1)]
+    samples.extend([(0.100099, 2), (0.1001, 3), (0.100101, 3)])
+    times = [timestamp for timestamp, _ in samples]
+    result = shot_sheet.extract_frames(str(video), str(tmp_path / "frames"), times=times)
+    assert [frame["time"] for frame in result["frames"]] == times
+    for frame, (_, i) in zip(result["frames"], samples):
+        with Image.open(frame["path"]) as image:
+            assert image.tobytes() == reference[i * size:(i + 1) * size]
+
+
 def test_ffprobe_and_ffmpeg_timeouts_raise_clear_errors(tmp_path, monkeypatch):
     import json
     import subprocess
@@ -313,20 +342,16 @@ def test_ffprobe_and_ffmpeg_timeouts_raise_clear_errors(tmp_path, monkeypatch):
     monkeypatch.setattr(media.subprocess, "run", hang_ffprobe)
     with pytest.raises(TimeoutError, match=r"ffprobe.*读取视频信息超时"):
         shot_sheet.extract_frames(str(video), str(out_dir), times=[0.25], timeout=0.05)
-    with pytest.raises(TimeoutError, match=r"ffprobe.*定位帧时间超时"):
-        media._video_frame_time(video, 0.25, 0.0, timeout=0.05)
 
     probe_info = json.dumps({
-        "streams": [{"start_time": "0", "duration": "2.0"}],
+        "streams": [{"start_time": "0", "start_pts": 0, "time_base": "1/1000", "duration": "2.0"}],
         "format": {"start_time": "0", "duration": "2.0"},
     })
 
     def hang_ffmpeg(cmd, **kwargs):
         assert kwargs["timeout"] == 0.05
-        if cmd[0] == "ffprobe" and any("format=start_time" in part for part in cmd):
-            return subprocess.CompletedProcess(cmd, 0, probe_info, "")
         if cmd[0] == "ffprobe":
-            return subprocess.CompletedProcess(cmd, 0, "0.250000\n", "")
+            return subprocess.CompletedProcess(cmd, 0, probe_info, "")
         raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
 
     monkeypatch.setattr(media.subprocess, "run", hang_ffmpeg)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import bisect
+from dataclasses import dataclass
 from fractions import Fraction
 import json
 import math
@@ -35,6 +36,13 @@ def _number(value, name):
     return float(value)
 
 
+@dataclass(frozen=True)
+class _VideoTiming:
+    time_base: Fraction
+    start_pts: int
+    container_start: Fraction
+
+
 def _media_info(source, timeout):
     path = Path(source).expanduser()
     if not path.is_file():
@@ -50,7 +58,7 @@ def _media_info(source, timeout):
                     ends.append(duration_ms / 1000)
                 if duration_ms <= 0:
                     raise ValueError("GIF 没有可用的帧时长，无法按时间抽帧")
-                return path, ends[-1], ends, 0.0, 0.0
+                return path, ends[-1], ends, None
     except UnidentifiedImageError:
         pass
 
@@ -58,7 +66,7 @@ def _media_info(source, timeout):
         raise RuntimeError("视频抽帧需要 ffmpeg 和 ffprobe，请先安装 FFmpeg")
     result = _run_media(
         ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-         "stream=start_time,duration:format=start_time,duration", "-of", "json", str(path)],
+         "stream=start_time,start_pts,time_base,duration:format=start_time,duration", "-of", "json", str(path)],
         action="读取视频信息", timeout=timeout,
     )
     try:
@@ -75,15 +83,26 @@ def _media_info(source, timeout):
         except (TypeError, ValueError):
             return default
 
+    stream = streams[0]
     container = info.get("format", {})
     container_start = finite_or(container.get("start_time"), 0.0)
-    video_start = finite_or(streams[0].get("start_time"), container_start)
-    stream_duration = finite_or(streams[0].get("duration"), 0.0)
+    video_start = finite_or(stream.get("start_time"), container_start)
+    stream_duration = finite_or(stream.get("duration"), 0.0)
     container_duration = finite_or(container.get("duration"), 0.0)
     duration = stream_duration if stream_duration > 0 else container_duration - max(0, video_start - container_start)
-    if duration > 0:
-        return path, duration, None, video_start, container_start
-    raise ValueError("ffprobe 读取视频信息失败：视频没有可用的时长信息，无法按时间抽帧")
+    if duration <= 0:
+        raise ValueError("ffprobe 读取视频信息失败：视频没有可用的时长信息，无法按时间抽帧")
+    try:
+        time_base = Fraction(stream["time_base"])
+        if time_base <= 0:
+            raise ValueError
+    except (KeyError, TypeError, ValueError, ZeroDivisionError) as exc:
+        raise ValueError("ffprobe 读取视频信息失败：视频没有可用的时间刻度") from exc
+    try:
+        start_pts = int(stream["start_pts"])
+    except (KeyError, TypeError, ValueError):
+        start_pts = round(Fraction(str(video_start)) / time_base)
+    return path, duration, None, _VideoTiming(time_base, start_pts, Fraction(str(container_start)))
 
 
 def _sample_times(duration, count, start, end, interval, times, max_frames):
@@ -138,28 +157,7 @@ def _save_frame(image, target, frame_max_edge):
     return image.size
 
 
-def _video_frame_time(path, timestamp, video_start, timeout):
-    point = video_start + timestamp
-    result = _run_media(
-        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-read_intervals",
-         f"{point:.9f}%{point + 0.001:.9f}", "-show_entries",
-         "frame=best_effort_timestamp_time", "-of", "csv=p=0", str(path)],
-        action=f"{timestamp:.3f} 秒定位帧时间", timeout=timeout,
-    )
-    candidates = []
-    for line in result.stdout.splitlines():
-        try:
-            value = float(line.split(",", 1)[0])
-            if math.isfinite(value) and value <= point + 0.0000001:
-                candidates.append(value)
-        except ValueError:
-            continue
-    if not candidates:
-        raise ValueError(f"ffprobe {timestamp:.3f} 秒定位帧时间失败：没有可解码的画面")
-    return max(candidates)
-
-
-def _decode_frames(path, ends, times, temp_dir, frame_max_edge, video_start, container_start, timeout):
+def _decode_frames(path, ends, times, temp_dir, frame_max_edge, timing, timeout):
     frames = []
     if ends is not None:
         with Image.open(path) as image:
@@ -172,23 +170,26 @@ def _decode_frames(path, ends, times, temp_dir, frame_max_edge, video_start, con
         decoded = {}
         for index, timestamp in enumerate(times):
             target = Path(temp_dir) / f"{index:06d}.png"
-            frame_time = _video_frame_time(path, timestamp, video_start, timeout)
-            if frame_time in decoded:
-                previous, width, height = decoded[frame_time]
+            tick = timing.start_pts + Fraction(str(timestamp)) // timing.time_base
+            if tick in decoded:
+                previous, width, height = decoded[tick]
                 shutil.copyfile(previous, target)
                 frames.append((target, timestamp, width, height))
                 continue
-            seek = max(0.0, frame_time - container_start)
+            seek_us = max(0, math.floor((tick * timing.time_base - timing.container_start) * 1_000_000))
+            # Seek to a keyframe, then work in presentation order. The fps filter keeps the last
+            # frame at time zero (at or before the request) when the first later frame reaches it.
+            choose_frame = f"settb={timing.time_base},setpts='gt(PTS,{tick})*ceil(1/TB)',fps=1:start_time=0:eof_action=pass"
             result = _run_media(
-                ["ffmpeg", "-nostdin", "-v", "error", "-ss", f"{seek:.9f}",
-                 "-i", str(path), "-map", "0:v:0", "-frames:v", "1", "-y", str(target)],
+                ["ffmpeg", "-nostdin", "-v", "error", "-copyts", "-noaccurate_seek", "-ss", f"{seek_us}us",
+                 "-i", str(path), "-map", "0:v:0", "-vf", choose_frame, "-frames:v", "1", "-y", str(target)],
                 action=f"{timestamp:.3f} 秒抽帧", timeout=timeout,
             )
             if not target.is_file() or target.stat().st_size == 0:
                 raise ValueError(f"ffmpeg {timestamp:.3f} 秒抽帧失败：{result.stderr.strip() or '没有可解码的画面'}")
             with Image.open(target) as image:
                 width, height = _save_frame(image, target, frame_max_edge)
-            decoded[frame_time] = (target, width, height)
+            decoded[tick] = (target, width, height)
             frames.append((target, timestamp, width, height))
     return frames
 
@@ -216,7 +217,7 @@ def extract_frames(source: str, out_dir: str, *, count: int | None = None,
         raise ValueError("frame_max_edge 必须是正整数")
     if not isinstance(prefix, str) or not prefix or prefix in (".", "..") or Path(prefix).name != prefix:
         raise ValueError("prefix 必须是不含目录的文件名前缀")
-    path, duration, ends, video_start, container_start = _media_info(source, timeout)
+    path, duration, ends, timing = _media_info(source, timeout)
     selected = _sample_times(duration, count, start, end, interval, times, max_frames)
     destination = Path(out_dir).expanduser()
     destination.mkdir(parents=True, exist_ok=True)
@@ -226,7 +227,7 @@ def extract_frames(source: str, out_dir: str, *, count: int | None = None,
             raise FileExistsError(f"输出文件已存在：{target}")
     created = []
     with tempfile.TemporaryDirectory(prefix="shot-sheet-frames-") as temp_dir:
-        frames = _decode_frames(path, ends, selected, temp_dir, frame_max_edge, video_start, container_start, timeout)
+        frames = _decode_frames(path, ends, selected, temp_dir, frame_max_edge, timing, timeout)
         try:
             for (temporary, _, _, _), target in zip(frames, targets):
                 with temporary.open("rb") as src, target.open("xb") as dst:
