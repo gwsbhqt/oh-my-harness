@@ -5,10 +5,13 @@ import {fileURLToPath} from 'node:url';
 
 const ignored=new Set(['node_modules','.git','.cache','__pycache__']);
 const ignoredFile=name=>/\.py[co]$/.test(name);
+export function includeBuildEntry(name) {
+  return !ignored.has(name) && !ignoredFile(name);
+}
 function relative(value) {
   if(typeof value!=='string'||!value||value.includes('\\')||path.posix.isAbsolute(value))throw new Error('构建路径必须为包内相对路径');
   const parts=value.replace(/^\.\//,'').split('/');
-  if(parts.some(p=>!p||p==='.'||p==='..'||ignored.has(p)||ignoredFile(p)))throw new Error('构建路径不能越界或指向依赖/缓存: '+value);
+  if(parts.some(p=>!p||p==='.'||p==='..'||!includeBuildEntry(p)))throw new Error('构建路径不能越界或指向依赖/缓存: '+value);
   return parts.join('/');
 }
 function repositoryFile(value) {
@@ -27,9 +30,13 @@ function declarationOf(value) {
   for(const a of roots.inputs)for(const b of roots.outputs)if(a===b||a.startsWith(b+'/')||b.startsWith(a+'/'))throw new Error('构建输入与输出不能重叠');
   if(!roots.outputs.some(r=>manifest.startsWith(r+'/')))throw new Error('manifest 必须在输出目录中');
   if(!roots.inputs.includes('package.json'))throw new Error('inputs 必须包含 package.json');
-  if(value.repositoryInputs!==undefined&&!Array.isArray(value.repositoryInputs))throw new Error('dsh.build.repositoryInputs 必须是文件数组');
-  const repositoryInputs=[...new Set((value.repositoryInputs??[]).map(repositoryFile))].sort();
-  return {manifest,...roots,repositoryInputs};
+  for (const key of ['repositoryInputs', 'repositoryInputDirectories']) {
+    if (value[key] !== undefined && !Array.isArray(value[key])) {
+      throw new Error('dsh.build.' + key + ' 必须是路径数组');
+    }
+    roots[key] = [...new Set((value[key] ?? []).map(repositoryFile))].sort();
+  }
+  return {manifest, ...roots};
 }
 async function safeStat(dir,name) {
   let current=dir,stat;
@@ -77,36 +84,40 @@ async function snapshot(dir,value,kinds=['inputs','outputs']) {
     if(present&&!declaration.inputs.includes(root))throw new Error('inputs 必须覆盖运行时目录: '+root);
   }
   const result={schemaVersion:1,algorithm:'sha256',inputs:{},outputs:{}};
-  if(declaration.repositoryInputs.length)result.repositoryInputs={};
-  let files=0,bytes=0;
-  const walk=async(name,kind)=>{
-    if(name===declaration.manifest)return;
-    const stat=await safeStat(dir,name);
-    if(stat.isDirectory()) {
-      for(const child of (await fs.readdir(path.join(dir,name))).sort())if(!ignored.has(child)&&!ignoredFile(child))await walk(name+'/'+child,kind);
-    }else if(stat.isFile()) {
-      if(Object.hasOwn(result[kind],name))return;
-      files++;bytes+=stat.size;
-      if(files>20000||bytes>128*1024*1024)throw new Error('构建内容检查超出文件或字节预算');
-      result[kind][name]=createHash('sha256').update(await fs.readFile(path.join(dir,name))).digest('hex');
-    }else throw new Error('构建清单只支持普通文件: '+name);
-  };
-  for(const kind of kinds) {
-    for(const root of declaration[kind])await walk(root,kind);
-    if(!Object.keys(result[kind]).length)throw new Error(kind+' 未包含任何文件');
-  }
-  if(declaration.repositoryInputs.length) {
-    // 插件可以嵌在单体仓库深处；往上找最近的 .git 边界，不能凭空造仓库根。
-    const found=await findRepositoryRoot(path.dirname(dir));
-    if(!found||(!found.marker.isFile()&&!found.marker.isDirectory()))throw new Error('repositoryInputs 无法确认源码仓库 root');
-    const repository=(await findToolingRoot(dir))??found.dir;
-    for(const name of declaration.repositoryInputs) {
-      const {file,stat}=await repositoryInput(repository,name);
-      if(!stat.isFile())throw new Error('repositoryInputs 只支持普通文件: '+name);
-      files++;bytes+=stat.size;
-      if(files>20000||bytes>128*1024*1024)throw new Error('构建内容检查超出文件或字节预算');
-      result.repositoryInputs[name]=createHash('sha256').update(await fs.readFile(file)).digest('hex');
+  const hasRepositoryInputs = declaration.repositoryInputs.length || declaration.repositoryInputDirectories.length;
+  if (hasRepositoryInputs) result.repositoryInputs = {};
+  let files = 0, bytes = 0;
+  const localEntry = async name => ({file: path.join(dir, name), stat: await safeStat(dir, name)});
+  const walk = async (name, kind, lookup, expected) => {
+    if (kind !== 'repositoryInputs' && name === declaration.manifest) return;
+    const {file, stat} = await lookup(name);
+    if (expected === 'file' && !stat.isFile()) throw new Error('repositoryInputs 只支持普通文件: ' + name);
+    if (expected === 'directory' && !stat.isDirectory()) throw new Error('repositoryInputDirectories 只支持目录: ' + name);
+    if (stat.isDirectory()) {
+      for (const child of (await fs.readdir(file)).sort()) {
+        if (includeBuildEntry(child)) await walk(name + '/' + child, kind, lookup);
+      }
+      return;
     }
+    if (!stat.isFile()) throw new Error('构建清单只支持普通文件: ' + name);
+    if (Object.hasOwn(result[kind], name)) return;
+    files++;
+    bytes += stat.size;
+    if (files > 20000 || bytes > 128 * 1024 * 1024) throw new Error('构建内容检查超出文件或字节预算');
+    result[kind][name] = createHash('sha256').update(await fs.readFile(file)).digest('hex');
+  };
+  for (const kind of kinds) {
+    for (const root of declaration[kind]) await walk(root, kind, localEntry);
+    if (!Object.keys(result[kind]).length) throw new Error(kind + ' 未包含任何文件');
+  }
+  if (hasRepositoryInputs) {
+    // A plugin can sit below the repository root or beside linked shared tooling.
+    const found = await findRepositoryRoot(path.dirname(dir));
+    if (!found || (!found.marker.isFile() && !found.marker.isDirectory())) throw new Error('repositoryInputs 无法确认源码仓库 root');
+    const repository = (await findToolingRoot(dir)) ?? found.dir;
+    const entry = name => repositoryInput(repository, name);
+    for (const name of declaration.repositoryInputs) await walk(name, 'repositoryInputs', entry, 'file');
+    for (const name of declaration.repositoryInputDirectories) await walk(name, 'repositoryInputs', entry, 'directory');
   }
   return result;
 }
@@ -122,7 +133,7 @@ export async function snapshotBuild(dir,declaration) {
 }
 function validateStamp(stamp,declaration) {
   if(stamp?.schemaVersion!==1||stamp.algorithm!=='sha256')throw new Error('不支持的构建清单版本或算法');
-  for(const kind of ['inputs','outputs',...(declaration.repositoryInputs.length||stamp.repositoryInputs!==undefined?['repositoryInputs']:[])]) {
+  for(const kind of ['inputs','outputs',...(declaration.repositoryInputs.length||declaration.repositoryInputDirectories.length||stamp.repositoryInputs!==undefined?['repositoryInputs']:[])]) {
     const values=stamp[kind];
     if(!values||typeof values!=='object'||Array.isArray(values)||!Object.keys(values).length)throw new Error('清单 '+kind+' 必须非空');
     for(const [name,hash] of Object.entries(values))if((kind==='repositoryInputs'?repositoryFile(name):relative(name))!==name||!/^[a-f0-9]{64}$/.test(hash))throw new Error('非法构建清单项: '+name);

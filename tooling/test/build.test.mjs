@@ -79,6 +79,33 @@ test('并发成功构建使用独占临时文件且不残留半份清单',async(
   assert.equal((await inspectBuild(f.dir,f.declaration)).status,'verified');
   assert.deepEqual((await fs.readdir(path.join(f.dir,'lib'))).sort(),['dsh-build.json','index.js']);
 });
+test('shared source directories track new, changed and removed files in incremental builds', async () => {
+  const f = await fixture('shared-source-directory');
+  const source = 'python-repl-core/src/python_repl_core';
+  const tree = path.join(f.repository, source);
+  const module = path.join(tree, 'nested', 'annotations.py');
+  await fs.mkdir(path.dirname(module), {recursive: true});
+  await fs.writeFile(path.join(tree, '__init__.py'), '');
+  f.declaration.repositoryInputDirectories = [source];
+  await fs.writeFile(path.join(f.dir, 'package.json'), JSON.stringify({dsh: {build: f.declaration}}));
+  const check = () => inspectBuild(f.dir, f.declaration);
+
+  const first = await f.build();
+  assert.ok(first.repositoryInputs[source + '/__init__.py']);
+  await fs.writeFile(module, 'first');
+  assert.equal((await check()).status, 'stale');
+  const second = await f.build();
+  assert.ok(second.repositoryInputs[source + '/nested/annotations.py']);
+  await fs.mkdir(path.join(tree, '__pycache__'));
+  await fs.writeFile(path.join(tree, '__pycache__', 'cache.pyc'), 'bytecode');
+  await fs.writeFile(path.join(tree, 'cache.pyo'), 'legacy bytecode');
+  assert.equal((await check()).status, 'verified');
+  await fs.writeFile(module, 'changed');
+  assert.equal((await check()).status, 'stale');
+  await f.build();
+  await fs.unlink(module);
+  assert.equal((await check()).status, 'stale');
+});
 test('共用构建实现不能从声明漏掉',async()=>{
   for(const omit of ['tooling/build.mjs','tooling/build-manifest.mjs']) {
     const f=await fixture('omit-'+omit.replaceAll('/','-'));

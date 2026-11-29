@@ -20,6 +20,7 @@ is off. Counted in user cells, never in time: an idle session keeps everything.
 from __future__ import annotations
 
 import ast
+import builtins
 from contextvars import ContextVar
 import hashlib
 import json
@@ -62,6 +63,7 @@ class _State:
         self.deleted: dict[str, dict] = {}
         #: names brought back during the current cell, told once at its end
         self.back: list[str] = []
+        self.entry_imports: dict = {}
         self.loaded = False
         # The pre-restore archive remains the only durable copy until a fresh kernel can fully restore it.
         self.protected = False
@@ -151,9 +153,8 @@ def _global_names(code: types.CodeType) -> set:
     return names
 
 
-def _cell_names(source: str, ns: dict) -> tuple[set, set]:
+def _cell_names(tree: ast.Module, ns: dict) -> tuple[set, set]:
     """(every name the cell touches, the names it reads): its own reads and writes plus what its calls into session functions reach."""
-    tree = ast.parse(source)
     reads, writes = set(), set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Name):
@@ -177,7 +178,7 @@ def _cell_names(source: str, ns: dict) -> tuple[set, set]:
     return used | writes, used
 
 
-def observe(source: str) -> None:
+def observe(source: str, importer) -> None:
     """Called while a cell compiles: count a user cell, mark its names used, bring back archived ones it reads."""
     import rlm.repl as _repl
 
@@ -187,15 +188,22 @@ def observe(source: str) -> None:
     st = state()
     st.cell += 1
     st.back = []
-    if not st.active:
+    st.entry_imports = {}
+    if not st.active and "import" not in source:
+        return
+    import habits
+
+    tree = habits.parse(source)
+    if tree is None:
         return
     ns = _ns()
+    if "import" in source:
+        st.entry_imports = habits.imports_at_entry(tree, ns, importer)
+    if not st.active:
+        return
     # Bringing a function back exposes the globals it reads, which may be archived too.
     for _ in range(3):
-        try:
-            touched, reads = _cell_names(source, ns)
-        except SyntaxError:
-            return
+        touched, reads = _cell_names(tree, ns)
         wanted = sorted(n for n in reads & st.archived.keys() if n not in ns)
         if not [n for n in wanted if _bring_back(n, ns) is None]:
             break
@@ -497,9 +505,11 @@ def install(repl_module) -> None:
     """Wrap the (already panel-wrapped) compile step and the NameError builder. Idempotent."""
     compile_cell = repl_module._compile_cell
     if not getattr(compile_cell, "_dsh_lifecycle", False):
+        importer = builtins.__import__
+
         def compile_with_lifecycle(code, filename):
             try:
-                observe(code)
+                observe(code, importer)
             except Exception:  # noqa: BLE001 - bookkeeping must never stop a cell
                 pass
             return compile_cell(code, filename)

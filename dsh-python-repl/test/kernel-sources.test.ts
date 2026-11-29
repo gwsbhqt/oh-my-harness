@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import { spawnSync } from 'node:child_process'
-import { cp, mkdtemp, readdir, rm, writeFile, mkdir, utimes } from 'node:fs/promises'
+import { cp, mkdtemp, readdir, readFile, rm, writeFile, mkdir, utimes } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
@@ -32,6 +32,29 @@ test('a kernel still starts after the checkout it was copied from is moved away'
     assert.match(stale.stderr, /No module named 'rlm'/)
     const fresh = importKernel(python, copy)
     assert.equal(fresh.status, 0, fresh.stderr)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a built workbench uses its bundled shared core when a neighbouring checkout changes', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'bundled-kernel-'))
+  try {
+    const plugin = join(root, 'workbench')
+    const bundled = join(plugin, 'lib', 'python_repl_core')
+    const neighbour = join(root, 'python-repl-core', 'src', 'python_repl_core')
+    const copies = join(root, 'copies')
+    for (const dir of [bundled, neighbour, join(plugin, 'python'), join(plugin, 'vendor')]) {
+      await mkdir(dir, { recursive: true })
+    }
+    await writeFile(join(bundled, '__init__.py'), 'release = 1')
+    await writeFile(join(neighbour, '__init__.py'), 'release = 2')
+    const copy = copyKernelSources(plugin, copies)
+    assert.equal(await readFile(join(copy, 'python', 'python_repl_core', '__init__.py'), 'utf8'), 'release = 1')
+    await writeFile(join(neighbour, '__init__.py'), 'release = 3')
+    assert.equal(copyKernelSources(plugin, copies), copy)
+    await writeFile(join(bundled, '__init__.py'), 'release = 3')
+    assert.notEqual(copyKernelSources(plugin, copies), copy)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

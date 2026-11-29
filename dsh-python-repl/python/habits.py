@@ -27,6 +27,7 @@ Pure analysis: it never executes, imports or `repr`s user objects.
 from __future__ import annotations
 
 import ast
+import builtins
 import copy
 import hashlib
 import sys
@@ -42,13 +43,77 @@ _PREBOUND_MODULES = frozenset({"json", "os", "re", "sys", "time", "asyncio"})
 _PREBOUND_FROM = frozenset({("pathlib", "Path"), ("collections", "Counter"), ("collections", "defaultdict")})
 
 
+_UNKNOWN = object()
+_NEEDED = object()
+
+
+def _cached_module(name: str):
+    """Resolve only ordinary, already-loaded packages and modules, without running import hooks."""
+    parts = name.split(".")
+    module = sys.modules.get(parts[0])
+    path = parts[0]
+    for part in parts[1:]:
+        path += "." + part
+        child = sys.modules.get(path)
+        if type(module) is not types.ModuleType or module.__dict__.get(part) is not child:
+            return _UNKNOWN
+        module = child
+    return module if type(module) is types.ModuleType else _UNKNOWN
+
+
+def imports_at_entry(tree: ast.Module, ns: dict, importer=builtins.__import__) -> dict[tuple[str, ...], Any]:
+    """Keep evidence for top-level imports until this cell settles. Never look up dynamic exports."""
+    result = {}
+    if type(ns) is not dict or type(sys.modules) is not dict:
+        return result
+    namespace_builtins = ns.get("__builtins__", builtins)
+    if type(namespace_builtins) is types.ModuleType:
+        namespace_builtins = namespace_builtins.__dict__
+    if type(namespace_builtins) is not dict or namespace_builtins.get("__import__") is not importer:
+        return result
+    prefix = True
+    touched = set()
+    for node in tree.body:
+        if not isinstance(node, (ast.Import, ast.ImportFrom)):
+            # Earlier user statements may already have rebound a name by the time its import runs.
+            prefix = False
+            continue
+        is_from = isinstance(node, ast.ImportFrom)
+        if is_from and (node.level or not node.module or node.module == "__future__"):
+            prefix = False
+            continue
+        for alias in node.names:
+            if alias.name == "*":
+                prefix = False
+                continue
+            binding = alias.asname or alias.name.split(".")[0]
+            key = ("from", node.module, alias.name, binding) if is_from else ("import", alias.name, binding)
+            value = _UNKNOWN
+            if prefix:
+                module = _cached_module(node.module if is_from else alias.name)
+                if module is not _UNKNOWN:
+                    if is_from:
+                        value = module.__dict__.get(alias.name, _UNKNOWN)
+                    else:
+                        value = module if alias.asname else sys.modules.get(binding, _UNKNOWN)
+                if value is _UNKNOWN:
+                    # Loading a module or resolving a dynamic export can change other bindings too.
+                    prefix = False
+                current = ns.get(binding, _NEEDED)
+                if current is _NEEDED or (value is not _UNKNOWN and current is not value):
+                    value = _NEEDED
+            result.setdefault(key, value if binding not in touched else _UNKNOWN)
+            touched.add(binding)
+    return result
+
+
 def _reusable_names(ns: dict[str, Any]) -> set[str]:
     """Names whose repetition is reuse, not copy-paste: callables and modules.
 
     `callable()` reads a type slot and runs no user code; it also covers the
     bridge proxies (`bash`, `tools.x`), which are callables but not functions.
     """
-    return {name for name, value in ns.items() if isinstance(value, types.ModuleType) or callable(value)}
+    return {name for name, value in ns.items() if callable(value) or issubclass(type(value), types.ModuleType)}
 
 
 class _Shape(ast.NodeTransformer):
@@ -239,7 +304,7 @@ class Policy:
 
     Tracker._structure_notes also detects redundant imports (including
     pre-bound names) and identical top-level re-definitions. Each fires at
-    most once per distinct imported binding or redefined name per kernel.
+    most once per live imported binding or redefined name per kernel.
     These checks use exact bindings or source equality rather than the shape
     heuristic, and do not change its thresholds.
     """
@@ -310,20 +375,21 @@ class Tracker:
         self.cells = 0
         self.seen: dict[str, int] = {}
         self.noted: set[str] = set()
-        self.imports_seen: dict[tuple[str, ...], int] = {}
+        self.imports_seen: set[tuple[str, ...]] = set()
         self.import_noted: set[tuple[str, ...]] = set()
         self.defs_seen: dict[str, str] = {}
         self.def_noted: set[str] = set()
 
-    def observe(self, code: str, ns: dict[str, Any] | None = None) -> list[str]:
+    def observe(self, code: str, ns: dict[str, Any] | None = None, *, entry_imports: dict | None = None) -> list[str]:
         """Record one successful cell; return at most one note about repetition."""
         tree = parse(code)
         if tree is None:
             return []
         self.cells += 1
-        keep = _reusable_names(ns if ns is not None else sys.modules["__main__"].__dict__)
-        found = units(tree, keep)
-        extra = self._structure_notes(tree)
+        if ns is None:
+            ns = sys.modules["__main__"].__dict__
+        found = units(tree, _reusable_names(ns))
+        extra = self._structure_notes(tree, ns, entry_imports or {})
         note = None
         claimed: list[tuple[int, int]] = []
         for unit in sorted(found, key=lambda u: -u.size):
@@ -342,41 +408,21 @@ class Tracker:
             self.seen[key] = self.seen.get(key, 0) + 1
         return ([note] if note else []) + extra
 
-    def _structure_notes(self, tree: ast.Module) -> list[str]:
-        """Cross-cell redundant imports and identical re-definitions.
-
-        Imports: any import is noted from its second cell on; a pre-bound
-        name is still waste when repeated, so it gets the sharper wording. Functions/classes: identical
-        code under a name already defined this session is a copy-paste; a
-        changed body is a legitimate revision and is never noted.
-        """
+    def _structure_notes(self, tree: ast.Module, ns: dict, entry_imports: dict) -> list[str]:
+        """Report repeated imports backed by live bindings and identical top-level definitions."""
         prebound: list[str] = []
         repeated: list[str] = []
-        for node in tree.body:
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    binding = alias.asname or alias.name.split('.')[0]
-                    key = ('import', alias.name, binding)
-                    pre = alias.name in _PREBOUND_MODULES and alias.asname is None
-                    first = key not in self.imports_seen
-                    if first:
-                        self.imports_seen[key] = node.lineno
-                    if (not first) and key not in self.import_noted:
-                        self.import_noted.add(key)
-                        (prebound if pre else repeated).append(binding)
-            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-                for alias in node.names:
-                    if alias.name == '*':
-                        continue
-                    binding = alias.asname or alias.name
-                    key = ('from', node.module, alias.name, binding)
-                    pre = (node.module, alias.name) in _PREBOUND_FROM and alias.asname is None
-                    first = key not in self.imports_seen
-                    if first:
-                        self.imports_seen[key] = node.lineno
-                    if (not first) and key not in self.import_noted:
-                        self.import_noted.add(key)
-                        (prebound if pre else repeated).append(binding)
+        for key, value in entry_imports.items():
+            binding = key[-1]
+            seen = key in self.imports_seen
+            self.imports_seen.add(key)
+            if value is _NEEDED:
+                self.import_noted.discard(key)
+            elif value is not _UNKNOWN and seen and key not in self.import_noted and ns.get(binding, _UNKNOWN) is value:
+                self.import_noted.add(key)
+                pre = (key[0] == "import" and key[1] == binding and binding in _PREBOUND_MODULES
+                       or key[0] == "from" and key[2] == binding and key[1:3] in _PREBOUND_FROM)
+                (prebound if pre else repeated).append(binding)
         dup_defs: list[str] = []
         for node in tree.body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):

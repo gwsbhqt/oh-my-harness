@@ -363,6 +363,7 @@ class KernelClient:
             "saved_names": manifest.get("savedNames", []),
             "restored_names": done.get("restored", []),
             "failed": failed,
+            **({"copy_scope_warning": done["copy_scope_warning"]} if done.get("copy_scope_warning") else {}),
             "skipped": manifest.get("skipped", []),
             "timestamp": manifest.get("timestamp"),
             **({"reason": reason} if reason else {}),

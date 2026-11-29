@@ -142,7 +142,9 @@ pnpm --dir dsh-python-repl run check
 
 默认常驻的额外工具是 `job_output`、`job_kill`、`ask_user_question`、`read_image`、`web_search`、`present`、`todo_write`、`interrupt_agent` 和 `update_goal`。
 
-开启快照时，内核会在代码格成功结束后自动保存。遇到未保存的变量或写盘失败，下一格会提示，内核页也会显示详情。同一个问题只在代码格提醒一次。写盘恢复后，下一格会告知已恢复。
+在两个 Python 工作台都可以用 `await repl.helpers("load")` 按名字查函数，大小写均可。`await repl.preview(result.lines)` 显示读回的文件行。`await repl.size(value, details=True)` 分别给出容器里的元素数和可安全估算的显示字符数。搜索结果不完整时，元素数只计算已拿到的条目。
+
+开启快照后，内核会在代码格成功结束时自动保存。跳过变量时，下一格和内核页会显示一个变量名和原因。如果回执缺少原因，且能核对到对应的磁盘清单，就给出清单位置。同一个问题只提醒一次。写盘失败以及恢复时也会提示。
 
 每次保存都会一起发布变量值和名字清单。如果写入在发布前中断，重开后仍能读到上一次成功保存的快照。宿主在发回结果前退出时，重开会话可以确认实际保存了哪一份。
 
@@ -157,7 +159,9 @@ print(receipt)
 
 回执列出已写入的名字、跳过的名字和副本编号。如果所有名字都被跳过，`copy_id` 为 `None`。副本的顶层条目来自选中的名字。函数或容器所引用的数据可能一起写入。按名称引用的模块和技能在读取时仍需可用。
 
-重启后，在同一会话运行 `await repl.list_copies()` 找到副本编号。`await repl.read_copy(copy_id)` 在 `values` 字典里返回成功读回的值，`failed` 和 `skipped` 分别列出读取失败和保存时已跳过的名字。可以从字典中取用恢复值，同时保留当前内核里的同名变量。
+重启后，在同一会话运行 `await repl.list_copies()` 找到副本编号。`await repl.read_copy(copy_id)` 在 `values` 字典里返回成功读回的值，`failed` 和 `skipped` 分别列出读取失败和保存时已跳过的名字。可以从字典中取用恢复值，同时保留当前内核里的同名变量。直接显示回执会列出编号、变量名、数量和问题样例。用 `copy = await repl.read_copy(copy_id)` 读取后，可以通过 `copy.source_copy_id` 取得这次实际读取的编号。
+
+旧快照如果无法确认某个副本函数引用哪份数据，恢复提示会列出函数名。请先核对它当前使用的数据，再调用函数。如果还留着对应的保存回执，可用 `await repl.read_copy(receipt["copy_id"])` 读回当时写入的原件，再补上此后的修改。
 
 运行状态保存在 `DSH_HOME/plugins/python-repl/` 下。每个会话各有自己的快照和执行历史。备份或迁移时请复制整个会话状态目录，包括其中的隐藏目录。内核环境按 Python 小版本共享；项目依赖仍应放在项目自己的环境里。
 

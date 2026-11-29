@@ -301,7 +301,7 @@ const dump = n => n.children?.length ? n.children.map(dump).join(' | ') : (n.tex
             root = Path(folder)
             manager = KernelManager(data_dir=root / "data", skill_roots=[], project_skill_roots=[])
             try:
-                await manager.run_code("\n".join(f"v_{i:03d} = {i}" for i in range(268)), cwd=root)
+                await manager.run_code("\n".join(f"v_{i:03d} = {i}" for i in range(268)) + "\nimport glob", cwd=root)
                 snap = await manager.kernel_state("snapshot", cwd=root)
                 self.assertEqual(snap["status"], "ok")
             finally:

@@ -10,6 +10,7 @@ from types import FunctionType
 from typing import Any
 
 from . import snapshot_annotations
+from .recovery_copies import ReadCopyResult
 from .snapshot_errors import snapshot_error_reader
 from .snapshot_resources import dimension_type, save_with_dimensions, snapshot_resource_reader
 
@@ -91,7 +92,11 @@ class _RestoreReferences:
     def __init__(self, legacy_underscore_aliases: bool):
         self.legacy_names = set() if legacy_underscore_aliases else None
         self.current_name = None
+        self.loaded_names = set()
         self.legacy_copy_values = []
+        self.legacy_functions = []
+        self.copy_scope_warning = None
+        self.scopes_checked = False
         self.reading_header = True  # A legacy snapshot's first unpickle is its outer record dictionary.
         self.values = {}       # wire token -> canonical object from a successfully loaded record
         self.by_root = {}      # staged root identity -> shared object identities in that record
@@ -327,18 +332,97 @@ class _SnapshotNames:
         return self.ns.pop(name, default)
 
 
-def _mark_legacy_copy_functions(values, restored):
-    if type(values) is not dict:
-        return
-    for fn in dict.values(values):
-        if type(fn) is not FunctionType or fn.__module__ != "__main__":
+def _legacy_function(value):
+    return (type(value) is FunctionType and value.__module__ == "__main__"
+            and value.__dict__.get(_CopyFunctionScope) is not value)
+
+
+def _same_input(value, other):
+    # Mutable equality proves no origin. Separately pickled scalar literals can compare as builtins.
+    return value is other or (type(value) is type(other) and id(type(value)) in _ATOMS and value == other)
+
+
+def _copy_values(value):
+    if type(value) is not dict or len(value) != 3 or any(type(key) is not str for key in value):
+        return None
+    if type(value.get("failed")) is list and type(value.get("skipped")) is list:
+        values = value.get("values")
+        if type(values) is dict:
+            return values
+    return None
+
+
+def _restore_copy_scopes(state, copy_session):
+    # Every record has now loaded. A plain dictionary alone identifies neither a receipt nor a copy ID.
+    suspects = {}
+    for owner, values, typed in state.legacy_copy_values:
+        if type(values) is not dict:
             continue
+        for name, fn in values.items():
+            if type(name) is not str or not _legacy_function(fn):
+                continue
+            for key, dep in fn.__globals__.items():
+                if type(key) is not str or not any(type(dep) is cls for cls in (list, dict, set, bytearray)):
+                    continue
+                live = state.values.get(_named_token(key))
+                witness = values.get(key) is dep and live is not dep
+                if witness and (typed or (key in state.loaded_names and fn is not state.values.get(_named_token(fn.__name__))
+                                          and any(id(live) in linked for linked in state.by_root.values()))):
+                    # The function shares this exact mutable object with the saved values. For a plain
+                    # dict also require that the wire linked a different object to the live binding.
+                    fn.__dict__[_CopyFunctionScope] = fn
+                    break
+            else:
+                suspects[id(fn)] = (f"{owner[:48]}['values'][{name[:48]!r}]", fn, typed)
+    for name, fn in state.legacy_functions:
+        suspects.setdefault(id(fn), (name[:64], fn, False))
+
+    uncertain = []
+    for label, fn, typed in suspects.values():
+        if not _legacy_function(fn):
+            continue
+        live_fn = state.values.get(_named_token(fn.__name__)) if fn.__name__ in state.loaded_names else None
+        if fn is live_fn:
+            continue
+        if type(live_fn) is FunctionType:
+            a, b = fn.__code__, live_fn.__code__
+            if (a.co_filename, a.co_firstlineno, a.co_code) != (b.co_filename, b.co_firstlineno, b.co_code):
+                continue
+        elif not typed:
+            continue
+        # A distinct same-definition function with different captured data is suspicious even if
+        # its receipt was discarded. Equal scalars, or an ordinary alias of a live function, are not.
         for key, dep in fn.__globals__.items():
-            # Interned scalars and dependencies shared with the live name cannot establish origin.
-            if (type(key) is str and any(type(dep) is cls for cls in (list, dict, set, bytearray))
-                    and values.get(key) is dep and restored.get(_named_token(key)) is not dep):
-                fn.__dict__[_CopyFunctionScope] = fn
+            if type(key) is not str or key.startswith("__"):
+                continue
+            token = _named_token(key)
+            if key not in state.loaded_names:
+                continue
+            live = state.values[token]
+            if type(live_fn) is FunctionType and not _same_input(live_fn.__globals__.get(key), live):
+                continue
+            if not _same_input(dep, live):
+                uncertain.append((label, key))
                 break
+    if uncertain:
+        sample = ", ".join(label for label, _ in uncertain[:5])
+        if len(uncertain) > 5:
+            sample += f" (+{len(uncertain) - 5} more)"
+        key = uncertain[0][1]
+        inspect = f"globals()[{key!r}]" if len(key) <= 64 else "the current kernel globals"
+        warning = (f"Could not link the saved inputs of {sample} to their original data. "
+                   f"These functions now use live kernel globals. Before calling them, check {inspect} "
+                   "against the intended input or rebuild the function.")
+        if copy_session:
+            from .recovery_copies import completed_copy_ids
+            try:
+                if next(completed_copy_ids(copy_session), None):
+                    warning += (" This snapshot has no source ID for these functions. await repl.list_copies() "
+                                "lists available IDs. If you know the matching copy_id, await repl.read_copy(copy_id) "
+                                "reads the on-disk values. Reapply later edits separately.")
+            except (OSError, ValueError):
+                pass  # Optional recovery guidance must not turn a readable snapshot into a failure.
+        state.copy_scope_warning = warning
 
 
 def read_snapshot_values(stream, saved_names: list[str]) -> tuple[dict, list[dict]]:
@@ -394,7 +478,8 @@ def read_snapshot_values(stream, saved_names: list[str]) -> tuple[dict, list[dic
         _restoring.reset(token)
 
 
-def install_snapshot_names(dill_impl: Any, *, legacy_underscore_aliases: bool, copy_result_type=None) -> None:
+def install_snapshot_names(dill_impl: Any, *, legacy_underscore_aliases: bool, copy_result_type=ReadCopyResult,
+                           copy_session=None) -> None:
     """Keep user underscore names and cross-record identities in Prime's framed snapshot."""
     import rlm.repl as repl
 
@@ -479,9 +564,15 @@ def install_snapshot_names(dill_impl: Any, *, legacy_underscore_aliases: bool, c
                         value = _decode_record_names(value, state.legacy_names)
                 elif type(name) is str:
                     value = state.values.setdefault(_named_token(name), value)
-                    if type(value) is copy_result_type and not getattr(value, "_copy_scopes_saved", False):
-                        state.legacy_copy_values.append(dict.get(value, "values"))
+                    state.loaded_names.add(name)
+                    if ((type(value) is ReadCopyResult or type(value) is copy_result_type)
+                            and not getattr(value, "_copy_scopes_saved", False)):
+                        state.legacy_copy_values.append((name, dict.get(value, "values"), True))
                         value._copy_scopes_saved = True
+                    elif state.legacy_names is not None and (values := _copy_values(value)) is not None:
+                        state.legacy_copy_values.append((name, values, False))
+                    elif _legacy_function(value) and name != value.__name__:
+                        state.legacy_functions.append((name, value))
                 if self.pending:  # a failed record must leave no partial objects behind
                     state.values.update(self.pending)
                     state.by_root.setdefault(id(value), set()).update(id(item) for item in self.pending.values())
@@ -503,12 +594,13 @@ def install_snapshot_names(dill_impl: Any, *, legacy_underscore_aliases: bool, c
 
     def revive(value, ns, backfill=None, memo=None):
         state = _restoring.get() if memo is None else None
-        if state is not None and state.legacy_copy_values:
-            # Prime has now staged all records, including aliases and live dependencies in later records.
-            for values in state.legacy_copy_values:
-                _mark_legacy_copy_functions(values, state.values)
-            state.legacy_copy_values.clear()
-        if type(value) is FunctionType and value.__dict__.get(_CopyFunctionScope) is value:
+        if state is not None and not state.scopes_checked:
+            state.scopes_checked = True
+            _restore_copy_scopes(state, copy_session)
+        if type(value) is FunctionType and (
+            value.__globals__ is ns or value.__dict__.get(_CopyFunctionScope) is value
+        ):
+            # An earlier record can already have rebound this function inside a shared mutable container.
             return value
         # Prime rebuilds functions and some immutable containers. A shared
         # pickle object must also map to one rebound object across records.
@@ -534,7 +626,8 @@ def install_snapshot_names(dill_impl: Any, *, legacy_underscore_aliases: bool, c
         result = {}
         try:
             if pair is None:
-                return original_restore(ns, path, committed, max_bytes, max_variable_bytes)
+                result = original_restore(ns, path, committed, max_bytes, max_variable_bytes)
+                return result
             with snapshot_store.open_snapshot(pair.payload, pair.manifest) as selected:
                 if selected is None:
                     result = {"restored": [], "failed": [], "reason": "snapshot not found"}
@@ -558,6 +651,8 @@ def install_snapshot_names(dill_impl: Any, *, legacy_underscore_aliases: bool, c
             result = {"error": f"could not read saved snapshot: {exc}"}
             return result
         finally:
+            if warning := _restoring.get().copy_scope_warning:
+                result["copy_scope_warning"] = warning
             _restoring.reset(token)
             if pair is not None and ("restored" not in result or result.get("failed") or result.get("reason")):
                 target = repl._last_snapshot_target

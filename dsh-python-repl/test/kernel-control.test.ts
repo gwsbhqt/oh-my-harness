@@ -103,6 +103,19 @@ describe('kernel tab control', () => {
     assert.deepEqual(generations.map((g) => g.reason), ['在内核页手动关闭', '在内核页手动重启', null])
   })
 
+  it('runs the shared workbench contract before and after a real kernel restart', { timeout: 120_000 }, async () => {
+    const { session } = newSession()
+    const contract = readFileSync(join(root, '..', 'python-repl-core', 'tests', 'workbench_contract.py'), 'utf8')
+    const run = async (source: string) => {
+      const result = await session.runCell(source, noTools())
+      assert.equal(result.error, undefined, JSON.stringify(result))
+    }
+    await run(contract)
+    await run('copy_id, copied_count, copied_rows = await check_before_restart(repl, plain_legacy_receipt=True)')
+    assert.equal((await session.panelControl('restart')).ok, true)
+    await run('await check_after_restart(repl, copy_id, copied_count, copied_rows)')
+  })
+
   it('reset drops the namespace and the snapshot, and an old debounced save cannot bring it back', { timeout: 180_000 }, async () => {
     const { session, state } = newSession()
     assert.equal((await session.runCell('secret = 7', noTools())).error, undefined)

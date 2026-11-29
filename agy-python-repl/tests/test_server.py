@@ -52,6 +52,18 @@ class AgyPythonReplTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r2["status"], "ok")
         self.assertEqual(r2["result"], "84")
 
+    async def test_shared_workbench_contract_survives_restart(self) -> None:
+        contract = Path(__file__).resolve().parents[2] / "python-repl-core" / "tests" / "workbench_contract.py"
+
+        async def run(source):
+            result = await self.manager.run_code(source, cwd=self.tmp_dir)
+            self.assertEqual(result["status"], "ok", result.get("error"))
+
+        await run(contract.read_text(encoding="utf-8"))
+        await run("copy_id, copied_count, copied_rows = await check_before_restart(repl, plain_legacy_receipt=False)")
+        self.assertEqual((await self.manager.kernel_state("restart"))["status"], "ok")
+        await run("await check_after_restart(repl, copy_id, copied_count, copied_rows)")
+
     async def test_named_kernels_are_isolated(self) -> None:
         await self.manager.run_code("secret = 'alpha'", kernel="k1")
         r = await self.manager.run_code("'secret' in globals()", kernel="k2")

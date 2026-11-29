@@ -32,7 +32,7 @@ import { describeDenial, LeaseRegistry, type BoundTool } from './lease.ts'
 import { BackgroundGrant, ToolLane, type PipelineLike } from './background-tools.ts'
 import { argumentFix, catalogBindings, isCatalogBinding, TOP_LEVEL_TOOLS, type ToolSchemaLike } from './catalog.ts'
 import { failedTasksNotice, foreignLanguageHint, missingModuleHint, usageHint } from './hints.ts'
-import { AutoSaveFeedback, INCOMPLETE_RESTORE_NOTICE, RESTORE_TIMEOUT_MS, SNAPSHOT_DEBOUNCE_MS, SNAPSHOT_SUPPORT_TIMEOUT_MS, SNAPSHOT_TIMEOUT_MS, readRestoreReport, restoreNotice, snapshotFiles, snapshotPresence, snapshotResult, type SnapshotResult, type RestoreSummary, type RestoreReport } from './snapshot.ts'
+import { AutoSaveFeedback, INCOMPLETE_RESTORE_NOTICE, RESTORE_TIMEOUT_MS, SNAPSHOT_DEBOUNCE_MS, SNAPSHOT_SUPPORT_TIMEOUT_MS, SNAPSHOT_TIMEOUT_MS, enrichSkippedSnapshot, readRestoreReport, restoreNotice, snapshotFiles, snapshotPresence, snapshotResult, type SnapshotResult, type RestoreSummary, type RestoreReport } from './snapshot.ts'
 
 export interface SessionOptions {
   python: string
@@ -1086,8 +1086,8 @@ export class ReplSession {
     if (!kernel.ready) return { status: 'failed', reason: 'the kernel is no longer running' }
     this.#dirty = true
     const id = `snapshot-${this.#epoch}-${++this.#snapshotCounter}`
-    const completed = Promise.resolve().then(() => kernel.snapshot(id, target)).then((outcome) => {
-      const saved = snapshotResult(outcome)
+    const completed = Promise.resolve().then(() => kernel.snapshot(id, target)).then(async (outcome) => {
+      const saved = await enrichSkippedSnapshot(snapshotResult(outcome), target)
       if (saved.status === 'saved' && this.#kernel === kernel) this.#dirty = false
       return saved
     }).catch((error: unknown): SnapshotResult => ({ status: 'failed', reason: errorMessage(error) }))

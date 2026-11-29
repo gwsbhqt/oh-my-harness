@@ -6,11 +6,112 @@ import re
 import sys
 import tempfile
 import uuid
+from itertools import islice
 from pathlib import Path
 
 _ID = re.compile(r"[0-9a-f]{32}")
 _PAYLOAD = "values.dill"
 _MANIFEST = "manifest.json"
+
+
+class _CopyResult(dict):
+    """A dictionary receipt whose display never renders the saved Python values."""
+
+    __slots__ = ()
+    _MAX_NAMES = 12
+    _MAX_ISSUES = 5
+    _MAX_REASON_CHARS = 200
+
+    def __getattr__(self, name):
+        if not name.startswith("_") and name in self:
+            return self[name]
+        raise AttributeError(name)
+
+    @staticmethod
+    def _text(value, limit):
+        if type(value) is not str:
+            return "<invalid text>"
+        prefix = "".join(char if char.isprintable() else " " for char in value[:limit])
+        encoded = prefix.encode("utf-8", errors="replace")
+        if len(value) > limit or len(encoded) > limit:
+            return encoded[:limit - len("…".encode())].decode("utf-8", errors="ignore").strip() + "…"
+        return prefix.strip()
+
+    @classmethod
+    def _names(cls, names):
+        shown = ", ".join(cls._text(name, 48) for name in islice(names, cls._MAX_NAMES))
+        remaining = len(names) - cls._MAX_NAMES
+        return f"{shown} (+{remaining} more)" if remaining > 0 else shown
+
+    @classmethod
+    def _issues(cls, label, items, binding):
+        lines = [f"{label} ({len(items)}):"]
+        for issue in islice(items, cls._MAX_ISSUES):
+            if type(issue) is dict:
+                name = cls._text(issue.get("name", "<unknown>"), 48)
+                reason = cls._text(issue.get("reason", ""), cls._MAX_REASON_CHARS)
+                lines.append(f"  - {name}: {reason}" if reason else f"  - {name}")
+            else:
+                lines.append(f"  - {cls._text(issue, cls._MAX_REASON_CHARS)}")
+        if len(items) > cls._MAX_ISSUES:
+            lines.append(f"  … +{len(items) - cls._MAX_ISSUES} more in {binding}[{label!r}]")
+        return lines
+
+
+class SaveCopyResult(_CopyResult):
+    __slots__ = ()
+    _MAX_NAMES = 8
+    _MAX_ISSUES = 3
+    _MAX_REASON_CHARS = 120
+
+    def __repr__(self):
+        saved, skipped = self.get("saved"), self.get("skipped")
+        if type(saved) is not list or type(skipped) is not list:
+            return "── save_copy · unavailable view ──"
+        copy_id = self.get("copy_id")
+        lines = ["No copy saved." if copy_id is None else f"Copy ID: {self._text(copy_id, 48)}"]
+        if saved:
+            lines.append(f"Saved ({len(saved)}): {self._names(saved)}")
+        if skipped:
+            lines.extend(self._issues("skipped", skipped, "record"))
+        return "\n".join(lines)
+
+    __str__ = __repr__
+
+
+class ReadCopyResult(_CopyResult):
+    __slots__ = ("_copy_scopes_saved", "_source_copy_id")
+
+    @property
+    def source_copy_id(self):
+        """The ID actually read. Earlier read receipts did not retain it."""
+        return getattr(self, "_source_copy_id", None)
+
+    def __repr__(self):
+        values, failed, skipped = self.get("values"), self.get("failed"), self.get("skipped")
+        if type(values) is not dict or type(failed) is not list or type(skipped) is not list:
+            fields = []
+            for name, expected in (("values", dict), ("failed", list), ("skipped", list)):
+                if name not in self:
+                    fields.append(f"{name}=missing")
+                elif type(self[name]) is expected:
+                    fields.append(f"{name}={len(self[name])}")
+                else:
+                    actual = type.__dict__["__name__"].__get__(type(self[name]))
+                    fields.append(f"{name}={self._text(actual, 48)}(invalid)")
+            return f"── read_copy · unavailable view ({', '.join(fields)}) ──"
+        lines = [f"── read_copy · {len(values)} values · {len(failed)} failed · {len(skipped)} skipped (view of a dict) ──",
+                 f'values ({len(values)}): {self._names(values)}  [access via c["values"][name]]' if values else "values (0): (none)"]
+        copy_id = self.source_copy_id
+        if type(copy_id) is str and _ID.fullmatch(copy_id):
+            lines.append(f"Copy ID: {copy_id}")
+        if failed:
+            lines.extend(self._issues("failed", failed, "c"))
+        if skipped:
+            lines.extend(self._issues("skipped", skipped, "c"))
+        return "\n".join(lines)
+
+    __str__ = __repr__
 
 
 def _root(location: str | Path | None) -> Path:
@@ -45,19 +146,21 @@ def _manifest(folder: Path) -> dict:
     return data
 
 
-def list_copies(location: str | Path | None) -> list[str]:
+def completed_copy_ids(location: str | Path | None):
     root = _root(location)
     if not root.exists():
-        return []
-    ids = []
+        return
     for folder in root.iterdir():
         if _ID.fullmatch(folder.name):
             try:
                 _manifest(folder)
             except (FileNotFoundError, ValueError):
                 continue
-            ids.append(folder.name)
-    return sorted(ids)
+            yield folder.name
+
+
+def list_copies(location: str | Path | None) -> list[str]:
+    return sorted(completed_copy_ids(location))
 
 
 def save(location: str | Path | None, names: tuple[str, ...], *, archived=(), protected: bool = False) -> dict:
@@ -84,7 +187,7 @@ def save(location: str | Path | None, names: tuple[str, ...], *, archived=(), pr
         else:
             reason = "not in this kernel"
         skipped.append({"name": name, "reason": reason})
-    receipt = {"copy_id": None, "saved": [], "skipped": skipped}
+    receipt = SaveCopyResult(copy_id=None, saved=[], skipped=skipped)
     if not selected:
         return receipt
 
@@ -109,7 +212,7 @@ def save(location: str | Path | None, names: tuple[str, ...], *, archived=(), pr
         if manifest_path.stat().st_size > prime.DEFAULT_SNAPSHOT_MAX_BYTES:
             raise ValueError("recovery copy manifest exceeds the snapshot size cap")
         staging.rename(root / copy_id)
-        return {"copy_id": copy_id, "saved": result["saved"], "skipped": skipped}
+        return SaveCopyResult(copy_id=copy_id, saved=result["saved"], skipped=skipped)
 
 
 def read(location: str | Path | None, copy_id: str) -> dict:
@@ -121,4 +224,7 @@ def read(location: str | Path | None, copy_id: str) -> dict:
 
     with (folder / _PAYLOAD).open("rb") as stream:
         values, failed = read_snapshot_values(stream, manifest["savedNames"])
-    return {"values": values, "failed": failed, "skipped": manifest["skipped"]}
+    result = ReadCopyResult(values=values, failed=failed, skipped=manifest["skipped"])
+    result._copy_scopes_saved = True
+    result._source_copy_id = copy_id
+    return result

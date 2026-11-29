@@ -14,6 +14,28 @@ _MAX_INT_BITS = 4_096
 _NAME_CHARS = 128
 
 
+LINE_PREVIEW_CHARS = 300
+
+
+def clip_line(line: str, span: tuple[int, int] | None = None, *, show_length: bool = True) -> str:
+    """Clip around decoded character offsets. Omit the length when the host supplied partial text."""
+    length = len(line)
+    if length <= LINE_PREVIEW_CHARS:
+        return line
+    start = 0
+    if span is not None:
+        match_start = min(length, max(0, span[0]))
+        match_end = min(length, max(match_start, span[1]))
+        if match_end > LINE_PREVIEW_CHARS:
+            margin = max(0, LINE_PREVIEW_CHARS - (match_end - match_start)) // 2
+            start = min(max(0, match_start - margin), length - LINE_PREVIEW_CHARS)
+    end = start + LINE_PREVIEW_CHARS
+    prefix = "…" if start else ""
+    suffix = "…" if end < length else ""
+    size = f" ({length} chars)" if show_length else ""
+    return f"{prefix}{line[start:end]}{suffix}{size}"
+
+
 class _StopPreview(Exception):
     pass
 

@@ -154,26 +154,106 @@ class PolicyKnobs(unittest.TestCase):
 class ReuseDetection(unittest.TestCase):
     """R1 redundant imports and R2 identical re-definitions, across cells."""
 
+    def import_cell(self, tracker, code, ns):
+        at_entry = habits.imports_at_entry(habits.parse(code), ns)
+        exec(code, ns)
+        return tracker.observe(code, ns, entry_imports=at_entry)
+
     def test_non_prebound_import_noted_from_second_cell_and_once(self):
-        t = habits.Tracker()
-        cell = "import subprocess\nprint(subprocess.run(['x'], capture_output=True).stdout)\n"
-        got = [run(t, cell) for _ in range(3)]
+        t, ns = habits.Tracker(), {}
+        cell = "import subprocess\nsubprocess.run"
+        got = [self.import_cell(t, cell, ns) for _ in range(3)]
         self.assertEqual([bool(n) for n in got], [False, True, False])
         self.assertIn("Redundant import", got[1][0])
         self.assertIn("subprocess", got[1][0])
 
     def test_single_prebound_import_is_silent(self):
         t = habits.Tracker()
-        self.assertEqual(run(t, "import json\nprint(json.dumps({}))\n"), [])
+        self.assertEqual(self.import_cell(t, "import json", {"json": json}), [])
 
     def test_prebound_import_noted_from_second_cell(self):
         t = habits.Tracker()
-        cell = "import json\nprint(json.dumps({}))\n"
-        self.assertEqual(run(t, cell), [])
-        notes = run(t, cell)
+        ns = {"json": json}
+        self.assertEqual(self.import_cell(t, "import json", ns), [])
+        notes = self.import_cell(t, "import json", ns)
         self.assertEqual(len(notes), 1)
         self.assertIn("json", notes[0])
         self.assertIn("already bound", notes[0])
+
+    def test_dotted_import_loads_the_submodule_even_when_the_parent_is_bound(self):
+        import types
+        from unittest.mock import patch
+
+        name = "fixture_import_parent"
+        parent = types.ModuleType(name)
+        child = types.ModuleType(name + ".child")
+        tracker, ns, code = habits.Tracker(), {name: parent}, "import fixture_import_parent.child"
+        with patch.dict(sys.modules, {name: parent}):
+            tree = habits.parse(code)
+            entry = habits.imports_at_entry(tree, ns)
+            parent.child = sys.modules[child.__name__] = child
+            self.assertEqual(tracker.observe(code, ns, entry_imports=entry), [])
+            self.assertTrue(self.import_cell(tracker, code, ns))
+            self.assertEqual(self.import_cell(tracker, code, ns), [])
+            alias = "import fixture_import_parent.child as local"
+            self.assertEqual(self.import_cell(tracker, alias, ns), [])
+            self.assertIn("local", self.import_cell(tracker, alias, ns)[0])
+
+    def test_uncertain_positions_and_missing_entry_evidence_never_claim_redundancy(self):
+        t, ns = habits.Tracker(), {}
+        for _ in range(2):
+            self.assertEqual(self.import_cell(t, "import json as j\nj = None", ns), [])
+            self.assertEqual(self.import_cell(t, "j = None\nimport json as j", ns), [])
+            self.assertEqual(t.observe("import json as j", ns), [])
+            self.assertEqual(self.import_cell(t, "from __future__ import annotations", ns), [])
+        self.assertIn("Redundant import", self.import_cell(t, "import json as j", ns)[0])
+
+    def test_a_changed_from_export_needs_a_new_import_even_if_the_alias_is_still_bound(self):
+        import types
+        from unittest.mock import patch
+
+        module = types.ModuleType("fixture_export")
+        module.value = object()
+        tracker, ns, code = habits.Tracker(), {}, "from fixture_export import value as saved"
+        with patch.dict(sys.modules, {module.__name__: module}):
+            self.assertEqual(self.import_cell(tracker, code, ns), [])
+            self.assertIn("Redundant import", self.import_cell(tracker, code, ns)[0])
+            module.value = object()
+            self.assertEqual(self.import_cell(tracker, code, ns), [])
+            self.assertIs(ns["saved"], module.value)
+            self.assertIn("Redundant import", self.import_cell(tracker, code, ns)[0])
+
+    def test_an_alternate_importer_can_use_cached_names_for_other_work(self):
+        import builtins
+        calls = []
+        def record(name, *args):
+            calls.append(name)
+            return builtins.__import__(name, *args)
+        t = habits.Tracker()
+        ns = {"json": json, "__builtins__": {"__import__": record}}
+        for _ in range(3):
+            self.assertEqual(self.import_cell(t, "import json", ns), [])
+        self.assertEqual(calls, ["json"] * 3)
+
+    def test_reading_entry_bindings_never_invokes_dynamic_exports_or_user_objects(self):
+        import types
+        from unittest.mock import patch
+
+        calls = []
+        module = types.ModuleType("fixture_dynamic")
+        module.__getattr__ = lambda name: calls.append(name)
+        class Value:
+            def __getattribute__(self, name):
+                calls.append(name)
+                return object.__getattribute__(self, name)
+        code = "from fixture_dynamic import missing as alias"
+        ns = {"alias": Value()}
+        tracker = habits.Tracker()
+        with patch.dict(sys.modules, {module.__name__: module}):
+            for _ in range(2):
+                entry = habits.imports_at_entry(habits.parse(code), ns)
+                self.assertEqual(tracker.observe(code, ns, entry_imports=entry), [])
+        self.assertEqual(calls, [])
 
     def test_identical_redefinition_noted_changed_revision_is_not(self):
         t = habits.Tracker()
@@ -188,8 +268,9 @@ class ReuseDetection(unittest.TestCase):
     def test_same_cell_reports_both_redundant_import_and_redefinition(self):
         t = habits.Tracker()
         cell = "import subprocess\ndef sh(cmd):\n    return cmd\n"
-        self.assertEqual(run(t, cell), [])
-        joined = " ".join(run(t, cell))
+        ns = {}
+        self.assertEqual(self.import_cell(t, cell, ns), [])
+        joined = " ".join(self.import_cell(t, cell, ns))
         self.assertIn("Redundant import", joined)
         self.assertIn("Redefined", joined)
 

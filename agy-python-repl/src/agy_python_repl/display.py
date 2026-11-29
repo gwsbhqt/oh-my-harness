@@ -54,7 +54,7 @@ def _state_details(report: dict[str, Any], *, show_path: bool) -> list[str]:
         parts.append(warning)
     if show_path and (path := report.get("snapshot_path")):
         parts.append(f"Snapshot: {path}")
-    for key in ("error", "reason", "legacy_name_warning"):
+    for key in ("error", "reason", "legacy_name_warning", "copy_scope_warning"):
         if message := report.get(key):
             detail = bound_text(str(message), max_chars=768)
             parts.append(detail.text)

@@ -77,7 +77,7 @@ export interface PanelSkillReport {
 }
 
 export type AutoSaveIssue =
-  | { kind: 'skipped'; count: number; names: string[] }
+  | { kind: 'skipped'; count: number; names: string[]; example?: { name: string; reason: string }; manifestPath?: string }
   | { kind: 'failed'; reason: string }
 
 export interface PanelSnapshot {

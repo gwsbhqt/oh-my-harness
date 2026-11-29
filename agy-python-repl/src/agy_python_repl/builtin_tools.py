@@ -23,6 +23,8 @@ from pathlib import Path
 from reprlib import recursive_repr
 from typing import Any, BinaryIO
 
+from python_repl_core.preview import LINE_PREVIEW_CHARS as _LINE_SHOW, clip_line as _clip_line
+
 _IGNORED_DIRS = frozenset({".git", "node_modules", ".venv", "site-packages", "__pycache__",
                            ".mypy_cache", ".pytest_cache", ".ruff_cache", ".tox"})
 _GREP_IGNORE_MARKERS = frozenset({".git", ".gitignore", ".ignore", ".rgignore"})
@@ -30,7 +32,6 @@ _GREP_NEEDS_RG = "Applying ignore files requires ripgrep (rg); use scope='all' t
 _GREP_SHOW = 250
 _GREP_MAX_BYTES = 10 * 1024 * 1024
 _GLOB_SHOW = 100
-_LINE_SHOW = 300
 _READ_LINE_SHOW = 250
 _MAX_READ_LIMIT = 2000
 _EDIT_MAX_BYTES = 4 * 1024 * 1024
@@ -134,32 +135,9 @@ def _wrap_nested(value: Any) -> Any:
     return value
 
 
-def _clip_line(line: str) -> str:
-    return line if len(line) <= _LINE_SHOW else f"{line[:_LINE_SHOW]}… ({len(line)} chars)"
-
-
-def _clip_match_line(line: str, span: tuple[int, int] | None = None) -> str:
-    if len(line) <= _LINE_SHOW or span is None:
-        return _clip_line(line)
-    start = max(0, min(span[0], len(line)))
-    end = max(start, min(span[1], len(line)))
-    if end <= _LINE_SHOW:
-        return _clip_line(line)
-    if end - start >= _LINE_SHOW:
-        win_start, win_end = start, min(len(line), start + _LINE_SHOW)
-    else:
-        win_start = max(0, start - (_LINE_SHOW - (end - start)) // 2)
-        win_end = min(len(line), win_start + _LINE_SHOW)
-        win_start = max(0, win_end - _LINE_SHOW)
-    if win_start == 0:
-        return _clip_line(line)
-    suffix = "…" if win_end < len(line) else ""
-    return f"…{line[win_start:win_end]}{suffix} ({len(line)} chars)"
-
-
 def _clip_match_item(item: Any) -> Any:
     if isinstance(item, dict) and isinstance(item.get("line"), str):
-        return {**item, "line": _clip_match_line(item["line"], getattr(item, "_match_span", None))}
+        return {**item, "line": _clip_line(item["line"], getattr(item, "_match_span", None))}
     return item
 
 
@@ -176,7 +154,7 @@ class _SearchMatch(_NestedResult):
     def _render(self) -> str:
         item = dict(self)
         if isinstance(item.get("line"), str):
-            item["line"] = _clip_match_line(item["line"], getattr(self, "_match_span", None))
+            item["line"] = _clip_line(item["line"], getattr(self, "_match_span", None))
         return dict.__repr__(item)
 
 
@@ -485,7 +463,7 @@ class _GrepResult(_SearchResult):
         if self.get("unreadable"):
             out.extend(["INCOMPLETE: some paths could not be read", *_search_errors(self)])
         out.extend(f"{_search_preview_path(self, m['path'], matches._root)}:{m['lineNumber']}: "
-                   f"{_clip_match_line(m['line'], getattr(m, '_match_span', None))}"
+                   f"{_clip_line(m['line'], getattr(m, '_match_span', None))}"
                    for m in matches[:_GREP_SHOW])
         if len(matches) > _GREP_SHOW:
             out.append(f"… {len(matches) - _GREP_SHOW} more in r.matches[{_GREP_SHOW}:]")

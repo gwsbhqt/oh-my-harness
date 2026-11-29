@@ -277,24 +277,26 @@ class _Repl:
     async def describe(self, name):
         return self._info.describe(name)
 
-    async def helpers(self):
-        """Your own functions and classes: signature and first docstring line."""
-        return self._info.helpers()
+    async def helpers(self, query: str = ""):
+        """Your own functions and classes: signature and first docstring line; pass query to filter."""
+        return self._info.helpers(query)
 
-    async def size(self, value):
-        """How big `value` would be if displayed — without displaying it.
-
-        Cheap even for enormous objects: it renders at most the budget, never
-        the whole thing.
-        """
-        return self._info.display_size(value)
+    async def size(self, value, *, budget: int | None = None, details: bool = False):
+        """Structured container length (`length`), repr char count (`chars`), and budget status without displaying `value`."""
+        del details
+        return self._info.display_size(value) if budget is None else self._info.display_size(value, budget)
 
     async def preview(self, value, *, chars=4000, items=20, depth=8):
         """Bounded, read-only builtin preview; not proof of source completeness."""
         import dsh_kernel as _bridge
         import preview as _preview
+        from python_repl_core.recovery_copies import ReadCopyResult, SaveCopyResult
 
-        return _bridge._PreviewResult(_preview.preview(value, chars=chars, items=items, depth=depth))
+        return _bridge._PreviewResult(_preview.preview(
+            value, chars=chars, items=items, depth=depth,
+            _list_view=(_bridge._GrepMatches, _bridge._GrepMatches._incomplete),
+            _list_types=(_bridge._NestedList,), _dict_types=(_bridge._NestedResult, ReadCopyResult, SaveCopyResult),
+        ))
 
     async def require_complete(self, result, stream="stdout", *, check_exit=True):
         """Return a complete foreground bash stream or explain why it is unsafe."""
@@ -419,9 +421,12 @@ async def _end_cell(code=None, truncated=False):
             outcome["advice"].append(note)
     except Exception:  # noqa: BLE001 - advice must never break teardown
         pass
+    entry_imports = {}
     try:
         import lifecycle as _lifecycle
 
+        state = _lifecycle.state()
+        entry_imports, state.entry_imports = state.entry_imports, {}
         outcome["advice"] += _lifecycle.sweep()
     except Exception:  # noqa: BLE001 - lifecycle bookkeeping must never break teardown
         pass
@@ -432,7 +437,7 @@ async def _end_cell(code=None, truncated=False):
         try:
             import habits as _habits
 
-            outcome["advice"] += _habits.TRACKER.observe(code)
+            outcome["advice"] += _habits.TRACKER.observe(code, entry_imports=entry_imports)
         except Exception:  # noqa: BLE001
             pass
         try:

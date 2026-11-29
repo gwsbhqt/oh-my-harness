@@ -33,10 +33,12 @@ function listFiles(root: string, dir: string, out: string[]): void {
 
 /** Shared Python code in a fixed kernel copy, source checkout, or published package. */
 export function sharedCoreRoot(root: string): string {
+  const bundled = join(root, 'lib', 'python_repl_core')
   return [
     join(root, 'python', 'python_repl_core'),
+    bundled,
     join(root, '..', 'python-repl-core', 'src', 'python_repl_core'),
-  ].find((dir) => existsSync(dir)) ?? join(root, 'lib', 'python_repl_core')
+  ].find((dir) => existsSync(dir)) ?? bundled
 }
 
 function listSharedCoreFiles(packageRoot: string): { rel: string; abs: string }[] {

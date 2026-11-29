@@ -35,6 +35,8 @@ import time
 import weakref
 from typing import Any
 
+from preview import LINE_PREVIEW_CHARS as _LINE_SHOW, clip_line as _clip_line
+
 #: The kernel's OWN per-cell contextvar (``rlm.repl._current_cell``), bound at
 #: install time. It is the single source of truth for "which cell is running":
 #: the kernel sets it around every execute, and asyncio tasks inherit it at
@@ -153,6 +155,22 @@ class _NestedList(list):
     """A nested list in a tool result; its dict elements are recursively wrapped."""
 
     __slots__ = ()
+
+
+class _GrepMatches(_NestedList):
+    """Retained match rows. Slices keep any known limits of the source result."""
+
+    __slots__ = ("_incomplete",)
+
+    def __init__(self, rows, incomplete: bool) -> None:
+        super().__init__(rows)
+        self._incomplete = incomplete
+
+    def __getitem__(self, index):
+        value = super().__getitem__(index)
+        if isinstance(index, slice):
+            return _GrepMatches(value, self._incomplete)
+        return value
 
 
 def _wrap_nested(value: Any) -> Any:
@@ -379,7 +397,12 @@ class _PreviewResult(_ToolResult):
     __slots__ = ()
 
     def _render(self) -> str:
-        state = f"truncated: {', '.join(self['reasons'])}" if self["truncated"] else "whole value within budget"
+        if self["truncated"]:
+            state = f"truncated: {', '.join(self['reasons'])}"
+        else:
+            state = "whole value within budget"
+        if self.get("upstream_completeness") == "incomplete":
+            state = f"{state} · partial source data" if self["truncated"] else "all retained items · partial source data"
         return f"── preview of {self['type']} · {state} (view of a dict; in-memory value only) ──\n{self['text']}"
 
 
@@ -419,11 +442,6 @@ class _ReadResult(_ToolResult):
 #: (`grepMaxMatches` 250, `globMaxResults` 100), independent of provider limits.
 _GREP_SHOW = 250
 _GLOB_SHOW = 100
-_LINE_SHOW = 300
-
-
-def _clip_line(line: str) -> str:
-    return line if len(line) <= _LINE_SHOW else f"{line[:_LINE_SHOW]}… ({len(line)} chars)"
 
 
 def _not_shown(hidden: int, total: int, key: str, shown: int) -> str:
@@ -434,7 +452,24 @@ def _not_shown(hidden: int, total: int, key: str, shown: int) -> str:
 
 
 class _GrepResult(_ToolResult):
-    __slots__ = ("_search_scope",)
+    __slots__ = ("_search_scope", "_literal")
+
+    def _line_preview(self, line: str) -> str:
+        clipped_lines = self.get("clippedLines") is True
+        marker = " (line truncated)"
+        clipped = clipped_lines and line.endswith(marker)
+        body = line.removesuffix(marker) if clipped else line
+        if not clipped and len(body) <= _LINE_SHOW:
+            return body
+        literal = getattr(self, "_literal", None)
+        start = body.find(literal) if literal else -1
+        span = (start, start + len(literal)) if start >= 0 else None
+        excerpt = _clip_line(body, span, show_length=not clipped_lines)
+        if clipped:
+            excerpt += marker
+        if span is None:
+            excerpt += " [match position unavailable]"
+        return excerpt
 
     def _render(self) -> str:
         matches = self["matches"]
@@ -459,7 +494,9 @@ class _GrepResult(_ToolResult):
                 out.append(f"  … {len(unreadable) - 10} more unreadable paths remain in r['unreadable']")
         if self.get("unreadableIncomplete"):
             out.append("  (the unreadable list itself was cut short)")
-        out += [f"{m['path']}:{m['lineNumber']}: {_clip_line(m['line'])}" for m in matches[:_GREP_SHOW]]
+        if self.get("clippedLines") is True:
+            out.append("  The host clipped some matched lines. Read the file for the full line.")
+        out += [f"{m['path']}:{m['lineNumber']}: {self._line_preview(m['line'])}" for m in matches[:_GREP_SHOW]]
         if len(matches) > _GREP_SHOW:
             out.append(_not_shown(len(matches) - _GREP_SHOW, len(matches), "matches", _GREP_SHOW))
         if not matches and not capped:
@@ -568,8 +605,18 @@ def _with_view(tool: str, result: Any, args: Any = None) -> Any:
         scope = args.get("scope", "normal")
         if scope in ("normal", "all"):
             shown._search_scope = scope
+        pattern = args.get("pattern")
+        # The host returns matching rows without positions. Only a plain literal has the same meaning here and in ripgrep.
+        if type(pattern) is str and pattern and not any(c in pattern for c in r"\.^$|?*+()[]{}"):
+            shown._literal = pattern
     for key, value in list(shown.items()):
-        dict.__setitem__(shown, key, _wrap_nested(value))
+        if isinstance(shown, _GrepResult) and key == "matches" and type(value) is list:
+            incomplete = bool(shown.get("outputCapped") or shown.get("clippedLines")
+                              or shown.get("unreadable") or shown.get("unreadableIncomplete"))
+            wrapped = _GrepMatches((_wrap_nested(row) for row in value), incomplete)
+        else:
+            wrapped = _wrap_nested(value)
+        dict.__setitem__(shown, key, wrapped)
     if isinstance(shown, _BashResult) and shown.get("kind") in ("background", "promoted"):
         job_id = shown.get("jobId")
         if isinstance(job_id, str) and job_id:

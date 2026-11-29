@@ -68,6 +68,23 @@ def _fits_output(receipt: dict[str, Any], budget: int) -> bool:
     )
 
 
+def _summarize_clean_restore(report: Any) -> dict[str, Any] | None:
+    if not isinstance(report, dict) or report.get("status") != "ok" or report.get("restored") is not True:
+        return None
+    ordinary = {"status", "restored", "restored_names", "saved_names", "timestamp", "snapshot_path"}
+    if any(value for key, value in report.items() if key not in ordinary):
+        return None
+    names, saved = report.get("restored_names"), report.get("saved_names")
+    if not isinstance(names, list) or not isinstance(saved, list) or len(names) != len(saved):
+        return None
+    if not all(isinstance(name, str) for group in (names, saved) for name in group):
+        return None
+    if names != saved and sorted(names) != sorted(saved):
+        return None
+    summary = {k: v for k, v in report.items() if k not in {"restored_names", "saved_names"}}
+    return summary | summarize_restored_names(names)
+
+
 def _output_receipt(
     metadata: dict[str, Any], res: CellResult, directory: Path, max_chars: int
 ) -> dict[str, Any]:
@@ -76,7 +93,12 @@ def _output_receipt(
     ) if text is not None and (text or name == "result")}
     limits = {"stdout": max_chars, "stderr": max(4000, max_chars // 2), "result": max_chars}
     raw = metadata | channels
-    over_budget = sum(map(len, channels.values())) > _HOST_TEXT_BYTES or not _fits_output(raw, _HOST_TEXT_BYTES)
+    large_output = sum(map(len, channels.values())) > _HOST_TEXT_BYTES
+    over_budget = large_output or not _fits_output(raw, _HOST_TEXT_BYTES)
+    if over_budget and (summary := _summarize_clean_restore(metadata.get("restored"))) is not None:
+        metadata = {**metadata, "restored": summary}
+        raw = metadata | channels
+        over_budget = large_output or not _fits_output(raw, _HOST_TEXT_BYTES)
     if not over_budget and not any(0 < limits[name] < len(text) for name, text in channels.items()):
         return raw
 
@@ -92,7 +114,7 @@ def _output_receipt(
                 metadata[key] = {
                     field: bound_text(item, max_chars=320).text if isinstance(item, str) else item
                     for field, item in value.items()
-                    if field in {"ename", "evalue", "status", "restored", "reason", "shadowed_bindings", "binding_warning"}
+                    if field in {"ename", "evalue", "status", "restored", "reason", "shadowed_bindings", "binding_warning", "copy_scope_warning"}
                 }
                 if key == "restored" and isinstance(names := value.get("restored_names"), list):
                     metadata[key].update(summarize_restored_names(names))

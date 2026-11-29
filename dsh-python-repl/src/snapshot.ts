@@ -253,6 +253,7 @@ export interface RestoreReport {
   failed: string[]
   /** Names the last snapshot skipped, so they never reached the file. */
   unsaved: string[]
+  copyScopeWarning?: string
   error?: string
 }
 
@@ -275,9 +276,29 @@ const LIST_LIMIT = 10
 const MODULE_LIMIT = 5
 const LOST_LIMIT = 50
 const NAME_CHARS = 60
+const SKIP_REASON_CHARS = 120
 
 function shortName(name: string): string {
   return name.length > NAME_CHARS ? `${name.slice(0, NAME_CHARS - 1)}…` : name
+}
+
+function cleanText(text: string): string {
+  return text.replace(/\s+/g, ' ').trim()
+}
+
+function shortReason(reason: string): string {
+  const cleaned = cleanText(reason)
+  return cleaned.length > SKIP_REASON_CHARS ? `${cleaned.slice(0, SKIP_REASON_CHARS - 1)}…` : cleaned
+}
+
+function pickSkippedExample(entries: readonly { name: string; reason?: unknown }[]): SkippedExample | undefined {
+  let example: SkippedExample | undefined
+  for (const entry of entries) {
+    if (typeof entry.reason !== 'string' || (example && entry.name >= example.name)) continue
+    const reason = shortReason(entry.reason)
+    if (reason) example = { name: entry.name, reason }
+  }
+  return example && { name: shortName(cleanText(example.name)), reason: example.reason }
 }
 
 function nameList(names: readonly string[], limit: number): string {
@@ -285,9 +306,12 @@ function nameList(names: readonly string[], limit: number): string {
   return names.length > limit ? `${shown} (+${names.length - limit} more)` : shown
 }
 
+type SkippedExample = PanelSnapshot['skipped'][number]
+type SavedSnapshot = { status: 'saved'; skipped: string; skippedNames: string[]; example?: SkippedExample; manifestPath?: string }
+
 /** The kernel acknowledges a snapshot only after writing the payload and manifest. */
 export type SnapshotResult =
-  | { status: 'saved'; skipped: string; skippedNames: string[] }
+  | SavedSnapshot
   | { status: 'disabled' }
   | { status: 'failed'; reason: string; panelReason?: string }
 
@@ -302,7 +326,30 @@ export function snapshotResult(outcome: CellOutcome): SnapshotResult {
     return { status: 'failed', reason: 'the kernel did not confirm which names were saved' }
   }
   const skippedNames = skipped.map((item: { name: string }) => item.name)
-  return { status: 'saved', skipped: nameList(skippedNames, LOST_LIMIT), skippedNames }
+  const example = pickSkippedExample(skipped)
+  return { status: 'saved', skipped: nameList(skippedNames, LOST_LIMIT), skippedNames, ...(example ? { example } : {}) }
+}
+
+async function withMatchingManifest(result: SavedSnapshot, target: SnapshotTarget): Promise<SnapshotResult> {
+  const pair = await openPanelPair(target)
+  if (!pair) return result
+  try {
+    if (!pair.manifest) return result
+    const fields = await readManifest(pair, (await pair.payload.stat()).size)
+    const names = result.skippedNames.toSorted()
+    const diskNames = fields.skipped.map(entry => entry.name).sort()
+    if (names.length !== diskNames.length || names.some((name, i) => name !== diskNames[i])) return result
+    if (!sameFile(await pair.manifest.stat(), await stat(target.manifestPath))) return result
+    return { ...result, manifestPath: target.manifestPath }
+  } finally {
+    await Promise.all([pair.payload.close(), pair.manifest?.close()])
+  }
+}
+
+/** A missing reason can refer to a readable manifest for this set of names. */
+export async function enrichSkippedSnapshot(result: SnapshotResult, target: SnapshotTarget): Promise<SnapshotResult> {
+  if (result.status !== 'saved' || !result.skippedNames.length || result.example) return result
+  return withinBudget(withMatchingManifest(result, target).catch(() => result), result)
 }
 
 /** One debounced write can finish after the cell that changed the namespace returned. */
@@ -325,8 +372,14 @@ export class AutoSaveFeedback {
       issue = { kind: 'failed', reason: reason.length > 240 ? `${reason.slice(0, 239)}…` : reason }
     } else if (result.skippedNames.length) {
       const names = result.skippedNames.toSorted()
-      key = `skipped:${createHash('sha256').update(JSON.stringify(names)).digest('hex')}`
-      issue = { kind: 'skipped', count: names.length, names: names.slice(0, 3).map(name => shortName(name.replace(/\s+/g, ' '))) }
+      const { example, manifestPath } = result
+      key = `skipped:${createHash('sha256').update(JSON.stringify({ names, example, manifestPath })).digest('hex')}`
+      issue = {
+        kind: 'skipped',
+        count: names.length,
+        names: names.slice(0, 3).map(name => shortName(cleanText(name))),
+        ...(example ? { example } : manifestPath ? { manifestPath } : {}),
+      }
     }
     this.issue = issue
     this.#key = key
@@ -346,7 +399,10 @@ export class AutoSaveFeedback {
 
 export function autoSaveMessage(issue: AutoSaveIssue): string {
   if (issue.kind === 'failed') return `Automatic save failed. The latest changes have not been confirmed on disk. ${issue.reason}`
-  return `Automatic save skipped ${issue.count} ${issue.count === 1 ? 'name' : 'names'} in this snapshot (${issue.names.join(', ')}${issue.count > issue.names.length ? ', …' : ''}).`
+  const base = `Automatic save skipped ${issue.count} ${issue.count === 1 ? 'name' : 'names'} in this snapshot (${issue.names.join(', ')}${issue.count > issue.names.length ? ', …' : ''})`
+  if (issue.example) return `${base}: ${issue.example.name} (${issue.example.reason}).`
+  if (issue.manifestPath) return `${base}. Manifest: ${issue.manifestPath}`
+  return `${base}.`
 }
 
 /**
@@ -372,6 +428,7 @@ export function restoreNotice(report: RestoreReport, summary?: RestoreSummary): 
     if (listed < summary.total) lines.push('await repl.list() shows every name.')
   }
   if (report.error) lines.push(`Restore failed: ${report.error}`)
+  if (report.copyScopeWarning) lines.push(report.copyScopeWarning)
   if (summary !== undefined && summary.archived > 0) {
     lines.push(`${summary.archived} more name${summary.archived === 1 ? ' was' : 's were'} archived after ${summary.archiveAfter}+ cells unused and not loaded; a cell that uses one gets it back automatically.`)
   }
@@ -395,7 +452,9 @@ export function readRestoreReport(outcome: CellOutcome): { report: RestoreReport
     .filter((name): name is string => typeof name === 'string')
   const unsaved = names(fields['snapshot_skipped'])
   const error = !restoredOk || fields['reason'] === 'snapshot not found' ? String(fields['reason'] ?? outcome.status).slice(0, 240) : undefined
-  const report = { restored: restoredOk ? names(fields['restored']) : [], failed: names(fields['failed']), unsaved, ...(error ? { error } : {}) }
+  const copyScopeWarning = fields['copy_scope_warning']
+  const report = { restored: restoredOk ? names(fields['restored']) : [], failed: names(fields['failed']), unsaved,
+    ...(typeof copyScopeWarning === 'string' ? { copyScopeWarning } : {}), ...(error ? { error } : {}) }
   return { report, complete: !error && Array.isArray(fields['snapshot_skipped']) && report.failed.length === 0 }
 }
 

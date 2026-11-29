@@ -38,7 +38,7 @@ App 成对 profile 夹具在 test/doctor.test.mjs，由 App 实际解析或启�
 
 插件的构建入口调用 `await buildPlugin(import.meta.url,{steps})`（[共用构建工具](../tooling/build.mjs)）。`steps` 按顺序执行：命令数组只调用插件自身 `node_modules/.bin`，异步函数接收 `{dir}`。各插件保留自身构建步骤；doctor 只保留工具注册和薄 CLI 包装，检查核心及离线入口统一来自公共 tooling。
 
-`dsh.build.inputs`、`outputs`、`manifest` 只认包内相对路径。`repositoryInputs` 逐文件列出 tooling/ 或 shared/ 下的规范文件，不接受目录、通配符、依赖、缓存、向上路径或其他插件。仓库根必须有非符号链接的 .git 标记；只有 tooling 顶层可为指向正在执行的公共 tooling 的相对链接，其目标也必须有非符号链接的仓库标记。其余每段路径与文件都拒绝符号链接。
+`dsh.build.inputs`、`outputs`、`manifest` 只认包内相对路径。`repositoryInputs` 逐个声明仓库里的普通文件。`repositoryInputDirectories` 声明整个共享源码目录，例如 `python-repl-core/src/python_repl_core`，新增、修改和移除其中的文件都会改变构建指纹。两项都只接受 `tooling/`、`shared/`、`python-repl-core/` 下的规范路径，跳过依赖与缓存，拒绝通配符和向上路径。仓库根必须有非符号链接的 .git 标记；只有 tooling 顶层可为指向正在执行的公共 tooling 的相对链接，其目标也必须有非符号链接的仓库标记。其余每段路径与文件都拒绝符号链接。
 
 清单分别存包内和仓库输入 SHA256。构建前后同时比较两类输入；命令失败、被信号终止或构建中输入改变，不写新清单。成功后使用独占临时文件加原子改名替换清单。共用工具、基础 TypeScript 配置和被内联的共用运行时文件改变后，`inspectBuild` 会报告 `stale`。缺共用文件、缺仓库标记或旧清单没有所声明的仓库输入哈希时报告 `unverified`；发布产物脱离源码仓库不能假定已核实。
 

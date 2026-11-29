@@ -67,6 +67,35 @@ describe('name lifecycle', () => {
     assert.ok('kept' in lifecycle(state).deleted)
   })
 
+  it('requires live imports after deletion, reassignment and restart', { timeout: 120_000 }, async () => {
+    const { session } = newSession(undefined, 0, 2)
+    const redundant = /Redundant import:/
+    assert.doesNotMatch(await ok(session, 'import shlex'), redundant)
+    await ok(session, '1')
+    await ok(session, '2')
+    const missing = await session.runCell('shlex.quote("fixture")', noTools())
+    assert.match(text(missing), /shlex.*was deleted in cell/s)
+    assert.doesNotMatch(await ok(session, 'import shlex'), redundant)
+    assert.match(await ok(session, 'import shlex'), redundant)
+    assert.doesNotMatch(await ok(session, 'import shlex'), redundant)
+
+    const imports = 'import shlex as words\nfrom shlex import quote as quote_word'
+    assert.doesNotMatch(await ok(session, imports), redundant)
+    assert.match(await ok(session, imports), /Redundant import: words, quote_word/)
+    await ok(session, 'words = quote_word = None')
+    assert.doesNotMatch(await ok(session, imports), redundant)
+    assert.match(await ok(session, imports), /Redundant import: words, quote_word/)
+    await ok(session, 'words = quote_word = None')
+    await ok(session, 'await repl.restart()')
+    const recovered = await ok(session, imports)
+    assert.match(recovered, /python-state-restored/)
+    assert.doesNotMatch(recovered, redundant)
+    assert.match(await ok(session, imports), /Redundant import: words, quote_word/)
+    await ok(session, 'await repl.restart()')
+    assert.doesNotMatch(await ok(session, imports), redundant)
+    assert.match(await ok(session, imports), /Redundant import: words, quote_word/)
+  })
+
   it('pins survive, repl.unarchive works, and counting continues after a restart', { timeout: 180_000 }, async () => {
     const { session, state } = newSession()
     await ok(session, 'precious = {"a": 1}\nloose = 5\nmax = max\ndef tool_fn():\n    return 1\nawait repl.keep("precious")')

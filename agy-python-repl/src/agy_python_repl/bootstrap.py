@@ -5,7 +5,6 @@ from __future__ import annotations
 import ast
 import asyncio
 import inspect
-from itertools import islice
 import json
 import os
 import sys
@@ -14,6 +13,16 @@ from pathlib import Path
 from typing import Any
 
 from python_repl_core import prelude, recovery_copies
+# Saved AGY objects can still refer to these original module names.
+from python_repl_core.recovery_copies import ReadCopyResult as _ReadCopyResult, SaveCopyResult as _SaveCopyResult
+from python_repl_core.introspect import (
+    DISPLAY_BUDGET_CHARS,
+    SAFE_SCALAR_EXACT as _SAFE_SCALAR_EXACT,
+    SAFE_SIZED_EXACT as _SAFE_SIZED_EXACT,
+    format_signature as _format_signature,
+    measure_size as _measure_size,
+    safe_type_name as _safe_type_name,
+)
 from python_repl_core.preview import preview as _preview
 from python_repl_core.skills_runtime import _SkillsNamespace, install_skills_import_guard
 
@@ -27,8 +36,6 @@ REUSE_HINT_MIME = "application/vnd.agy-python-repl.reuse-hint+json"
 SNAPSHOT_BUILTINS = BUILTIN_TOOL_NAMES | {"asyncio", "ToolCallError"}
 _PATH_TYPE = type(Path())
 _ORIGINAL_BINDINGS: dict[str, Any] = {}
-_SAFE_SIZED_EXACT = frozenset({str, bytes, bytearray, list, tuple, dict, set, frozenset})
-_SAFE_SCALAR_EXACT = frozenset({int, float, complex, bool, type(None)})
 
 _DEFAULT_PREVIEW_CHARS = 4000
 _DEFAULT_PREVIEW_MAX_BYTES = 8 * 1024 - 512
@@ -101,6 +108,12 @@ class _SnapshotSkipNames(set[str]):
 class _PreviewResult(_ToolResult):
     __slots__ = ()
 
+    def __await__(self):
+        async def _identity() -> _PreviewResult:
+            return self
+
+        return _identity().__await__()
+
     def _render(self) -> str:
         state = "whole in-memory value"
         if self["truncated"]:
@@ -143,100 +156,6 @@ def _bound_preview_bytes(raw: dict[str, Any], *, max_bytes: int = _DEFAULT_PREVI
             hi = mid - 1
     result["text"] = text[:lo] + "…"
     return result
-
-
-class _CopyResult(_ToolResult):
-    """Bound the names and reasons shown on recovery-copy receipts."""
-
-    __slots__ = ()
-    _MAX_NAMES = 12
-    _MAX_NAME_CHARS = 48
-    _MAX_ISSUES = 5
-    _MAX_REASON_CHARS = 200
-
-    @staticmethod
-    def _clip_text(value: Any, limit: int) -> str:
-        text = " ".join(str(value).splitlines()).strip()
-        return text if len(text) <= limit else f"{text[:limit - 1]}…"
-
-    @classmethod
-    def _format_entries(cls, label: str, items: list[Any], *, binding: str = "c") -> list[str]:
-        lines = [f"{label} ({len(items)}):"]
-        for item in islice(items, cls._MAX_ISSUES):
-            if isinstance(item, dict):
-                name = cls._clip_text(item.get("name", "<unknown>"), cls._MAX_NAME_CHARS)
-                reason = cls._clip_text(item.get("reason", ""), cls._MAX_REASON_CHARS)
-                lines.append(f"  - {name}: {reason}" if reason else f"  - {name}")
-            else:
-                lines.append(f"  - {cls._clip_text(item, cls._MAX_REASON_CHARS)}")
-        if len(items) > cls._MAX_ISSUES:
-            lines.append(f"  … +{len(items) - cls._MAX_ISSUES} more in {binding}[{label!r}]")
-        return lines
-
-    @classmethod
-    def _name_sample(cls, names: list[str] | dict[str, Any]) -> str:
-        sample = ", ".join(cls._clip_text(name, cls._MAX_NAME_CHARS) for name in islice(names, cls._MAX_NAMES))
-        remaining = len(names) - cls._MAX_NAMES
-        return f"{sample} (+{remaining} more)" if remaining > 0 else sample
-
-
-class _SaveCopyResult(_CopyResult):
-    __slots__ = ()
-    _MAX_NAMES = 8
-    _MAX_ISSUES = 3
-    _MAX_REASON_CHARS = 120
-
-    def _render(self) -> str:
-        saved = self.get("saved")
-        skipped = self.get("skipped")
-        if not isinstance(saved, list) or not isinstance(skipped, list):
-            return "── save_copy · unavailable view ──"
-        copy_id = self.get("copy_id")
-        lines = [f"Copy ID: {self._clip_text(copy_id, self._MAX_NAME_CHARS)}" if copy_id else "No copy saved."]
-        if saved:
-            lines.append(f"Saved ({len(saved)}): {self._name_sample(saved)}")
-        if skipped:
-            lines.extend(self._format_entries("skipped", skipped, binding="record"))
-        return "\n".join(lines)
-
-
-class _ReadCopyResult(_CopyResult):
-    """Compact view for `repl.read_copy` without expanding stored values."""
-
-    __slots__ = ("_copy_scopes_saved",)
-
-    def _unavailable_view(self) -> str:
-        parts = []
-        for key, expected in (("values", dict), ("failed", list), ("skipped", list)):
-            if key not in self:
-                parts.append(f"{key}=missing")
-            elif not isinstance(self[key], expected):
-                parts.append(f"{key}={type(self[key]).__name__}(invalid)")
-            else:
-                parts.append(f"{key}={len(self[key])}")
-        return f"── read_copy · unavailable view ({', '.join(parts)}) ──"
-
-    def _render(self) -> str:
-        values = self.get("values")
-        failed = self.get("failed")
-        skipped = self.get("skipped")
-        if not isinstance(values, dict) or not isinstance(failed, list) or not isinstance(skipped, list):
-            return self._unavailable_view()
-        total_values = len(values)
-        header = (
-            f"── read_copy · {total_values} values · {len(failed)} failed · "
-            f"{len(skipped)} skipped (view of a dict) ──"
-        )
-        if total_values == 0:
-            val_line = "values (0): (none)"
-        else:
-            val_line = f'values ({total_values}): {self._name_sample(values)}  [access via c["values"][name]]'
-        out = [header, val_line]
-        if failed:
-            out.extend(self._format_entries("failed", failed))
-        if skipped:
-            out.extend(self._format_entries("skipped", skipped))
-        return "\n".join(out)
 
 
 class _HelperList(list[dict[str, str]]):
@@ -299,7 +218,8 @@ class _VarList(list[str]):
 class _ReplHelper:
     """Kernel inspection, helper listing, package installation and recovery copies.
 
-    Sync (no await): vars, preview.
+    Sync (no await): vars.
+    Sync or await: preview.
     Async (use await): helpers, size, require_complete, install, restore_binding,
     save_copy, list_copies, read_copy.
     """
@@ -310,14 +230,14 @@ class _ReplHelper:
 
     def __repr__(self) -> str:
         return (
-            "<repl: sync vars(query='') preview(value); "
-            "await helpers(query='') size(value) require_complete(receipt) "
+            "<repl: sync vars(query=''); sync/await preview(value); "
+            "await helpers(query='') size(value, details=False) require_complete(receipt) "
             "install(*specs) restore_binding(name) save_copy(*names) list_copies() read_copy(copy_id)>"
         )
 
     async def save_copy(self, *names: str) -> dict:
         """Save named live values in a separate copy for this kernel. Functions can include dependencies."""
-        return _SaveCopyResult(recovery_copies.save(self._copy_session, names))
+        return recovery_copies.save(self._copy_session, names)
 
     async def list_copies(self) -> list[str]:
         """List the IDs of completed copies for this kernel."""
@@ -325,17 +245,15 @@ class _ReplHelper:
 
     async def read_copy(self, copy_id: str) -> dict:
         """Read selected values without replacing live names; also reports failed and skipped names."""
-        result = _ReadCopyResult(recovery_copies.read(self._copy_session, copy_id))
-        result._copy_scopes_saved = True
-        return result
+        return recovery_copies.read(self._copy_session, copy_id)
 
     def preview(self, value: Any, *, chars: int = 4000, items: int = 20, depth: int = 8) -> dict[str, Any]:
-        """Synchronous (no await): return a bounded preview dict ({text, truncated, reasons, ...}) without expanding large values."""
+        """Sync or await: return a bounded preview dict ({text, truncated, reasons, ...}) without expanding large values."""
         raw = _preview(
             value, chars=chars, items=items, depth=depth,
             _list_view=(_SearchList, _SearchList._incomplete),
             _list_types=(_ReadLineList, _NestedList, _VarList, _HelperList),
-            _dict_types=(_NestedResult, _ReadLine, _SearchMatch, _SaveCopyResult),
+            _dict_types=(_NestedResult, _ReadLine, _SearchMatch, _ReadCopyResult, _SaveCopyResult),
         )
         if chars <= _DEFAULT_PREVIEW_CHARS:
             return _bound_preview_bytes(raw)
@@ -347,56 +265,60 @@ class _ReplHelper:
 
     async def helpers(self, query: str = "") -> list[dict[str, str]]:
         """Async (await): list user functions and classes in __main__ by name. Start query with '_' to include private helpers."""
-        signature_options = {}
-        if sys.version_info >= (3, 14):
-            from annotationlib import Format
-
-            signature_options["annotation_format"] = Format.STRING
         ns = sys.modules["__main__"].__dict__
         items = _HelperList()
+        needle = query.lower()
         for name in sorted(ns):
-            if query not in name or name.startswith("__") or (name.startswith("_") and not query.startswith("_")):
+            if needle not in name.lower() or name.startswith("__") or (name.startswith("_") and not query.startswith("_")):
                 continue
             value = ns[name]
             if value is _ORIGINAL_BINDINGS.get(name) or prelude.is_preloaded(name, value):
                 continue
-            if not (isinstance(value, types.FunctionType) or isinstance(value, type)):
+            if type(value) is not types.FunctionType and not issubclass(type(value), type):
                 continue
             if getattr(value, "__module__", "__main__") != "__main__":
                 continue
-            try:
-                signature = inspect.signature(value, **signature_options)
-                parameters = []
-                for p in signature.parameters.values():
-                    default = p.default
-                    if default is not p.empty and not (
-                        type(default) in (bool, float, type(None)) or type(default) is int and default.bit_length() <= 64
-                    ):
-                        default = Ellipsis
-                    parameters.append(p.replace(annotation=p.empty, default=default))
-                sig = str(signature.replace(parameters=parameters, return_annotation=signature.empty))
-                sig = sig.replace("=Ellipsis", "=...")
-            except (TypeError, ValueError, NameError):
-                sig = "(...)"
+            signature = _format_signature(name, value, default_mode="ellipsis") or f"{name}(...)"
             doc = (inspect.getdoc(value) or "").partition("\n")[0]
-            items.append({"name": name, "signature": f"{name}{sig}", "doc": doc})
+            items.append({"name": name, "signature": signature, "doc": doc})
         return items
 
-    async def size(self, value: Any) -> str:
-        """Async (await): describe a built-in value's type and container size without running user hooks."""
+    async def size(
+        self,
+        value: Any,
+        *,
+        budget: int = DISPLAY_BUDGET_CHARS,
+        details: bool = False,
+    ) -> str | dict[str, Any]:
+        """Async (await): describe type and container length in O(1) without running hooks.
+
+        Pass `details=True` for bounded display character count and budget status
+        (`type`, `length`, `chars`, `over_budget`, `budget`, `status`, `advice`).
+        """
+        if details:
+            return _measure_size(
+                value,
+                budget,
+                list_view=(_SearchList, _SearchList._incomplete),
+                list_types=(_ReadLineList, _NestedList, _VarList, _HelperList),
+                dict_types=(_NestedResult, _ReadLine, _SearchMatch),
+            )
         cls = type(value)
-        type_name = str.__getitem__(type.__dict__["__name__"].__get__(cls), slice(128))
+        type_name = _safe_type_name(value)
         if cls is _SearchList:
             suffix = " (retained items, incomplete search)" if value._incomplete is True else ""
             return f"{type_name}, len={list.__len__(value)}{suffix}"
         if cls is _ReadLineList or cls is _NestedList or cls is _VarList or cls is _HelperList:
             return f"{type_name}, len={list.__len__(value)}"
-        if cls is _NestedResult or cls is _ReadLine or cls is _SearchMatch or cls is _SaveCopyResult:
+        if cls is _NestedResult or cls is _ReadLine or cls is _SearchMatch or cls is _ReadCopyResult or cls is _SaveCopyResult:
             return f"{type_name}, len={dict.__len__(value)}"
         if any(cls is candidate for candidate in _SAFE_SIZED_EXACT):
             return f"{type_name}, len={len(value)}"
         if any(cls is candidate for candidate in _SAFE_SCALAR_EXACT):
-            return f"{type_name}={value!r}"
+            if cls is int and value.bit_length() > 4096:
+                return f"{type_name} (size unknown)"
+            rendered = repr(value)
+            return f"{type_name}={rendered}" if len(rendered) <= 80 else f"{type_name} ({len(rendered)} chars)"
         return type_name
 
     async def restore_binding(self, name: str) -> dict[str, Any]:
@@ -445,7 +367,7 @@ def install_antigravity_surface(
     from rlm import repl as prime
     from python_repl_core.snapshot_names import install_snapshot_names
 
-    install_snapshot_names(dill_impl, legacy_underscore_aliases=False, copy_result_type=_ReadCopyResult)
+    install_snapshot_names(dill_impl, legacy_underscore_aliases=False, copy_session=copy_session)
     ns = sys.modules["__main__"].__dict__
     skills_ns = _SkillsNamespace(on_retry=_report_skill_retry)
     report = skills_ns._register_all(skill_entries)

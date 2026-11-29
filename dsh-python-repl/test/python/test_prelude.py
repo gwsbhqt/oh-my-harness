@@ -76,6 +76,57 @@ class PreludeTest(unittest.TestCase):
         self.assertEqual(counts.get("preloaded"), len(prelude.NAMES))
         self.assertEqual(counts.get("user"), 1)
 
+    def test_describe_and_helpers_support_type_checking_annotations_and_query_filter(self):
+        exec(
+            "from typing import TYPE_CHECKING\n"
+            "if TYPE_CHECKING:\n"
+            "    from collections.abc import Sequence\n"
+            "def seq_total(xs: Sequence[str], /, scale=1, *, big=10**5000) -> int:\n"
+            '    """Count scaled items."""\n'
+            "    return len(xs) * scale\n"
+            "def other_helper():\n"
+            "    return 1\n"
+            "def _private_probe(path):\n"
+            "    return path\n",
+            self.ns,
+        )
+        desc = repl_info.describe("seq_total")
+        self.assertEqual(desc["kind"], "function")
+        self.assertEqual(desc["signature"], "seq_total(xs, /, scale=1, *, big=<int>)")
+        self.assertEqual(desc["doc"], "Count scaled items.")
+        self.assertIn("defined_at", desc)
+
+        all_h = repl_info.helpers()
+        self.assertEqual([item["name"] for item in all_h["items"]], ["other_helper", "seq_total"])
+        self.assertEqual(all_h["items"][1]["signature"], "seq_total(xs, /, scale=1, *, big=<int>)")
+
+        filtered = repl_info.helpers("seq")
+        self.assertEqual([item["name"] for item in filtered["items"]], ["seq_total"])
+        self.assertEqual(filtered["total"], 1)
+        self.assertEqual(set(dict(filtered)), {"items", "total"})
+
+        priv = repl_info.helpers("_private")
+        self.assertEqual([item["name"] for item in priv["items"]], ["_private_probe"])
+
+        miss = repl_info.helpers("missing_fn")
+        self.assertEqual(miss["items"], [])
+        self.assertIn("missing_fn", str(miss))
+
+        exec(
+            "def long_doc_helper(p_" + ", p_".join(str(i) for i in range(30)) + "='x' * 5000):\n"
+            '    """' + ("说明_" * 200) + '"""\n'
+            "    return 1\n",
+            self.ns,
+        )
+        bounded_view = str(repl_info.helpers("long_doc"))
+        self.assertIn("long_doc_helper(", bounded_view)
+        self.assertLess(len(bounded_view), 400)
+        self.assertNotIn("x" * 100, bounded_view)
+        for i in range(22):
+            exec(f"def extra_h_{i:02d}():\n    return {i}\n", self.ns)
+        many_view = str(repl_info.helpers("extra_h_"))
+        self.assertIn("… +2 more; filter with await repl.helpers('name')", many_view)
+
 
 if __name__ == "__main__":
     unittest.main()

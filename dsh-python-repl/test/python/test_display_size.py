@@ -41,7 +41,12 @@ class DisplaySizeTests(unittest.TestCase):
             self.assertIs(result["over_budget"], True)
             self.assertIsNone(result["chars"])
         value = list(range(100))
-        self.assertEqual(repl_info.display_size(value)["chars"], len(repr(value)))
+        sized = repl_info.display_size(value)
+        self.assertEqual(sized["chars"], len(repr(value)))
+        self.assertEqual(sized["length"], 100)
+        self.assertEqual(repl_info.display_size([0] * 200_000)["length"], 200_000)
+        self.assertIsNone(repl_info.display_size(10 ** 5000)["length"])
+        self.assertIsNone(repl_info.display_size((x for x in range(3)))["length"])
 
     def test_unknown_values_never_execute_hooks(self):
         calls = []
@@ -110,7 +115,7 @@ class DisplaySizeTests(unittest.TestCase):
                 self.assertIsNone(repl_info.display_size(value)["chars"])
             self.assertEqual(formatted, [])
             self.assertIs(repl_info.display_size([0] * 200_000)["over_budget"], True)
-            self.assertLess(len(formatted), repl_info.DISPLAY_BUDGET_CHARS)
+            self.assertEqual(formatted, [])
 
     def test_cancellation_and_interrupts_are_not_swallowed(self):
         for error in [asyncio.CancelledError, KeyboardInterrupt, SystemExit]:

@@ -496,6 +496,78 @@ class ToolResultViews(unittest.IsolatedAsyncioTestCase):
         value = {"matches": [{"path": "a.fish", "lineNumber": 3, "line": "set -gx X"}]}
         self.assertIn("a.fish:3: set -gx X", repr(await self.call("grep", value)))
 
+    async def test_preview_of_returned_file_rows(self) -> None:
+        from bootstrap import _Repl
+
+        api = _Repl(None, 1)
+        read_row = {"number": 1, "text": "entry ALPHA"}
+        read_result = await self.call("read", {"path": "sample.txt", "offset": 1, "totalLines": 1, "lines": [read_row]})
+        grep_row = {"path": "sample.txt", "lineNumber": 1, "line": "entry ALPHA"}
+        grep_result = await self.call("grep", {"matches": [grep_row]}, {"pattern": "ALPHA"})
+        for value, expected in ((read_result.lines, [read_row]), (read_result.lines[0], read_row),
+                                (grep_result.matches, [grep_row]), (grep_result.matches[0], grep_row)):
+            shown = await api.preview(value)
+            self.assertEqual(shown["text"], repr(expected))
+            self.assertEqual(shown["reasons"], [])
+            self.assertEqual(shown["upstream_completeness"], "not_checked")
+
+        visited = []
+
+        class CustomRows(type(grep_result.matches)):
+            def __iter__(self):
+                visited.append("iteration")
+                return super().__iter__()
+
+        self.assertEqual((await api.preview(CustomRows([grep_row], False)))["reasons"], ["unsupported_type"])
+        self.assertEqual(visited, [])
+
+    async def test_grep_previews_keep_partial_source_status_when_sliced(self) -> None:
+        from bootstrap import _Repl
+
+        row = {"path": "sample.txt", "lineNumber": 1, "line": "entry ALPHA"}
+        for flag in ({"outputCapped": True}, {"unreadable": [{"path": "other.txt", "error": "unreadable"}]},
+                     {"unreadableIncomplete": True}, {"clippedLines": True}):
+            with self.subTest(flag=flag):
+                source = {"matches": [row], **flag}
+                result = await self.call("grep", source, {"pattern": "ALPHA"})
+                import repl_info
+                api = _Repl(repl_info, 1)
+                for items in (result.matches, result.matches[:1], result.matches[:0]):
+                    size = await api.size(items, details=True)
+                    self.assertEqual(size["length"], len(items))
+                    self.assertIn("incomplete search", size["advice"])
+                    shown = await api.preview(items)
+                    self.assertFalse(shown["truncated"])
+                    self.assertEqual(shown["upstream_completeness"], "incomplete")
+                    self.assertIn("partial source data", repr(shown))
+                self.assertEqual(json.loads(json.dumps(result)), source)
+
+    async def test_grep_excerpt_uses_only_matches_present_in_returned_text(self) -> None:
+        body = "x" * 420 + "NEEDLE" + "y" * 2000
+        marker = " (line truncated)"
+        row = {"path": "fixtures/one sample.txt", "lineNumber": 2, "line": body[:2000] + marker}
+        source = {"matches": [row], "clippedLines": True}
+        for pattern, located in (("NEEDLE", True), ("N.E.DLE", False), ("beyond-prefix", False), ("truncated", False)):
+            with self.subTest(pattern=pattern):
+                result = await self.call("grep", source, {"pattern": pattern})
+                shown = repr(result)
+                self.assertIn("host clipped", shown)
+                self.assertIn("fixtures/one sample.txt:2:", shown)
+                self.assertIn(marker, shown)
+                self.assertEqual("NEEDLE" in shown, located)
+                self.assertEqual("match position unavailable" in shown, not located)
+                self.assertNotIn(" chars)", shown)
+                self.assertEqual(json.loads(json.dumps(result)), source)
+
+        for line in (body, "literal" + marker):
+            source = {"matches": [{**row, "line": line}]}
+            result = await self.call("grep", source, {"pattern": "NEEDLE" if line == body else "truncated"})
+            expected = "NEEDLE" if line == body else line
+            self.assertIn(expected, repr(result))
+            self.assertNotIn("host clipped", repr(result))
+            self.assertNotIn("match position unavailable", repr(result))
+            self.assertEqual(json.loads(json.dumps(result)), source)
+
     async def test_grep_view_shows_requested_scope_without_changing_result(self) -> None:
         value = {"matches": [{"path": ".hidden/a.fish", "lineNumber": 1, "line": "found"}]}
         for requested, expected in (({}, "normal"), ({"scope": "all"}, "all")):

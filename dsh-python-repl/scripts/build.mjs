@@ -1,5 +1,6 @@
 import {cpSync, existsSync, rmSync} from 'node:fs';
-import {join} from 'node:path';
+import {basename, join} from 'node:path';
+import {includeBuildEntry} from '../../tooling/build-manifest.mjs';
 import {buildPlugin} from '../../tooling/build.mjs';
 
 await buildPlugin(import.meta.url, {
@@ -12,7 +13,7 @@ await buildPlugin(import.meta.url, {
         rmSync(bundledCore, {recursive: true, force: true});
         cpSync(sharedCore, bundledCore, {
           recursive: true,
-          filter: (src) => !src.endsWith('__pycache__') && !src.endsWith('.pyc'),
+          filter: (src) => includeBuildEntry(basename(src)),
         });
       }
     },

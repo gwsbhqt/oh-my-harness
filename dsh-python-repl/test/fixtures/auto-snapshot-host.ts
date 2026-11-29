@@ -53,7 +53,12 @@ try {
     const first = await save([...generators.map(name => `${name} = (v for v in ())`), 'counter = 7', 'print("created")'].join('\n'))
     assert.equal(first.status, 'ok')
     assert.equal(first.text, 'created')
-    const sample = { kind: 'skipped', count: 4, names: generators.slice(0, 3) }
+    const sample = {
+      kind: 'skipped',
+      count: 4,
+      names: generators.slice(0, 3),
+      example: { name: 'pending_a', reason: "TypeError: cannot pickle 'generator' object" },
+    }
     const before = await panel()
     assert.deepEqual(before.autoSaveIssue, sample)
     assert.deepEqual(before.snapshot.skipped.map(({ name }) => name).sort(), generators)
@@ -61,9 +66,11 @@ try {
     const next = await save('print("next")')
     const notice = next.text.split('\n').find(line => line.includes('Automatic save skipped'))
     assert.ok(notice && notice.length < 320)
-    assert.match(notice, /4 names.*pending_a.*pending_b.*pending_c/)
-    assert.doesNotMatch(notice, /pending_d/)
+    assert.match(notice, /4 names.*pending_a.*pending_b.*pending_c.*TypeError: cannot pickle 'generator' object/)
+    assert.doesNotMatch(notice, /pending_d|kernel-state\.json/)
     assert.ok((await context()).includes(notice.replace('[dsh-python-repl] ', '')))
+    // Same skipped names & reason stay quiet on subsequent cells.
+    assert.equal((await save('print("quiet")')).text, 'quiet')
     // The sample and count stay the same while an omitted name changes.
     const changed = await save('del pending_d\npending_e = (v for v in ())\nprint("changed")')
     assert.equal(changed.text, 'changed')
@@ -71,6 +78,13 @@ try {
     assert.deepEqual(after.autoSaveIssue, sample)
     assert.deepEqual(after.snapshot.skipped.map(({ name }) => name).sort(), [...generators.slice(0, 3), 'pending_e'])
     assert.match((await save('print("observed")')).text, /Automatic save skipped 4 names/)
+    // When the same variable's skip reason changes, the new reason surfaces without a spurious resume notice.
+    await save("class CustomSkip:\n    def __reduce__(self): raise ValueError('custom-why')\npending_a = CustomSkip()")
+    const reReason = await save('print("reason-updated")')
+    assert.match(reReason.text, /pending_a \(ValueError: custom-why\)/)
+    assert.doesNotMatch(reReason.text, /Automatic saving has resumed/)
+    assert.match(await context(), /pending_a \(ValueError: custom-why\)/)
+    assert.equal((await save('print("still-quiet")')).text, 'still-quiet')
     assert.equal((await save('del pending_a, pending_b, pending_c, pending_e\nprint("cleared")')).text, 'cleared')
     assert.equal((await panel()).autoSaveIssue, undefined)
     assert.doesNotMatch(await context(), /Automatic save skipped|Automatic saving has resumed/)

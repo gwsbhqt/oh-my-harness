@@ -180,6 +180,57 @@ tracked.__annotate__ = custom
             with self.subTest(codec=codec.__name__), self.assertRaises(TypeError):
                 codec.loads(codec.dumps(good))
 
+    def test_plain_legacy_copy_needs_exact_dependencies_and_a_distinct_live_reference(self):
+        ns = {"__name__": "__main__"}
+        exec("basket = [1, 2]\nrate = 10007\ndef count(): return len(basket)\ndef price(): return rate", ns)
+        copied = {"__name__": "__main__", "basket": [1, 2, 3], "rate": 10001}
+        exec("def count(): return len(basket)\ndef price(): return rate", copied)
+        ns["old"] = {"values": {"count": copied["count"], "basket": copied["basket"]}, "failed": [], "skipped": []}
+        ns["copy_alias"] = copied["count"]
+        ns["only_function"] = copied["price"]
+        ns["ordinary"] = {"values": {"basket": list(ns["basket"]), "count": ns["count"], "price": ns["price"]},
+                          "failed": [], "skipped": []}
+        # Compile the same definitions in a separate globals dict, just as the old copy reader did.
+        copied["price"].__code__ = ns["price"].__code__
+        saved = repl._snapshot_state(ns, self.path, self.manifest, 64 << 20, 16 << 20, False)
+        self.assertFalse(saved["skipped"])
+        fresh = {}
+        result = repl._restore_state(fresh, self.path)
+        self.assertFalse(result["failed"])
+        self.assertIs(fresh["old"]["values"]["count"], fresh["copy_alias"])
+        self.assertIs(fresh["copy_alias"].__globals__["basket"], fresh["old"]["values"]["basket"])
+        self.assertEqual((fresh["copy_alias"](), fresh["count"]()), (3, 2))
+        for name in ("count", "price"):
+            self.assertIs(fresh["ordinary"]["values"][name], fresh[name])
+            self.assertIs(fresh[name].__globals__, fresh)
+        self.assertIsNot(fresh["ordinary"]["values"]["basket"], fresh["basket"])
+        warning = result["copy_scope_warning"]
+        self.assertIn("only_function", warning)
+        self.assertNotIn("ordinary", warning)
+        self.assertNotIn("read_copy", warning)  # This fixture has no completed on-disk copies.
+        self.assertEqual(fresh["only_function"](), 10007)
+
+    def test_rebound_function_in_shared_container_remains_the_same_dictionary_key(self):
+        ns = {"__name__": "__main__"}
+        exec("rows = [1, 2]\ndef total(): return len(rows)\ndef read_box(): return box", ns)
+        total = ns["total"]
+        twin = types.FunctionType(total.__code__, ns, total.__name__)
+        ns["box"] = {"values": {"total": total}, "rows": list(ns["rows"])}
+        ns["lookup"] = {total: "original", twin: "distinct"}
+        ns["twin"] = twin
+        _, fresh = self.roundtrip(ns)
+        original = fresh["total"]
+        from_box = fresh["box"]["values"]["total"]
+        self.assertIs(fresh["read_box"](), fresh["box"])
+        self.assertIs(from_box, original)
+        original.note = "updated"
+        self.assertEqual(from_box.note, "updated")
+        self.assertEqual(fresh["lookup"][from_box], "original")
+        self.assertIsNot(fresh["twin"], original)
+        self.assertEqual(fresh["lookup"][fresh["twin"]], "distinct")
+        self.assertEqual(fresh["box"]["rows"], fresh["rows"])
+        self.assertIsNot(fresh["box"]["rows"], fresh["rows"])
+
     def test_legacy_error_with_a_closed_file_keeps_the_host_file_guard(self):
         target = Path(self.dir, "preserve.txt")
         with target.open("w", encoding="utf-8") as handle:

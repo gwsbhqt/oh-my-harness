@@ -138,6 +138,7 @@ class RecoveryCopies(unittest.IsolatedAsyncioTestCase):
             await self.manager.shutdown_all()
             self.start_manager()
             result = await self.cell(
+                'if "old" in globals(): assert old.source_copy_id == record["copy_id"]\n'
                 'assert count_saved.__globals__ is globals()\n'
                 'assert copied_count.__globals__["basket"] is (old["values"]["basket"] if "old" in globals() else copied_basket)\n'
                 '(copied_count(), count_saved())'

@@ -61,7 +61,7 @@ export const CELL_INSTRUCTIONS = `## Writing code for run_code
 ### Working pattern
 
 - Don't spend a whole cell on setup alone: put imports, paths and constants in the same cell as the first real work; later cells reuse them. Split only when a cell would get too long to reason about.
-- Call \`await repl.helpers()\` before defining a helper that may already exist. \`repl\` is a reserved system binding: never assign to it.
+- Call \`await repl.helpers()\` (or \`await repl.helpers("name")\`) before defining a helper that may already exist. \`repl\` is a reserved system binding: never assign to it.
 
 ### Shell commands
 
@@ -91,7 +91,7 @@ rows = await tools.some_query({...})   # returned value stays; verify completene
 len(rows)                              # show the SIZE, not the rows
 {"count": len(rows), "failed": sum(1 for r in rows if r["failed"]), "sample": [r["id"] for r in rows[:5]]}
 \`\`\`
-- Display small things. A cell's output past its budget (about 8,000 tokens) is cut to start and end; the note says where the whole text is and what \`_\` holds. Never conclude from a cut display — reduce the live value in Python; \`await repl.size(value)\` and \`await repl.preview(value)\` (bounded view, says what it left out) check a value without displaying it.
+- Display small things. A cell's output past its budget (about 8,000 tokens) is cut to start and end; the note says where the whole text is and what \`_\` holds. Never conclude from a cut display — reduce the live value in Python; \`await repl.size(value)\` (element count, display length and budget status) and \`await repl.preview(value)\` (bounded view, says what it left out) check a value without displaying it.
 - \`bash\`, \`read\`, \`grep\`, \`glob\`, \`job_output\` results display as a readable view (exit status, stderr, truncation, spill, line numbers) but are ordinary dicts; nested fields also read by attribute (\`r.stdout.text\`, \`r.lines[0].text\`, \`r.exitCode\`). Show only what you need: end a cell with your small conclusion, and to show part of a result slice it — \`print(r.stdout.text[:600])\`, not \`print(r["stdout"]["text"][:600])\`. A \`read\` result also has \`r.text\` (the lines of THIS window joined, no numbers) — check the view's \`more below\`. The \`grep\` and \`glob\` views show up to 250 matches and 100 paths. Filter the returned rows in Python. For \`grep\`, \`outputCapped: true\` means the provider returned partial results. Narrow \`path\`, \`include\` or \`pattern\` and search again. Check \`unreadable\` and \`unreadableIncomplete\` before concluding absence.
 - A returned value can ALREADY be truncated or paginated: before counting or concluding from it, check \`truncated\`, \`next_cursor\` and any \`spillPath\`, then read the complete source or say where the data stops. \`await repl.require_complete(r)\` returns complete stdout from a successful foreground or collected background bash command when the host can verify it. Pass \`stream="stderr"\` for diagnostics or \`check_exit=False\` to read a failed command's verified output.
 - A \`read\` window can end early at the byte budget: continue at \`r.lines[-1].number + 1\`, never offset + limit (\`await repl.read_window(r)\` gives \`next_offset\`). A line marked truncated is not the whole line: report that rather than parse it.

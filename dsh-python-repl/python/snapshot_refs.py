@@ -12,6 +12,7 @@ attributes set on a module by hand are not kept.
 from __future__ import annotations
 
 import importlib
+import os
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -90,6 +91,7 @@ def install(*, legacy_underscore_aliases: bool = True) -> bool:
 
     dill_impl.Pickler.dispatch[ModuleType] = save_module
     _install_skills_namespace(dill_impl)
-    install_snapshot_names(dill_impl, legacy_underscore_aliases=legacy_underscore_aliases)
+    install_snapshot_names(dill_impl, legacy_underscore_aliases=legacy_underscore_aliases,
+                           copy_session=os.environ.get("DSH_PYTHON_REPL_STATE_DIR"))
     _installed = True
     return True

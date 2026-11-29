@@ -344,7 +344,7 @@ class KernelPreludeTests(unittest.IsolatedAsyncioTestCase):
             cwd=self.workspace,
         )
         self.assertEqual(setup["status"], "ok", setup)
-        self.assertIn("sync vars(query='') preview(value); await helpers(query='') size(value)", setup["result"])
+        self.assertIn("sync vars(query=''); sync/await preview(value); await helpers(query='') size(value, details=False)", setup["result"])
         self.assertIn("+18 more; filter with repl.vars('name')", setup["result"])
         self.assertNotIn("item_34", setup["result"])
         self.assertNotIn("XXXX", setup["result"])
@@ -413,3 +413,51 @@ class KernelPreludeTests(unittest.IsolatedAsyncioTestCase):
             check_many["result"],
             "(True, 25, 207, True, 1, True, True, [0, 1], '_VarList, len=25', False)",
         )
+
+    async def test_cross_end_await_preview_and_safe_size_contracts(self) -> None:
+        manager = self.new_manager()
+        res = await manager.run_code(
+            "gen = (x for x in ['首项', '次项'])\n"
+            "def long_txt_fn(s='字' * 10000): return s\n"
+            "p_sync = repl.preview(['春', '夏'])\n"
+            "p_async = await repl.preview(['春', '夏'])\n"
+            "p_gen = await repl.preview(gen)\n"
+            "p_cjk = await repl.preview('汉' * 3000)\n"
+            "huge_int = 10 ** 5000\n"
+            "calls = []\n"
+            "class HostileMeta(type):\n"
+            "    def __hash__(cls): calls.append('mhash'); raise AssertionError()\n"
+            "    def __eq__(cls, o): calls.append('meq'); raise AssertionError()\n"
+            "class Hostile(metaclass=HostileMeta):\n"
+            "    def __repr__(self): calls.append('repr'); return 'H'\n"
+            "    def __len__(self): calls.append('len'); return 99\n"
+            "h = Hostile()\n"
+            "s_list = await repl.size([1, 2, 3])\n"
+            "s_list_info = await repl.size([1, 2, 3], details=True)\n"
+            "s_huge = await repl.size(huge_int)\n"
+            "s_huge_info = await repl.size(huge_int, details=True)\n"
+            "s_over = await repl.size([0] * 200_000)\n"
+            "s_over_info = await repl.size([0] * 200_000, details=True)\n"
+            "s_gen = await repl.size(gen)\n"
+            "s_hostile = await repl.size(h)\n"
+            "s_wrapped = await repl.size([h])\n"
+            "s_wrapped_info = await repl.size([h], details=True)\n"
+            "h_long = (await repl.helpers('long_txt_fn'))[0]['signature']\n"
+            "(p_sync == p_async, set(p_async.keys()) == {'text', 'truncated', 'unsupported', 'reasons', 'type', 'budget', 'scope', 'upstream_completeness', 'note'}, "
+            "p_gen['unsupported'], p_cjk['truncated'], 'bytes_limit' in p_cjk['reasons'], next(gen), "
+            "calls, type(s_list) is str, s_list, "
+            "s_list_info == {'type': 'list', 'length': 3, 'chars': 9, 'over_budget': False, 'budget': 50000, 'status': 'exact', 'advice': s_list_info['advice']}, "
+            "s_huge, s_huge_info['status'], s_huge_info['length'], s_huge_info['chars'], "
+            "s_over, s_over_info['length'], s_over_info['over_budget'], s_over_info['status'], "
+            "s_gen, s_hostile, s_wrapped, s_wrapped_info['length'], s_wrapped_info['status'], h_long, next(gen))",
+            cwd=self.workspace,
+        )
+        self.assertEqual(res["status"], "ok", res)
+        expected = (
+            "(True, True, True, True, True, '首项', [], "
+            "True, 'list, len=3', True, "
+            "'int (size unknown)', 'unknown', None, None, "
+            "'list, len=200000', 200000, True, 'over_budget', "
+            "'generator', 'Hostile', 'list, len=1', 1, 'unknown', 'long_txt_fn(s=...)', '次项')"
+        )
+        self.assertEqual(res["result"], expected)

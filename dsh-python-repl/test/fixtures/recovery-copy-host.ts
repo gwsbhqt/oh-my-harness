@@ -138,6 +138,19 @@ for invalid in ['../file.dill', '/', '', 'A' * 32]:
     except ValueError:
         continue
     raise AssertionError(invalid)`)
+    if (phase === 'repaired') {
+      const preview = await cell(`class CopyDisplayTrap:
+    def __repr__(self): raise AssertionError('display rendered stored data')
+probe = CopyDisplayTrap()
+record = await repl.save_copy('probe', 'absent_fixture_name')
+assert record['saved'] == ['probe'] and callable(record.values)
+found = await repl.read_copy(record['copy_id'])
+assert type(found['values']['probe']).__name__ == 'CopyDisplayTrap'
+assert callable(found.values) and found.skipped[0]['name'] == 'absent_fixture_name'
+found`)
+      assert.match(preview, /read_copy · 1 values · 0 failed · 1 skipped/)
+      assert.match(preview, /absent_fixture_name/)
+    }
     console.log(JSON.stringify({ phase, protection: (await runtime.panelState(key)).snapshotProtected }))
   }
 } finally {

@@ -17,19 +17,25 @@ good intentions:
 
 from __future__ import annotations
 
+from pathlib import Path
 import sys
 import types
 from typing import Any
 
 import prelude as _prelude
 
-#: Types whose len()/repr() are C-level and cannot run user code.
-#:
-#: Matched by EXACT type, never isinstance: a subclass can override __len__ or
-#: __repr__, so `isinstance(x, list)` would happily execute user code during a
-#: supposedly read-only listing.
-_SAFE_SIZED_EXACT = frozenset({str, bytes, bytearray, list, tuple, dict, set, frozenset})
-_SAFE_SCALAR_EXACT = frozenset({int, float, complex, bool, type(None)})
+_CORE_SRC = Path(__file__).resolve().parents[2] / "python-repl-core" / "src"
+if _CORE_SRC.is_dir() and str(_CORE_SRC) not in sys.path:
+    sys.path.insert(0, str(_CORE_SRC))
+
+from python_repl_core.introspect import (  # noqa: E402
+    DISPLAY_BUDGET_CHARS,
+    SAFE_SCALAR_EXACT as _SAFE_SCALAR_EXACT,
+    SAFE_SIZED_EXACT as _SAFE_SIZED_EXACT,
+    format_signature as _format_signature,
+    measure_size as _measure_size,
+    safe_type_name as _safe_type_name,
+)
 
 
 def _actual_instance(value: Any, *classes: type) -> bool:
@@ -90,10 +96,12 @@ def _summary(value: Any) -> str:
     must yield just its type name, not a length obtained by calling it.
     """
     cls = type(value)
-    type_name = str.__getitem__(type.__dict__["__name__"].__get__(cls), slice(128))
+    type_name = _safe_type_name(value)
     if any(cls is candidate for candidate in _SAFE_SIZED_EXACT):
         return f"{type_name}, len={len(value)}"
     if any(cls is candidate for candidate in _SAFE_SCALAR_EXACT):
+        if cls is int and value.bit_length() > 4096:
+            return type_name
         return f"{type_name}={value!r}"
     # Anything else — including a subclass of a builtin — gets its type only.
     return type_name
@@ -242,34 +250,13 @@ def describe(name: str) -> dict[str, Any]:
         if methods:
             record["methods"] = methods
     elif type(value) in (types.FunctionType, types.MethodType):
-        try:
-            import inspect
+        import inspect
 
-            # Render parameters WITHOUT repr()-ing default values: a default
-            # object's __repr__ is user code, and str(Signature) calls it.
-            signature = inspect.signature(value)
-            rendered = []
-            for param_name, param in signature.parameters.items():
-                prefix = ""
-                if param.kind is inspect.Parameter.VAR_POSITIONAL:
-                    prefix = "*"
-                elif param.kind is inspect.Parameter.VAR_KEYWORD:
-                    prefix = "**"
-                if param.default is inspect.Parameter.empty:
-                    rendered.append(f"{prefix}{param_name}")
-                else:
-                    default = param.default
-                    shown = (
-                        repr(default) if type(default) in _SAFE_SCALAR_EXACT else f"<{type(default).__name__}>"
-                    )
-                    rendered.append(f"{prefix}{param_name}={shown}")
-            record["signature"] = f"{name}({', '.join(rendered)})"
-            record["doc"] = (inspect.getdoc(value) or "").split("\n\n")[0] or None
-            code = getattr(value, "__code__", None)
-            if code is not None:
-                record["defined_at"] = f"{code.co_filename}:{code.co_firstlineno}"
-        except (TypeError, ValueError):
-            record["signature"] = None
+        record["signature"] = _format_signature(name, value, default_mode="type")
+        record["doc"] = (inspect.getdoc(value) or "").split("\n\n")[0] or None
+        code = getattr(value, "__code__", None)
+        if code is not None:
+            record["defined_at"] = f"{code.co_filename}:{code.co_firstlineno}"
     if name in _bridge_names():
         originals = _installed_originals()
         record["shadowed"] = name in originals and value is not originals[name]
@@ -288,29 +275,54 @@ def describe(name: str) -> dict[str, Any]:
 class _HelperView(dict):
     """`repl.helpers()` result: an ordinary dict that displays as a short list."""
 
+    _MAX_ITEMS = 20
+    _MAX_LINE_CHARS = 240
+
+    def __init__(self, *, items: list[dict[str, Any]], total: int, _query: str = "") -> None:
+        super().__init__(items=items, total=total)
+        self._query = _query
+
     def __repr__(self) -> str:
         items = self["items"]
         if not items:
+            if self._query:
+                return f"── helpers · 0 matching {self._query!r} (view of a dict) ──"
             return "── helpers · none yet — define a function the second time you write the same code ──"
         lines = [f"── helpers · {len(items)} (view of a dict) ──"]
-        for item in items:
-            doc = item["doc"] or "(no docstring — add one line saying what it returns)"
-            lines.append(f"{item['signature'] or item['name']}  — {doc}")
+        for item in items[: self._MAX_ITEMS]:
+            doc = " ".join((item["doc"] or "(no docstring — add one line saying what it returns)").splitlines())
+            line = f"{item['signature'] or item['name']}  — {doc}"
+            lines.append(line if len(line) <= self._MAX_LINE_CHARS else line[: self._MAX_LINE_CHARS - 1] + "…")
+        if len(items) > self._MAX_ITEMS:
+            lines.append(f"… +{len(items) - self._MAX_ITEMS} more; filter with await repl.helpers('name')")
         return "\n".join(lines)
 
     __str__ = __repr__
 
 
-def helpers() -> dict[str, Any]:
+def helpers(query: str = "") -> dict[str, Any]:
     """The user's own top-level functions and classes, for finding what to reuse.
 
-    Signatures are rendered by `describe`, which never repr()s default values.
+    Pass `query` to filter by name (case-insensitive substring; start with `_`
+    to include private helpers). Signatures are rendered by `describe`, which
+    never repr()s default values or evaluates deferred Python 3.14 annotations.
     """
+    if query is None:
+        query = ""
+    elif type(query) is not str:
+        raise TypeError("query must be a string")
+    include_private = query.startswith("_")
+    needle = query.lower()
     ns = _user_namespace()
     items = []
     for name in sorted(ns):
+        if name.startswith("__") or needle not in name.lower():
+            continue
         value = ns[name]
-        if _origin(name, value) != "user" or _kind(value) not in ("function", "class"):
+        origin = _origin(name, value)
+        if origin != "user" and not (include_private and origin == "internal"):
+            continue
+        if _kind(value) not in ("function", "class"):
             continue
         record = describe(name)
         doc = record.get("doc")
@@ -319,7 +331,7 @@ def helpers() -> dict[str, Any]:
 
             doc = (inspect.getdoc(value) or "").split("\n\n")[0] or None
         items.append({"name": name, "kind": record["kind"], "signature": record.get("signature"), "doc": doc})
-    return _HelperView(items=items, total=len(items))
+    return _HelperView(items=items, total=len(items), _query=query)
 
 
 def shadowed_bindings(originals: dict | None = None) -> list[str]:
@@ -382,107 +394,17 @@ def restore_binding(name: str, originals: dict[str, Any]) -> dict[str, Any]:
     return {"name": name, "restored": True, "before": before, "after": _summary(ns[name])}
 
 
-#: Conservative default sizing/work budget, not a guarantee about the host's
-#: display threshold or its rich-formatting behavior.
-DISPLAY_BUDGET_CHARS = 50_000
-
-
 def display_size(value: Any, budget: int = DISPLAY_BUDGET_CHARS) -> dict[str, Any]:
-    """Bounded sizing of builtin repr text, not a prediction of rich display.
+    """Bounded sizing of builtin repr text and container length, not a prediction of rich display.
 
-    Only exact builtin values are inspected; custom hooks are never called.
-    `chars` is exact for status="exact", otherwise None. `over_budget` is
-    None for status="unknown": unsupported values, cycles/deep nesting or
-    the fixed work limit must not be mistaken for a value that fits.
+    Delegates to shared `python_repl_core.introspect.measure_size`. Only exact
+    builtin values are inspected; custom hooks are never called.
     """
-    if type(budget) is not int:
-        raise TypeError("budget must be an exact int")
-    if budget < 0:
-        raise ValueError("budget must be non-negative")
-    limit = budget
-    # Invoke the builtin descriptor directly, bypassing metaclass properties
-    # and __getattribute__. Never hash/compare an untrusted class, either.
-    type_name = type.__dict__["__name__"].__get__(type(value))
-    chars = 0
-    nodes = 0
+    from dsh_kernel import _GrepMatches, _NestedList, _NestedResult
 
-    class UnknownSize(Exception):
-        pass
-
-    class OverBudget(Exception):
-        pass
-
-    def add(count: int) -> None:
-        nonlocal chars
-        chars += count
-        if chars > limit:
-            raise OverBudget
-        if chars > DISPLAY_BUDGET_CHARS:
-            raise UnknownSize
-
-    def count(item: Any, ancestors: tuple[int, ...] = ()) -> None:
-        nonlocal nodes
-        nodes += 1
-        if nodes > DISPLAY_BUDGET_CHARS or len(ancestors) > 64:
-            raise UnknownSize
-        cls = type(item)
-        if any(cls is t for t in (str, bytes, bytearray)):
-            # repr never shortens these values. Check before formatting, and
-            # cap the input even when the caller requests an enormous budget.
-            if len(item) > limit - chars:
-                raise OverBudget
-            if len(item) > DISPLAY_BUDGET_CHARS:
-                raise UnknownSize
-            add(len(repr(item)))
-        elif any(cls is t for t in (int, float, complex, bool, type(None))):
-            # Decimal conversion of arbitrarily large ints is not bounded.
-            if cls is int and item.bit_length() > 4096:
-                raise UnknownSize
-            add(len(repr(item)))
-        elif any(cls is t for t in (list, tuple, dict, set, frozenset)):
-            if id(item) in ancestors:
-                raise UnknownSize
-            ancestors = (*ancestors, id(item))
-            size = len(item)
-            if cls is set and not size:
-                add(5)  # set()
-            elif cls is frozenset:
-                add(13 if size else 11)  # frozenset({...}) / frozenset()
-            else:
-                add(3 if cls is tuple and size == 1 else 2)
-            for index, child in enumerate(item.items() if cls is dict else item):
-                if index:
-                    add(2)  # comma and space
-                if cls is dict:
-                    count(child[0], ancestors)
-                    add(2)  # colon and space
-                    count(child[1], ancestors)
-                else:
-                    count(child, ancestors)
-        else:
-            raise UnknownSize
-
-    status = "exact"
-    over_budget: bool | None = False
-    advice = "builtin repr fits the budget; rich display may differ"
-    try:
-        count(value)
-    except OverBudget:
-        status, over_budget = "over_budget", True
-        advice = (
-            "larger than the display budget — do NOT end a cell with it. "
-            "Show len()/a count, a few sample items, or a computed conclusion."
-        )
-    except (UnknownSize, ValueError, RuntimeError):
-        # Includes integer conversion limits and concurrent container mutation,
-        # but deliberately never catches cancellation/KeyboardInterrupt.
-        status, over_budget = "unknown", None
-        advice = "cannot determine within safe sizing limits; show a computed summary instead"
-    return {
-        "chars": chars if status == "exact" else None,
-        "over_budget": over_budget,
-        "budget": limit,
-        "type": type_name,
-        "advice": advice,
-        "status": status,
-    }
+    return _measure_size(
+        value, budget,
+        list_view=(_GrepMatches, _GrepMatches._incomplete),
+        list_types=(_NestedList,), dict_types=(_NestedResult,),
+        _repr=globals().get("repr", repr),
+    )

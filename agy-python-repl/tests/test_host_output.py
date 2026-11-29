@@ -246,7 +246,7 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.cell(client, "next_value = 3"))[1], "")
 
     async def test_normal_restore_shows_count_and_sample_even_after_the_report_spills(self) -> None:
-        for count in (4, 450):
+        for count in (4, 521):
             with self.subTest(count=count):
                 async with self.server() as (_, client):
                     await self.cell(client, f"globals().update({{f'sample_{{i:03}}': i for i in range({count})}})")
@@ -258,13 +258,52 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn(f"Restored variables: {count} (sample_000, sample_001, sample_002, …).", text)
                     self.assertTrue(text.endswith("0"))
                     self.assertNotIn("Output truncated.", text)
-                    if cell.get("details_truncated"):
-                        self.assertIn("Diagnostics truncated.", text)
-                        self.assertFalse(cell["output_truncated"])
-                        details, = (Path(file) for file in cell["overflow_files"] if file.endswith(".json"))
-                        report = json.loads(details.read_text(encoding="utf-8"))["restored"]
-                    self.assertEqual(len(report["restored_names"]), count)
+                    self.assertFalse(cell.get("details_truncated", False))
+                    self.assertNotIn("Diagnostics truncated.", text)
+                    self.assertNotIn("overflow_files", cell)
+                    if count == 4:
+                        self.assertEqual(len(report["restored_names"]), count)
+                    else:
+                        self.assertEqual(report["restored_count"], count)
+                        self.assertEqual(report["restored_sample"], ["sample_000", "sample_001", "sample_002"])
+                        vars_state, _ = await self.tool(client, "kernel_state", action="vars")
+                        self.assertEqual(len(vars_state["names"]), count)
                     self.assertNotIn(report["snapshot_path"], text)
+
+    async def test_restore_with_real_diagnostics_keeps_full_details_when_spilling(self) -> None:
+        from agy_python_repl.manager import _output_receipt
+        from python_repl_core.kernel_client import CellResult
+
+        names = [f"v_{i:03d}" for i in range(521)]
+        for extra in (
+            {"failed": [{"name": "bad", "reason": "boom"}]},
+            {"skipped": [{"name": "gen", "reason": "generator"}]},
+            {"legacy_name_warning": "flat snapshot opened"},
+            {"copy_scope_warning": "verify the saved inputs"},
+            {"saved_names": names[:-1] + ["different_name"]},
+            {"restored": False, "status": "partial", "reason": "missing import"},
+        ):
+            base = {
+                "status": "ok",
+                "restored": {
+                    "restored": True,
+                    "status": "ok",
+                    "restored_names": names,
+                    "saved_names": names,
+                    "failed": [],
+                    "skipped": [],
+                    **extra,
+                },
+            }
+            res = CellResult(cell_id="c1", status="ok", stdout=None, stderr=None, result="0", error=None, displays=[])
+            with tempfile.TemporaryDirectory() as td:
+                out = _output_receipt(base, res, Path(td), 24_000)
+                self.assertTrue(out.get("details_truncated"), extra)
+                details_path, = out["overflow_files"]
+                saved_diag = json.loads(Path(details_path).read_text(encoding="utf-8"))["restored"]
+                self.assertEqual(saved_diag["restored_names"], names)
+                for key, val in extra.items():
+                    self.assertEqual(saved_diag[key], val)
 
     async def test_service_reload_shows_shadowed_bindings_after_guidance_was_delivered(self) -> None:
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))

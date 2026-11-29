@@ -679,7 +679,7 @@ export function KernelPanel({ sessionId }: KernelPanelProps) {
     {state?.autoSaveIssue && !state.snapshotProtected && <div className="kb-notice" data-tone="warn" role="status">
       {state.autoSaveIssue.kind === 'failed'
         ? <>最近一次自动保存失败，本次改动尚未确认写入磁盘。{state.autoSaveIssue.reason}</>
-        : <>最近一次自动保存未把 {state.autoSaveIssue.count} 个名字写入快照（{state.autoSaveIssue.names.join('、')}{state.autoSaveIssue.count > state.autoSaveIssue.names.length ? ' 等' : ''}）。</>}
+        : <>最近一次自动保存未把 {state.autoSaveIssue.count} 个名字写入快照（{state.autoSaveIssue.names.join('、')}{state.autoSaveIssue.count > state.autoSaveIssue.names.length ? ' 等' : ''}）{state.autoSaveIssue.example ? `：${state.autoSaveIssue.example.name}（${state.autoSaveIssue.example.reason}）` : state.autoSaveIssue.manifestPath ? `，清单：${state.autoSaveIssue.manifestPath}` : ''}。</>}
     </div>}
     <section className="kb-metrics" aria-label="内核概况">
       <div className="kb-metric"><div className="kb-metric-label">名字</div><div className="kb-metric-value">{state?.total ?? '—'}<small>个</small></div>
