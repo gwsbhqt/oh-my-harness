@@ -18,6 +18,16 @@
 
 本项目独立维护，主要支持 macOS。两个宿主分别安装各自的插件。[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Antigravity 工作台](agy-python-repl/README.md)
 
+## Python REPL 每次迭代表现如何？
+
+用发布故障复盘、跨仓插件升级和账单对账共 48 轮工作，对照 DSH 与 AGY 各自的标准模式。每个受测提交保留逐轮答案、工具调用、模型用量和实际交付成绩。两端各有自己的固定基准。
+
+首轮正式成绩按完整交付判分。DSH 标准 2/48、REPL 0/48。AGY 标准与锁定版本 REPL 均为 48/48。当前只有一个种子，各项用量和时间按宿主分别记录。
+
+[![DSH 与 AGY 两种模式在三项长程工作的逐轮成绩](benchmarks/python-repl/results/round-001/scores.png)](benchmarks/python-repl/results/round-001/README.md)
+
+[测评记录与原始会话](benchmarks/python-repl/results/README.md) · [迭代记录](benchmarks/python-repl/iterations/README.md) · [题本和评分程序](benchmarks/python-repl/README.md)
+
 <a id="由哪几块组成"></a>
 
 ## 从哪开始

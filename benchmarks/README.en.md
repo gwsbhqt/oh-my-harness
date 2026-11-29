@@ -2,6 +2,8 @@
 
 # Reproducible text-volume measurements
 
+For the 48-turn DSH and AGY evaluation, see the [task book and graders](python-repl/README.md), [measurements and session transcripts](python-repl/results/README.md), and [iteration history](python-repl/iterations/README.md).
+
 These measurements use only fictional data and local code. They make no model, API (application programming interface), browser, or network requests. They measure the amount of text returned to a conversation and the current compaction appendix implementation. They do not measure answer quality, latency, provider billing, cache hits, or a live DSH session.
 
 ## Run both measurements

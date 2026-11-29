@@ -18,6 +18,16 @@ Keep intermediate Python results in DeepSeek Harness or the Antigravity desktop 
 
 This independently maintained project primarily supports macOS. Each host has its own plugin. [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Antigravity workbench](agy-python-repl/README.md)
 
+## How does each Python REPL revision perform?
+
+Follow 48 turns of incident analysis, a multi-repository upgrade, and billing reconciliation. Each host has its own fixed standard-mode baseline. The run record pairs each measured revision with its answers, tool actions, reported usage, and graded deliveries.
+
+In the first run, DSH scored 2/48 in standard mode and 0/48 with the REPL. AGY scored 48/48 in both standard mode and the pinned REPL. These are complete-delivery scores from one seed. Time and usage are reported separately for each host.
+
+[![Per-turn results for all three workflows in each DSH and AGY mode](benchmarks/python-repl/results/round-001/scores.png)](benchmarks/python-repl/results/round-001/README.md)
+
+[Measurements and session transcripts](benchmarks/python-repl/results/README.md) · [Iteration history](benchmarks/python-repl/iterations/README.md) · [Task book and graders](benchmarks/python-repl/README.md)
+
 <a id="components"></a>
 
 ## Where to start

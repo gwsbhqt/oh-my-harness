@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, chmod, rm } from 'node:fs/promises
 import { tmpdir } from 'node:os'
 import { serveBenchmarkLogs } from '../scripts/benchmark-reuse.ts'
 import { join } from 'node:path'
-import { makeTask, parseRunEvents, gradeTask, taskById, taskIds, summarizeRuns, runBenchmark, type BenchRun } from '../scripts/benchmark.ts'
+import { makeTask, parseRunEvents, gradeTask, taskById, taskIds, summarizeRuns, runBenchmark, stageBenchmarkRuntime, type BenchRun } from '../scripts/benchmark.ts'
 
 const lines = (events: unknown[]) => events.map(event => JSON.stringify(event)).join('\n')
 const ended = [{ type: 'status', phase: 'turn_end', reason: { kind: 'completed' } }, { type: 'final', text: '完成' }]
@@ -120,6 +120,30 @@ it('benchmark grades the produced file and preserves input integrity' , async ()
     await writeFile(join(work, 'records/part-1.csv'), 'changed')
     assert.equal((await gradeTask(task, work)).passed, false)
   } finally { await rm(work, { recursive: true, force: true }) }
+})
+
+it('stages and fingerprints the shared Python package without requiring it from older releases', async () => {
+  const temp = await mkdtemp(join(tmpdir(), 'repl-bench-runtime-'))
+  try {
+    const source = join(temp, 'plugin')
+    for (const part of ['lib', 'python', 'vendor', 'node_modules']) await mkdir(join(source, part), { recursive: true })
+    await writeFile(join(source, 'package.json'), '{}')
+    await writeFile(join(source, 'lib/index.js'), 'export {}')
+    await stageBenchmarkRuntime(source, join(temp, 'legacy'))
+    await writeFile(join(source, 'package.json'), JSON.stringify({ files: ['lib/python_repl_core/**/*.py'] }))
+    await assert.rejects(stageBenchmarkRuntime(source, join(temp, 'incomplete')), /python_repl_core/)
+    const core = 'lib/python_repl_core'
+    await mkdir(join(source, core))
+    await writeFile(join(source, core, '__init__.py'), '')
+    const moduleName = join(core, 'preview.py')
+    await writeFile(join(source, moduleName), 'value = 42\n')
+    const first = await stageBenchmarkRuntime(source, join(temp, 'candidate'))
+    assert.equal(await readFile(join(temp, 'candidate', moduleName), 'utf8'), 'value = 42\n')
+    await writeFile(join(source, moduleName), 'value = 43\n')
+    const second = await stageBenchmarkRuntime(source, join(temp, 'changed'))
+    assert.notEqual(first, second)
+    assert.equal(await readFile(join(temp, 'candidate', moduleName), 'utf8'), 'value = 42\n')
+  } finally { await rm(temp, { recursive: true, force: true }) }
 })
 
 it('benchmark runs the real write boundary and grades a produced artifact without a model', { skip: process.platform !== 'darwin' }, async () => {

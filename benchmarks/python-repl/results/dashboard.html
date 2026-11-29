@@ -1,0 +1,920 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+ <head>
+  <meta charset="utf-8"/>
+  <meta content="width=device-width,initial-scale=1" name="viewport"/>
+  <meta content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'" http-equiv="Content-Security-Policy"/>
+  <title>
+   Python REPL 长程测评
+  </title>
+  <style>
+   :root {
+  color-scheme:light;
+  --ink:#182d35;
+  --muted:#52666d;
+  --line:#d6dfdf;
+  --paper:#fff;
+  --bg:#f4f7f6;
+  --green:#0b6157;
+  --pale:#e2f0eb;
+  --orange:#983c24;
+  --orange-bg:#f9e7df;
+  --mono:ui-monospace,"SFMono-Regular",Consolas,monospace;
+  font-family:"Inter","PingFang SC","Microsoft YaHei",sans-serif;
+  color:var(--ink);
+  background:var(--bg);
+  font-synthesis:none;
+}
+* {
+  box-sizing:border-box;
+}
+body {
+  margin:0;
+  line-height:1.55;
+}
+main,.mast-inner {
+  width:min(1180px,calc(100% - 64px));
+  margin:auto;
+}
+.mast {
+  background:#143039;
+  color:#fff;
+  border-bottom:4px solid #65b99a;
+}
+.mast-inner {
+  padding:38px 0 30px;
+  display:flex;
+  justify-content:space-between;
+  align-items:flex-end;
+  gap:20px;
+}
+.mast h1 {
+  margin:0;
+  font-size:clamp(27px,4vw,44px);
+  font-weight:640;
+  line-height:1.25;
+  letter-spacing:-.035em;
+}
+.mast p {
+  margin:10px 0 0;
+  color:#c5dcd7;
+  font-size:14px;
+}
+.mast-count {
+  font-family:var(--mono);
+  font-size:13px;
+  color:#d3e7e2;
+  white-space:nowrap;
+}
+.filters {
+  display:grid;
+  grid-template-columns:.72fr 1.35fr 1.7fr 1fr;
+  gap:16px;
+  padding:22px 0;
+  border-bottom:1px solid var(--line);
+}
+label {
+  display:block;
+  font-size:13px;
+  color:var(--muted);
+  font-weight:620;
+}
+select {
+  margin-top:5px;
+  width:100%;
+  height:40px;
+  padding:0 10px;
+  border:1px solid #bcccca;
+  border-radius:5px;
+  background:var(--paper);
+  color:var(--ink);
+  font:inherit;
+  font-size:14px;
+}
+button,a,select {
+  touch-action:manipulation;
+}
+button {
+  cursor:pointer;
+}
+button:focus-visible,a:focus-visible,select:focus-visible,summary:focus-visible {
+  outline:3px solid #20827a;
+  outline-offset:3px;
+}
+h2,h3,h4,p {
+  margin:0;
+}
+h2 {
+  font-size:23px;
+  letter-spacing:-.03em;
+  font-weight:650;
+}
+h3 {
+  font-size:18px;
+}
+h4 {
+  font-size:14px;
+}
+section.panel {
+  background:var(--paper);
+  border:1px solid var(--line);
+  border-radius:9px;
+  margin:21px 0;
+  overflow:hidden;
+}
+.section-head {
+  padding:21px 24px 12px;
+  display:flex;
+  justify-content:space-between;
+  align-items:baseline;
+  gap:12px;
+  flex-wrap:wrap;
+}
+.section-head p,.meta,.hint {
+  font-size:13px;
+  color:var(--muted);
+}
+.settings {
+  display:flex;
+  align-items:baseline;
+  justify-content:space-between;
+  gap:12px;
+  flex-wrap:wrap;
+  padding:18px 0 0;
+}
+.settings p {
+  font-size:13px;
+  color:var(--muted);
+}
+.identifier {
+  font-family:var(--mono);
+  overflow-wrap:anywhere;
+}
+details {
+  font-size:13px;
+}
+summary {
+  cursor:pointer;
+  color:var(--green);
+}
+.proof {
+  margin-top:8px;
+  padding:10px 14px;
+  background:var(--paper);
+  border-left:3px solid #bdd7ce;
+  color:var(--muted);
+  overflow-wrap:anywhere;
+}
+.score-grid {
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:0;
+  border-top:1px solid var(--line);
+  margin-top:3px;
+}
+.score-card {
+  padding:18px 24px 19px;
+  border-right:1px solid var(--line);
+}
+.score-card:last-child {
+  border-right:none;
+}
+.score-card.current {
+  background:#f0f7f4;
+}
+.score-label {
+  font-size:13px;
+  font-weight:660;
+  color:var(--muted);
+}
+.current .score-label {
+  color:var(--green);
+}
+.score-value {
+  font-family:var(--mono);
+  font-size:clamp(23px,3vw,35px);
+  font-weight:540;
+  letter-spacing:-.045em;
+  line-height:1.3;
+  margin:8px 0 4px;
+  overflow-wrap:anywhere;
+}
+.score-unit {
+  font-family:inherit;
+  font-size:12px;
+  color:var(--muted);
+  padding-left:5px;
+  letter-spacing:0;
+}
+.score-meta {
+  font-size:13px;
+  color:var(--muted);
+  overflow-wrap:anywhere;
+}
+.difference {
+  display:block;
+  margin-top:5px;
+  color:var(--ink);
+  font-size:13px;
+}
+.notice {
+  padding:12px 24px;
+  background:#eef3f0;
+  font-size:13px;
+  line-height:1.6;
+  border-top:1px solid var(--line);
+}
+.measure-note {
+  padding:0 24px 13px;
+  font-size:13px;
+  color:var(--muted);
+}
+.table-wrap {
+  overflow-x:auto;
+}
+table {
+  border-collapse:collapse;
+  width:100%;
+  font-size:13px;
+}
+th,td {
+  text-align:left;
+  padding:10px 14px;
+  border-top:1px solid #e2e8e6;
+}
+th {
+  white-space:nowrap;
+  background:#f6f8f7;
+  color:var(--muted);
+  font-weight:570;
+  font-size:12px;
+}
+th:first-child,td:first-child {
+  padding-left:24px;
+}
+tr.selected {
+  background:#eff7f3;
+}
+.num {
+  font-family:var(--mono);
+  font-variant-numeric:tabular-nums;
+  white-space:nowrap;
+}
+.run-button,.text-button {
+  font:inherit;
+  text-align:left;
+  border:0;
+  background:none;
+  padding:0;
+  color:var(--green);
+  text-decoration:underline;
+  text-underline-offset:3px;
+}
+.run-button {
+  font-weight:600;
+}
+.track {
+  height:3px;
+  min-width:52px;
+  width:100%;
+  max-width:125px;
+  margin-top:4px;
+  background:#e3e9e7;
+}
+.track span {
+  display:block;
+  height:100%;
+  background:#4b9383;
+}
+.anchor {
+  color:var(--green);
+  text-underline-offset:3px;
+}
+.other {
+  padding:14px 24px;
+  border-top:1px solid var(--line);
+}
+.other ul {
+  padding-left:18px;
+  margin-bottom:0;
+}
+.other li+li {
+  margin-top:7px;
+}
+.turn-grid {
+  display:grid;
+  grid-template-columns:repeat(8,minmax(0,1fr));
+  gap:7px;
+  padding:4px 24px 18px;
+}
+.turn {
+  font:inherit;
+  font-size:12px;
+  color:var(--muted);
+  background:#fff;
+  border:1px solid var(--line);
+  border-radius:5px;
+  text-align:left;
+  padding:7px 9px;
+  min-width:0;
+  line-height:1.42;
+}
+.turn:hover {
+  border-color:#799d94;
+}
+.turn[aria-pressed=true] {
+  outline:2px solid var(--green);
+  outline-offset:0;
+  background:var(--pale);
+  color:var(--ink);
+}
+.turn b {
+  font-family:var(--mono);
+  font-size:14px;
+  color:var(--ink);
+  font-weight:680;
+}
+.turn span {
+  display:block;
+  white-space:nowrap;
+}
+.state-pass {
+  color:var(--green);
+}
+.state-fail {
+  color:var(--orange);
+}
+.state-unknown {
+  color:#6e557a;
+}
+.turn-metric {
+  font-family:var(--mono);
+  font-size:11px;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.detail {
+  padding:19px 24px 22px;
+  border-top:1px solid var(--line);
+  background:#fbfcfb;
+}
+.detail-title {
+  display:flex;
+  align-items:baseline;
+  gap:12px;
+  margin-bottom:11px;
+  flex-wrap:wrap;
+}
+.state {
+  font-size:12px;
+  font-weight:650;
+}
+.facts {
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:14px 24px;
+  margin:0 0 14px;
+}
+.facts dt {
+  color:var(--muted);
+  font-size:12px;
+}
+.facts dd {
+  margin:2px 0 0;
+  font:15px/1.4 var(--mono);
+  overflow-wrap:anywhere;
+}
+.detail-line {
+  font-size:13px;
+  overflow-wrap:anywhere;
+}
+.detail-line+.detail-line {
+  margin-top:5px;
+}
+.reason {
+  border-left:3px solid #ce866e;
+  background:#fcf0e9;
+  padding:9px 12px;
+  margin:10px 0;
+  font-size:13px;
+}
+.reason ul {
+  padding-left:20px;
+  margin:3px 0;
+}
+.empty {
+  padding:48px 24px;
+  text-align:center;
+}
+.empty p {
+  margin-top:5px;
+  color:var(--muted);
+}
+footer {
+  font-size:12px;
+  color:var(--muted);
+  padding:0 2px 30px;
+}
+a[hidden],[hidden] {
+  display:none!important;
+}
+@media(max-width:850px) {
+  .filters {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+  .turn-grid {
+    grid-template-columns:repeat(4,minmax(0,1fr));
+  }
+  .score-card {
+    padding:14px;
+  }
+  .section-head,.detail {
+    padding-left:16px;
+    padding-right:16px;
+  }
+  .turn-grid {
+    padding-left:16px;
+    padding-right:16px;
+  }
+  .facts {
+    grid-template-columns:repeat(3,minmax(0,1fr));
+  }
+}
+@media(max-width:580px) {
+  main,.mast-inner {
+    width:calc(100% - 28px);
+  }
+  .mast-inner {
+    padding:25px 0 20px;
+    align-items:flex-start;
+    flex-direction:column;
+    gap:8px;
+  }
+  .filters {
+    gap:10px;
+    padding:14px 0;
+  }
+  .score-grid {
+    grid-template-columns:1fr;
+  }
+  .score-card {
+    display:grid;
+    grid-template-columns:1fr auto;
+    gap:2px 8px;
+    align-items:baseline;
+    border-right:none;
+    border-bottom:1px solid var(--line);
+  }
+  .score-card:last-child {
+    border-bottom:0;
+  }
+  .score-value {
+    grid-column:2;
+    grid-row:1/3;
+    align-self:center;
+    font-size:24px;
+    margin:0;
+  }
+  .score-meta,.difference {
+    grid-column:1;
+  }
+  .difference {
+    margin-top:0;
+  }
+  .notice,.measure-note,.other {
+    padding-left:16px;
+    padding-right:16px;
+  }
+  .facts {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+  .turn {
+    padding:6px 7px;
+  }
+  .section-head {
+    padding-top:16px;
+  }
+  th:first-child,td:first-child {
+    padding-left:14px;
+  }
+}
+  </style>
+ </head>
+ <body>
+  <header class="mast">
+   <div class="mast-inner">
+    <div>
+     <h1>
+      Python REPL 长程测评
+     </h1>
+     <p>
+      一个工作流是一次测量，16 个回合前后相依。每个标准运行只计一次。
+     </p>
+    </div>
+    <span class="mast-count" id="counts">
+    </span>
+   </div>
+  </header>
+  <main>
+   <div class="filters">
+    <label>
+     宿主
+     <select id="host">
+     </select>
+    </label>
+    <label>
+     工作流
+     <select id="campaign">
+     </select>
+    </label>
+    <label>
+     查看运行
+     <select id="run">
+     </select>
+    </label>
+    <label>
+     比较指标
+     <select id="metric">
+     </select>
+    </label>
+   </div>
+   <div class="empty" hidden="" id="empty">
+    <h2>
+     没有运行记录
+    </h2>
+    <p>
+     当前宿主与工作流组合尚未收件。
+    </p>
+   </div>
+   <div hidden="" id="report">
+    <div class="settings">
+     <p id="model">
+     </p>
+     <details>
+      <summary>
+       核对比较条件
+      </summary>
+      <div class="proof" id="proof">
+      </div>
+     </details>
+    </div>
+    <section class="panel">
+     <div class="section-head">
+      <h2 id="comparison-title">
+       工作流对照
+      </h2>
+      <p>
+       差值按当前运行减去参照计算
+      </p>
+     </div>
+     <p class="measure-note" id="unit-note">
+     </p>
+     <div class="score-grid" id="cards">
+     </div>
+     <div class="notice" id="trend" role="status">
+     </div>
+    </section>
+    <section class="panel">
+     <div class="section-head">
+      <h2>
+       提交记录
+      </h2>
+      <p>
+       选择批次可回看当时的参照
+      </p>
+     </div>
+     <div class="table-wrap">
+      <table>
+       <thead>
+        <tr>
+         <th>
+          批次
+         </th>
+         <th>
+          模式与提交
+         </th>
+         <th>
+          完成情况
+         </th>
+         <th id="metric-head">
+          指标
+         </th>
+         <th>
+          较首次标准
+         </th>
+         <th>
+          较前次 REPL
+         </th>
+         <th>
+          归档
+         </th>
+        </tr>
+       </thead>
+       <tbody id="history">
+       </tbody>
+      </table>
+     </div>
+     <details class="other" hidden="" id="other">
+      <summary id="other-count">
+      </summary>
+      <ul id="other-list">
+      </ul>
+     </details>
+    </section>
+    <section class="panel">
+     <div class="section-head">
+      <h2>
+       逐回合凭据
+      </h2>
+      <p id="received">
+      </p>
+     </div>
+     <div aria-label="选择回合" class="turn-grid" id="turns" role="group">
+     </div>
+     <div aria-live="polite" class="detail" id="detail">
+     </div>
+    </section>
+   </div>
+   <noscript>
+    <p>
+     请启用浏览器的 JavaScript 来查看离线筛选和逐回合记录。
+    </p>
+   </noscript>
+   <footer>
+    用量保留宿主原始口径。归档链接指向对应运行的公开原件。
+   </footer>
+  </main>
+  <script id="dataset" type="application/json">
+   {"batches":["round-001"],"runs":[{"batch":0,"host":"dsh","mode":"standard","campaign":"A","id":"round-001-dsh-standard-A","model":"group/deepseek-v4.1-flash","commit":"","status":"completed","seed":"234942809","pack":"267957adc214516cda4b4ee16376338fe421baacf65fc705e0b39f0a1a8a66e5","conditions":"f479b9b3c90edeb5aac1fadc5b59bccd7890227684ca5dcd630cd442bbb50604","policy":"input_tokens 是请求中总输入，含 cache_read_tokens。每次 provider HTTP 响应的 usage 只计一次。","matchable":true,"group":"[\"dsh\",\"A\",\"group/deepseek-v4.1-flash\",\"267957adc214516cda4b4ee16376338fe421baacf65fc705e0b39f0a1a8a66e5\",\"234942809\",\"f479b9b3c90edeb5aac1fadc5b59bccd7890227684ca5dcd630cd442bbb50604\"]","turns":[{"turn":1,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 10","read × 2"],"format_passed":0,"tool_actions":12,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":24.021,"model_steps":11,"tool_errors":0,"input_tokens":96316,"output_tokens":2048,"cache_read_tokens":85504,"cache_write_tokens":0},{"turn":2,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 2"],"format_passed":0,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":6.659,"model_steps":3,"tool_errors":0,"input_tokens":32821,"output_tokens":717,"cache_read_tokens":32256,"cache_write_tokens":0},{"turn":3,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 1"],"format_passed":0,"tool_actions":1,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":4.471,"model_steps":2,"tool_errors":0,"input_tokens":23374,"output_tokens":456,"cache_read_tokens":22912,"cache_write_tokens":0},{"turn":4,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 2"],"format_passed":0,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":5.588,"model_steps":3,"tool_errors":0,"input_tokens":36924,"output_tokens":428,"cache_read_tokens":36352,"cache_write_tokens":0},{"turn":5,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 3"],"format_passed":0,"tool_actions":3,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":9.449,"model_steps":4,"tool_errors":0,"input_tokens":53447,"output_tokens":984,"cache_read_tokens":52480,"cache_write_tokens":0},{"turn":6,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 1"],"format_passed":0,"tool_actions":1,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":4.834,"model_steps":2,"tool_errors":0,"input_tokens":29096,"output_tokens":553,"cache_read_tokens":28672,"cache_write_tokens":0},{"turn":7,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 3"],"format_passed":0,"tool_actions":3,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":9.455,"model_steps":4,"tool_errors":0,"input_tokens":62084,"output_tokens":903,"cache_read_tokens":61312,"cache_write_tokens":0},{"turn":8,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 2"],"format_passed":0,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":40.017,"model_steps":3,"tool_errors":0,"input_tokens":49343,"output_tokens":554,"cache_read_tokens":48768,"cache_write_tokens":0},{"turn":9,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 1"],"format_passed":0,"tool_actions":1,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":6.311,"model_steps":2,"tool_errors":0,"input_tokens":35399,"output_tokens":910,"cache_read_tokens":34560,"cache_write_tokens":0},{"turn":10,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 2"],"format_passed":0,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":6.222,"model_steps":3,"tool_errors":0,"input_tokens":56342,"output_tokens":570,"cache_read_tokens":55680,"cache_write_tokens":0},{"turn":11,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 4"],"format_passed":0,"tool_actions":4,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":13.966,"model_steps":5,"tool_errors":0,"input_tokens":101162,"output_tokens":1522,"cache_read_tokens":100096,"cache_write_tokens":0},{"turn":12,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 6"],"format_passed":0,"tool_actions":6,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":15.459,"model_steps":7,"tool_errors":0,"input_tokens":158935,"output_tokens":1340,"cache_read_tokens":156672,"cache_write_tokens":0},{"turn":13,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 3"],"format_passed":0,"tool_actions":3,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":10.033,"model_steps":4,"tool_errors":0,"input_tokens":100570,"output_tokens":1068,"cache_read_tokens":99712,"cache_write_tokens":0},{"turn":14,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 2"],"format_passed":0,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":6.303,"model_steps":3,"tool_errors":0,"input_tokens":78808,"output_tokens":709,"cache_read_tokens":78208,"cache_write_tokens":0},{"turn":15,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 2"],"format_passed":0,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":7.651,"model_steps":3,"tool_errors":0,"input_tokens":81875,"output_tokens":795,"cache_read_tokens":81280,"cache_write_tokens":0},{"turn":16,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 1"],"format_passed":0,"tool_actions":1,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":6.3,"model_steps":2,"tool_errors":0,"input_tokens":57223,"output_tokens":941,"cache_read_tokens":56832,"cache_write_tokens":0}],"complete":true,"totals":{"passed":0,"format_passed":0,"tool_actions":47,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":176.739,"model_steps":61,"tool_errors":0,"input_tokens":1053719,"output_tokens":14498,"cache_read_tokens":1031296,"cache_write_tokens":0},"known":{"passed":16,"format_passed":16,"tool_actions":16,"exact_repeat_tool_calls":16,"native_exact_repeat_tool_calls":0,"elapsed_s":16,"model_steps":16,"tool_errors":16,"input_tokens":16,"output_tokens":16,"cache_read_tokens":16,"cache_write_tokens":16},"href":"round-001/dsh-standard-A.zip"},{"batch":0,"host":"dsh","mode":"repl","campaign":"A","id":"round-001-dsh-repl-A","model":"group/deepseek-v4.1-flash","commit":"714e9ff12caf3b0e78093a7a225edcb9d3c7aa59","status":"completed","seed":"234942809","pack":"267957adc214516cda4b4ee16376338fe421baacf65fc705e0b39f0a1a8a66e5","conditions":"f479b9b3c90edeb5aac1fadc5b59bccd7890227684ca5dcd630cd442bbb50604","policy":"input_tokens 是请求中总输入，含 cache_read_tokens。每次 provider HTTP 响应的 usage 只计一次。","matchable":true,"group":"[\"dsh\",\"A\",\"group/deepseek-v4.1-flash\",\"267957adc214516cda4b4ee16376338fe421baacf65fc705e0b39f0a1a8a66e5\",\"234942809\",\"f479b9b3c90edeb5aac1fadc5b59bccd7890227684ca5dcd630cd442bbb50604\"]","turns":[{"turn":1,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 7"],"format_passed":0,"tool_actions":7,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":23.879,"model_steps":8,"tool_errors":0,"input_tokens":93228,"output_tokens":1547,"cache_read_tokens":89600,"cache_write_tokens":0},{"turn":2,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 2"],"format_passed":0,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":13.146,"model_steps":3,"tool_errors":0,"input_tokens":42309,"output_tokens":597,"cache_read_tokens":41728,"cache_write_tokens":0},{"turn":3,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 1"],"format_passed":0,"tool_actions":1,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":6.82,"model_steps":2,"tool_errors":0,"input_tokens":29585,"output_tokens":436,"cache_read_tokens":29312,"cache_write_tokens":0},{"turn":4,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 3"],"format_passed":0,"tool_actions":3,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":19.427,"model_steps":4,"tool_errors":0,"input_tokens":62511,"output_tokens":665,"cache_read_tokens":61696,"cache_write_tokens":0},{"turn":5,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 5"],"format_passed":0,"tool_actions":5,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":28.474,"model_steps":6,"tool_errors":1,"input_tokens":104512,"output_tokens":1541,"cache_read_tokens":103168,"cache_write_tokens":0},{"turn":6,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 1"],"format_passed":0,"tool_actions":1,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":5.369,"model_steps":2,"tool_errors":0,"input_tokens":37265,"output_tokens":284,"cache_read_tokens":36864,"cache_write_tokens":0},{"turn":7,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 2"],"format_passed":0,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":13.302,"model_steps":3,"tool_errors":0,"input_tokens":58318,"output_tokens":591,"cache_read_tokens":57472,"cache_write_tokens":0},{"turn":8,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 3"],"format_passed":0,"tool_actions":3,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":19.516,"model_steps":4,"tool_errors":0,"input_tokens":82208,"output_tokens":526,"cache_read_tokens":81408,"cache_write_tokens":0},{"turn":9,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 2"],"format_passed":0,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":13.806,"model_steps":3,"tool_errors":0,"input_tokens":64705,"output_tokens":995,"cache_read_tokens":64128,"cache_write_tokens":0},{"turn":10,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 3"],"format_passed":0,"tool_actions":3,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":14.761,"model_steps":4,"tool_errors":0,"input_tokens":93814,"output_tokens":893,"cache_read_tokens":92416,"cache_write_tokens":0},{"turn":11,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 4"],"format_passed":0,"tool_actions":4,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":26.626,"model_steps":5,"tool_errors":0,"input_tokens":131790,"output_tokens":1212,"cache_read_tokens":129024,"cache_write_tokens":0},{"turn":12,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 4"],"format_passed":0,"tool_actions":4,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":25.83,"model_steps":5,"tool_errors":0,"input_tokens":143025,"output_tokens":940,"cache_read_tokens":141696,"cache_write_tokens":0},{"turn":13,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 3"],"format_passed":0,"tool_actions":3,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":19.825,"model_steps":4,"tool_errors":0,"input_tokens":120918,"output_tokens":1181,"cache_read_tokens":120064,"cache_write_tokens":0},{"turn":14,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 2"],"format_passed":0,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":13.21,"model_steps":3,"tool_errors":0,"input_tokens":94343,"output_tokens":587,"cache_read_tokens":93696,"cache_write_tokens":0},{"turn":15,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 2"],"format_passed":0,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":12.625,"model_steps":3,"tool_errors":0,"input_tokens":97360,"output_tokens":653,"cache_read_tokens":96640,"cache_write_tokens":0},{"turn":16,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 3"],"format_passed":0,"tool_actions":3,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":18.909,"model_steps":4,"tool_errors":0,"input_tokens":134937,"output_tokens":729,"cache_read_tokens":134272,"cache_write_tokens":0}],"complete":true,"totals":{"passed":0,"format_passed":0,"tool_actions":47,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":275.525,"model_steps":63,"tool_errors":1,"input_tokens":1390828,"output_tokens":13377,"cache_read_tokens":1373184,"cache_write_tokens":0},"known":{"passed":16,"format_passed":16,"tool_actions":16,"exact_repeat_tool_calls":16,"native_exact_repeat_tool_calls":0,"elapsed_s":16,"model_steps":16,"tool_errors":16,"input_tokens":16,"output_tokens":16,"cache_read_tokens":16,"cache_write_tokens":16},"href":"round-001/dsh-repl-A.zip"},{"batch":0,"host":"dsh","mode":"standard","campaign":"B","id":"round-001-dsh-standard-B","model":"group/deepseek-v4.1-flash","commit":"","status":"completed","seed":"234942809","pack":"c8df16ece06f4dcf1bbe92d98507e38a03005fce4dfb0dd9d99e7791735d4a75","conditions":"f479b9b3c90edeb5aac1fadc5b59bccd7890227684ca5dcd630cd442bbb50604","policy":"input_tokens 是请求中总输入，含 cache_read_tokens。每次 provider HTTP 响应的 usage 只计一次。","matchable":true,"group":"[\"dsh\",\"B\",\"group/deepseek-v4.1-flash\",\"c8df16ece06f4dcf1bbe92d98507e38a03005fce4dfb0dd9d99e7791735d4a75\",\"234942809\",\"f479b9b3c90edeb5aac1fadc5b59bccd7890227684ca5dcd630cd442bbb50604\"]","turns":[{"turn":1,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 18","read × 2"],"format_passed":0,"tool_actions":20,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":56.275,"model_steps":18,"tool_errors":0,"input_tokens":372378,"output_tokens":8714,"cache_read_tokens":351360,"cache_write_tokens":0},{"turn":2,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 7"],"format_passed":0,"tool_actions":7,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":26.429,"model_steps":8,"tool_errors":0,"input_tokens":288522,"output_tokens":3486,"cache_read_tokens":286208,"cache_write_tokens":0},{"turn":3,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 4","write × 1"],"format_passed":0,"tool_actions":5,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":17.605,"model_steps":6,"tool_errors":0,"input_tokens":241832,"output_tokens":2204,"cache_read_tokens":240256,"cache_write_tokens":0},{"turn":4,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 7"],"format_passed":0,"tool_actions":7,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":25.826,"model_steps":8,"tool_errors":0,"input_tokens":356983,"output_tokens":3834,"cache_read_tokens":354432,"cache_write_tokens":0},{"turn":5,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 11","edit × 2"],"format_passed":0,"tool_actions":13,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":58.268,"model_steps":14,"tool_errors":0,"input_tokens":760795,"output_tokens":5488,"cache_read_tokens":742912,"cache_write_tokens":0},{"turn":6,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 9","edit × 3"],"format_passed":0,"tool_actions":12,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":35.844,"model_steps":11,"tool_errors":0,"input_tokens":806482,"output_tokens":4309,"cache_read_tokens":803328,"cache_write_tokens":0},{"turn":7,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 5","read × 2"],"format_passed":0,"tool_actions":7,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":20.279,"model_steps":7,"tool_errors":0,"input_tokens":648502,"output_tokens":2103,"cache_read_tokens":535552,"cache_write_tokens":0},{"turn":8,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 6","read × 1"],"format_passed":0,"tool_actions":7,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":19.799,"model_steps":8,"tool_errors":0,"input_tokens":809466,"output_tokens":1680,"cache_read_tokens":803584,"cache_write_tokens":0},{"turn":9,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 6"],"format_passed":0,"tool_actions":6,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":19.213,"model_steps":7,"tool_errors":0,"input_tokens":738811,"output_tokens":2114,"cache_read_tokens":736512,"cache_write_tokens":0},{"turn":10,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 5"],"format_passed":0,"tool_actions":5,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":16.337,"model_steps":6,"tool_errors":0,"input_tokens":651254,"output_tokens":1621,"cache_read_tokens":649472,"cache_write_tokens":0},{"turn":11,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 5","edit × 5"],"format_passed":0,"tool_actions":10,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":21.898,"model_steps":7,"tool_errors":0,"input_tokens":785773,"output_tokens":2634,"cache_read_tokens":783488,"cache_write_tokens":0},{"turn":12,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 6","edit × 1"],"format_passed":0,"tool_actions":7,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":23.729,"model_steps":8,"tool_errors":0,"input_tokens":935896,"output_tokens":2846,"cache_read_tokens":933376,"cache_write_tokens":0},{"turn":13,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 4"],"format_passed":0,"tool_actions":4,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":14.176,"model_steps":5,"tool_errors":0,"input_tokens":603309,"output_tokens":1169,"cache_read_tokens":601088,"cache_write_tokens":0},{"turn":14,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 6"],"format_passed":0,"tool_actions":6,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":24.872,"model_steps":7,"tool_errors":0,"input_tokens":867013,"output_tokens":2434,"cache_read_tokens":865280,"cache_write_tokens":0},{"turn":15,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 6"],"format_passed":0,"tool_actions":6,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":22.761,"model_steps":7,"tool_errors":0,"input_tokens":905133,"output_tokens":2191,"cache_read_tokens":900736,"cache_write_tokens":0},{"turn":16,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 9"],"format_passed":0,"tool_actions":9,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":33.092,"model_steps":10,"tool_errors":0,"input_tokens":1344976,"output_tokens":4077,"cache_read_tokens":1342208,"cache_write_tokens":0}],"complete":true,"totals":{"passed":0,"format_passed":0,"tool_actions":131,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":436.403,"model_steps":137,"tool_errors":0,"input_tokens":11117125,"output_tokens":50904,"cache_read_tokens":10929792,"cache_write_tokens":0},"known":{"passed":16,"format_passed":16,"tool_actions":16,"exact_repeat_tool_calls":16,"native_exact_repeat_tool_calls":0,"elapsed_s":16,"model_steps":16,"tool_errors":16,"input_tokens":16,"output_tokens":16,"cache_read_tokens":16,"cache_write_tokens":16},"href":"round-001/dsh-standard-B.zip"},{"batch":0,"host":"dsh","mode":"repl","campaign":"B","id":"round-001-dsh-repl-B","model":"group/deepseek-v4.1-flash","commit":"714e9ff12caf3b0e78093a7a225edcb9d3c7aa59","status":"completed","seed":"234942809","pack":"c8df16ece06f4dcf1bbe92d98507e38a03005fce4dfb0dd9d99e7791735d4a75","conditions":"f479b9b3c90edeb5aac1fadc5b59bccd7890227684ca5dcd630cd442bbb50604","policy":"input_tokens 是请求中总输入，含 cache_read_tokens。每次 provider HTTP 响应的 usage 只计一次。","matchable":true,"group":"[\"dsh\",\"B\",\"group/deepseek-v4.1-flash\",\"c8df16ece06f4dcf1bbe92d98507e38a03005fce4dfb0dd9d99e7791735d4a75\",\"234942809\",\"f479b9b3c90edeb5aac1fadc5b59bccd7890227684ca5dcd630cd442bbb50604\"]","turns":[{"turn":1,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 13"],"format_passed":0,"tool_actions":13,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":37.756,"model_steps":14,"tool_errors":1,"input_tokens":313781,"output_tokens":5954,"cache_read_tokens":294912,"cache_write_tokens":0},{"turn":2,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 6"],"format_passed":0,"tool_actions":6,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":19.323,"model_steps":7,"tool_errors":1,"input_tokens":243716,"output_tokens":2154,"cache_read_tokens":241536,"cache_write_tokens":0},{"turn":3,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 5"],"format_passed":0,"tool_actions":5,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":18.028,"model_steps":6,"tool_errors":0,"input_tokens":232316,"output_tokens":2272,"cache_read_tokens":230016,"cache_write_tokens":0},{"turn":4,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 5"],"format_passed":0,"tool_actions":5,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":19.434,"model_steps":6,"tool_errors":0,"input_tokens":256960,"output_tokens":2564,"cache_read_tokens":254720,"cache_write_tokens":0},{"turn":5,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 10"],"format_passed":0,"tool_actions":10,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":29.819,"model_steps":11,"tool_errors":0,"input_tokens":575935,"output_tokens":2889,"cache_read_tokens":560128,"cache_write_tokens":0},{"turn":6,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 9"],"format_passed":0,"tool_actions":9,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":30.358,"model_steps":10,"tool_errors":0,"input_tokens":650459,"output_tokens":3139,"cache_read_tokens":648448,"cache_write_tokens":0},{"turn":7,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 5"],"format_passed":0,"tool_actions":5,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":17.952,"model_steps":6,"tool_errors":0,"input_tokens":421786,"output_tokens":1876,"cache_read_tokens":418560,"cache_write_tokens":0},{"turn":8,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 7"],"format_passed":0,"tool_actions":7,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":19.549,"model_steps":8,"tool_errors":0,"input_tokens":599888,"output_tokens":1413,"cache_read_tokens":595712,"cache_write_tokens":0},{"turn":9,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 7"],"format_passed":0,"tool_actions":7,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":21.463,"model_steps":8,"tool_errors":0,"input_tokens":628542,"output_tokens":2161,"cache_read_tokens":626176,"cache_write_tokens":0},{"turn":10,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 4"],"format_passed":0,"tool_actions":4,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":14.564,"model_steps":5,"tool_errors":0,"input_tokens":412816,"output_tokens":1459,"cache_read_tokens":327296,"cache_write_tokens":0},{"turn":11,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 7"],"format_passed":0,"tool_actions":7,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":20.362,"model_steps":8,"tool_errors":0,"input_tokens":749149,"output_tokens":2225,"cache_read_tokens":736896,"cache_write_tokens":0},{"turn":12,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 10"],"format_passed":0,"tool_actions":10,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":31.812,"model_steps":11,"tool_errors":0,"input_tokens":1121333,"output_tokens":3652,"cache_read_tokens":1117184,"cache_write_tokens":0},{"turn":13,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 4"],"format_passed":0,"tool_actions":4,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":13.787,"model_steps":5,"tool_errors":0,"input_tokens":529514,"output_tokens":980,"cache_read_tokens":528000,"cache_write_tokens":0},{"turn":14,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 5"],"format_passed":0,"tool_actions":5,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":15.926,"model_steps":6,"tool_errors":0,"input_tokens":648890,"output_tokens":1511,"cache_read_tokens":647552,"cache_write_tokens":0},{"turn":15,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 7"],"format_passed":0,"tool_actions":7,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":22.444,"model_steps":8,"tool_errors":0,"input_tokens":898805,"output_tokens":2098,"cache_read_tokens":894976,"cache_write_tokens":0},{"turn":16,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 10"],"format_passed":0,"tool_actions":10,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":31.874,"model_steps":11,"tool_errors":0,"input_tokens":1295890,"output_tokens":3232,"cache_read_tokens":1292032,"cache_write_tokens":0}],"complete":true,"totals":{"passed":0,"format_passed":0,"tool_actions":114,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":364.451,"model_steps":130,"tool_errors":2,"input_tokens":9579780,"output_tokens":39579,"cache_read_tokens":9414144,"cache_write_tokens":0},"known":{"passed":16,"format_passed":16,"tool_actions":16,"exact_repeat_tool_calls":16,"native_exact_repeat_tool_calls":0,"elapsed_s":16,"model_steps":16,"tool_errors":16,"input_tokens":16,"output_tokens":16,"cache_read_tokens":16,"cache_write_tokens":16},"href":"round-001/dsh-repl-B.zip"},{"batch":0,"host":"dsh","mode":"standard","campaign":"C","id":"round-001-dsh-standard-C","model":"group/deepseek-v4.1-flash","commit":"","status":"completed","seed":"234942809","pack":"09647a8fe598538551e38935bd0c69de13f3e299bd68b79d9a297967c0d58a4c","conditions":"f479b9b3c90edeb5aac1fadc5b59bccd7890227684ca5dcd630cd442bbb50604","policy":"input_tokens 是请求中总输入，含 cache_read_tokens。每次 provider HTTP 响应的 usage 只计一次。","matchable":true,"group":"[\"dsh\",\"C\",\"group/deepseek-v4.1-flash\",\"09647a8fe598538551e38935bd0c69de13f3e299bd68b79d9a297967c0d58a4c\",\"234942809\",\"f479b9b3c90edeb5aac1fadc5b59bccd7890227684ca5dcd630cd442bbb50604\"]","turns":[{"turn":1,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 5"],"format_passed":0,"tool_actions":5,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":12.548,"model_steps":6,"tool_errors":0,"input_tokens":47414,"output_tokens":1330,"cache_read_tokens":44160,"cache_write_tokens":0},{"turn":2,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 3"],"format_passed":0,"tool_actions":3,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":7.102,"model_steps":4,"tool_errors":0,"input_tokens":39727,"output_tokens":893,"cache_read_tokens":38912,"cache_write_tokens":0},{"turn":3,"passed":true,"reasons":[],"tools":["bash × 2"],"format_passed":1,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":5.921,"model_steps":3,"tool_errors":0,"input_tokens":33266,"output_tokens":716,"cache_read_tokens":32640,"cache_write_tokens":0},{"turn":4,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 4"],"format_passed":0,"tool_actions":4,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":15.231,"model_steps":5,"tool_errors":0,"input_tokens":64904,"output_tokens":2258,"cache_read_tokens":63488,"cache_write_tokens":0},{"turn":5,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 3"],"format_passed":0,"tool_actions":3,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":13.099,"model_steps":4,"tool_errors":0,"input_tokens":65819,"output_tokens":2073,"cache_read_tokens":64768,"cache_write_tokens":0},{"turn":6,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 3"],"format_passed":0,"tool_actions":3,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":13.166,"model_steps":4,"tool_errors":0,"input_tokens":77844,"output_tokens":2332,"cache_read_tokens":76544,"cache_write_tokens":0},{"turn":7,"passed":true,"reasons":[],"tools":["bash × 9"],"format_passed":1,"tool_actions":9,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":26.59,"model_steps":10,"tool_errors":0,"input_tokens":250770,"output_tokens":4036,"cache_read_tokens":246656,"cache_write_tokens":0},{"turn":8,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 6"],"format_passed":0,"tool_actions":6,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":21.834,"model_steps":7,"tool_errors":0,"input_tokens":223736,"output_tokens":3360,"cache_read_tokens":220416,"cache_write_tokens":0},{"turn":9,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 5"],"format_passed":0,"tool_actions":5,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":16.978,"model_steps":6,"tool_errors":0,"input_tokens":216237,"output_tokens":2231,"cache_read_tokens":214272,"cache_write_tokens":0},{"turn":10,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 4"],"format_passed":0,"tool_actions":4,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":16.198,"model_steps":5,"tool_errors":0,"input_tokens":200328,"output_tokens":2184,"cache_read_tokens":196992,"cache_write_tokens":0},{"turn":11,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 4"],"format_passed":0,"tool_actions":4,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":14.241,"model_steps":5,"tool_errors":0,"input_tokens":218282,"output_tokens":1613,"cache_read_tokens":215936,"cache_write_tokens":0},{"turn":12,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 5"],"format_passed":0,"tool_actions":5,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":21.923,"model_steps":6,"tool_errors":0,"input_tokens":286372,"output_tokens":3231,"cache_read_tokens":284672,"cache_write_tokens":0},{"turn":13,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 9","read × 2"],"format_passed":0,"tool_actions":11,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":40.198,"model_steps":12,"tool_errors":0,"input_tokens":670819,"output_tokens":5374,"cache_read_tokens":664704,"cache_write_tokens":0},{"turn":14,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 3"],"format_passed":0,"tool_actions":3,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":12.869,"model_steps":4,"tool_errors":0,"input_tokens":247876,"output_tokens":2236,"cache_read_tokens":246144,"cache_write_tokens":0},{"turn":15,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 6"],"format_passed":0,"tool_actions":6,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":27.68,"model_steps":7,"tool_errors":0,"input_tokens":478743,"output_tokens":4355,"cache_read_tokens":475776,"cache_write_tokens":0},{"turn":16,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["bash × 7"],"format_passed":0,"tool_actions":7,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":32.595,"model_steps":8,"tool_errors":0,"input_tokens":602188,"output_tokens":5385,"cache_read_tokens":599680,"cache_write_tokens":0}],"complete":true,"totals":{"passed":2,"format_passed":2,"tool_actions":80,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":298.173,"model_steps":96,"tool_errors":0,"input_tokens":3724325,"output_tokens":43607,"cache_read_tokens":3685760,"cache_write_tokens":0},"known":{"passed":16,"format_passed":16,"tool_actions":16,"exact_repeat_tool_calls":16,"native_exact_repeat_tool_calls":0,"elapsed_s":16,"model_steps":16,"tool_errors":16,"input_tokens":16,"output_tokens":16,"cache_read_tokens":16,"cache_write_tokens":16},"href":"round-001/dsh-standard-C.zip"},{"batch":0,"host":"dsh","mode":"repl","campaign":"C","id":"round-001-dsh-repl-C","model":"group/deepseek-v4.1-flash","commit":"714e9ff12caf3b0e78093a7a225edcb9d3c7aa59","status":"completed","seed":"234942809","pack":"09647a8fe598538551e38935bd0c69de13f3e299bd68b79d9a297967c0d58a4c","conditions":"f479b9b3c90edeb5aac1fadc5b59bccd7890227684ca5dcd630cd442bbb50604","policy":"input_tokens 是请求中总输入，含 cache_read_tokens。每次 provider HTTP 响应的 usage 只计一次。","matchable":true,"group":"[\"dsh\",\"C\",\"group/deepseek-v4.1-flash\",\"09647a8fe598538551e38935bd0c69de13f3e299bd68b79d9a297967c0d58a4c\",\"234942809\",\"f479b9b3c90edeb5aac1fadc5b59bccd7890227684ca5dcd630cd442bbb50604\"]","turns":[{"turn":1,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 6"],"format_passed":0,"tool_actions":6,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":13.657,"model_steps":6,"tool_errors":0,"input_tokens":71835,"output_tokens":1717,"cache_read_tokens":68352,"cache_write_tokens":0},{"turn":2,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 3"],"format_passed":0,"tool_actions":3,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":11.003,"model_steps":4,"tool_errors":0,"input_tokens":58253,"output_tokens":965,"cache_read_tokens":57344,"cache_write_tokens":0},{"turn":3,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 3"],"format_passed":0,"tool_actions":3,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":9.58,"model_steps":4,"tool_errors":0,"input_tokens":65045,"output_tokens":1132,"cache_read_tokens":63872,"cache_write_tokens":0},{"turn":4,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 5"],"format_passed":0,"tool_actions":5,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":17.689,"model_steps":6,"tool_errors":0,"input_tokens":113487,"output_tokens":2775,"cache_read_tokens":111744,"cache_write_tokens":0},{"turn":5,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 3"],"format_passed":0,"tool_actions":3,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":11.87,"model_steps":4,"tool_errors":0,"input_tokens":89830,"output_tokens":1708,"cache_read_tokens":88576,"cache_write_tokens":0},{"turn":6,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 4"],"format_passed":0,"tool_actions":4,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":13.536,"model_steps":5,"tool_errors":0,"input_tokens":125853,"output_tokens":1914,"cache_read_tokens":124032,"cache_write_tokens":0},{"turn":7,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 7"],"format_passed":0,"tool_actions":7,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":20.145,"model_steps":8,"tool_errors":0,"input_tokens":242667,"output_tokens":2675,"cache_read_tokens":238720,"cache_write_tokens":0},{"turn":8,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 4"],"format_passed":0,"tool_actions":4,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":16.875,"model_steps":5,"tool_errors":0,"input_tokens":177608,"output_tokens":1950,"cache_read_tokens":174848,"cache_write_tokens":0},{"turn":9,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 6"],"format_passed":0,"tool_actions":6,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":25.754,"model_steps":7,"tool_errors":0,"input_tokens":277454,"output_tokens":2754,"cache_read_tokens":275200,"cache_write_tokens":0},{"turn":10,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 5"],"format_passed":0,"tool_actions":5,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":21.697,"model_steps":6,"tool_errors":0,"input_tokens":264139,"output_tokens":1736,"cache_read_tokens":261888,"cache_write_tokens":0},{"turn":11,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 5"],"format_passed":0,"tool_actions":5,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":20.78,"model_steps":6,"tool_errors":0,"input_tokens":285080,"output_tokens":1591,"cache_read_tokens":282496,"cache_write_tokens":0},{"turn":12,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 11"],"format_passed":0,"tool_actions":11,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":47.51,"model_steps":12,"tool_errors":2,"input_tokens":630132,"output_tokens":4233,"cache_read_tokens":626816,"cache_write_tokens":0},{"turn":13,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 12"],"format_passed":0,"tool_actions":12,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":76.262,"model_steps":13,"tool_errors":0,"input_tokens":796709,"output_tokens":5765,"cache_read_tokens":789632,"cache_write_tokens":0},{"turn":14,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 5"],"format_passed":0,"tool_actions":5,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":32.599,"model_steps":6,"tool_errors":0,"input_tokens":408002,"output_tokens":2049,"cache_read_tokens":406528,"cache_write_tokens":0},{"turn":15,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 10"],"format_passed":0,"tool_actions":10,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":65.537,"model_steps":11,"tool_errors":0,"input_tokens":813057,"output_tokens":4391,"cache_read_tokens":808576,"cache_write_tokens":0},{"turn":16,"passed":false,"reasons":["缺少可解析的 JSON 答卷"],"tools":["run_code × 11"],"format_passed":0,"tool_actions":11,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":68.524,"model_steps":12,"tool_errors":1,"input_tokens":967123,"output_tokens":4793,"cache_read_tokens":893952,"cache_write_tokens":0}],"complete":true,"totals":{"passed":0,"format_passed":0,"tool_actions":100,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":null,"elapsed_s":473.018,"model_steps":115,"tool_errors":3,"input_tokens":5386274,"output_tokens":42148,"cache_read_tokens":5272576,"cache_write_tokens":0},"known":{"passed":16,"format_passed":16,"tool_actions":16,"exact_repeat_tool_calls":16,"native_exact_repeat_tool_calls":0,"elapsed_s":16,"model_steps":16,"tool_errors":16,"input_tokens":16,"output_tokens":16,"cache_read_tokens":16,"cache_write_tokens":16},"href":"round-001/dsh-repl-C.zip"},{"batch":0,"host":"agy","mode":"standard","campaign":"A","id":"round-001-agy-standard-A","model":"gemini-4-hydrogen-high","commit":"","status":"completed","seed":"234942809","pack":"267957adc214516cda4b4ee16376338fe421baacf65fc705e0b39f0a1a8a66e5","conditions":"66da5aaa23598408a4a19ca6f5c04ee131e8a38f30b342c8dde4404a92acf6f7","policy":"input_tokens 是宿主原报的新输入，cache_read_tokens 另报。逐个模型步骤只计一次，缓存写入和隐藏的服务重试无可用值。","matchable":true,"group":"[\"agy\",\"A\",\"gemini-4-hydrogen-high\",\"267957adc214516cda4b4ee16376338fe421baacf65fc705e0b39f0a1a8a66e5\",\"234942809\",\"66da5aaa23598408a4a19ca6f5c04ee131e8a38f30b342c8dde4404a92acf6f7\"]","turns":[{"turn":1,"passed":true,"reasons":[],"tools":["run_command × 2","read_file × 3","write_file × 2"],"format_passed":1,"tool_actions":7,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":25.0,"model_steps":5,"tool_errors":0,"input_tokens":24530,"output_tokens":2508,"cache_read_tokens":61427,"cache_write_tokens":null},{"turn":2,"passed":true,"reasons":[],"tools":["write_file × 4","run_command × 4"],"format_passed":1,"tool_actions":8,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":63.0,"model_steps":6,"tool_errors":0,"input_tokens":17928,"output_tokens":9453,"cache_read_tokens":137200,"cache_write_tokens":null},{"turn":3,"passed":true,"reasons":[],"tools":["write_file × 2","run_command × 1"],"format_passed":1,"tool_actions":3,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":19.0,"model_steps":3,"tool_errors":0,"input_tokens":7817,"output_tokens":2856,"cache_read_tokens":91339,"cache_write_tokens":null},{"turn":4,"passed":true,"reasons":[],"tools":["read_file × 1","write_file × 2","run_command × 2"],"format_passed":1,"tool_actions":5,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":28.0,"model_steps":5,"tool_errors":0,"input_tokens":12586,"output_tokens":3026,"cache_read_tokens":171309,"cache_write_tokens":null},{"turn":5,"passed":true,"reasons":[],"tools":["run_command × 3","read_file × 1","write_file × 2"],"format_passed":1,"tool_actions":6,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":26.0,"model_steps":5,"tool_errors":0,"input_tokens":11921,"output_tokens":3024,"cache_read_tokens":199113,"cache_write_tokens":null},{"turn":6,"passed":true,"reasons":[],"tools":["write_file × 2","run_command × 1"],"format_passed":1,"tool_actions":3,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":13.0,"model_steps":3,"tool_errors":0,"input_tokens":8356,"output_tokens":1601,"cache_read_tokens":130040,"cache_write_tokens":null},{"turn":7,"passed":true,"reasons":[],"tools":["run_command × 2","read_file × 1","write_file × 2"],"format_passed":1,"tool_actions":5,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":13.0,"model_steps":4,"tool_errors":0,"input_tokens":11224,"output_tokens":1113,"cache_read_tokens":184202,"cache_write_tokens":null},{"turn":8,"passed":true,"reasons":[],"tools":["read_file × 1","write_file × 2","run_command × 1"],"format_passed":1,"tool_actions":4,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":14.0,"model_steps":4,"tool_errors":0,"input_tokens":9397,"output_tokens":1376,"cache_read_tokens":196608,"cache_write_tokens":null},{"turn":9,"passed":true,"reasons":[],"tools":["run_command × 2","write_file × 2"],"format_passed":1,"tool_actions":4,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":21.0,"model_steps":4,"tool_errors":0,"input_tokens":11670,"output_tokens":2798,"cache_read_tokens":208966,"cache_write_tokens":null},{"turn":10,"passed":true,"reasons":[],"tools":["read_file × 1","write_file × 2","run_command × 1"],"format_passed":1,"tool_actions":4,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":13.0,"model_steps":4,"tool_errors":0,"input_tokens":10228,"output_tokens":1290,"cache_read_tokens":220116,"cache_write_tokens":null},{"turn":11,"passed":true,"reasons":[],"tools":["run_command × 2","read_file × 2","write_file × 2"],"format_passed":1,"tool_actions":6,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":16.0,"model_steps":4,"tool_errors":0,"input_tokens":12329,"output_tokens":1861,"cache_read_tokens":235531,"cache_write_tokens":null},{"turn":12,"passed":true,"reasons":[],"tools":["read_file × 3","run_command × 1","write_file × 1"],"format_passed":1,"tool_actions":5,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":12.0,"model_steps":4,"tool_errors":0,"input_tokens":9896,"output_tokens":1314,"cache_read_tokens":259048,"cache_write_tokens":null},{"turn":13,"passed":true,"reasons":[],"tools":["run_command × 3","write_file × 2"],"format_passed":1,"tool_actions":5,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":23.0,"model_steps":5,"tool_errors":0,"input_tokens":12904,"output_tokens":1765,"cache_read_tokens":338945,"cache_write_tokens":null},{"turn":14,"passed":true,"reasons":[],"tools":["read_file × 1","write_file × 2","run_command × 1"],"format_passed":1,"tool_actions":4,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":18.0,"model_steps":4,"tool_errors":0,"input_tokens":10708,"output_tokens":1659,"cache_read_tokens":280599,"cache_write_tokens":null},{"turn":15,"passed":true,"reasons":[],"tools":["read_file × 1","write_file × 2","run_command × 1"],"format_passed":1,"tool_actions":4,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":16.0,"model_steps":4,"tool_errors":0,"input_tokens":10491,"output_tokens":1539,"cache_read_tokens":290607,"cache_write_tokens":null},{"turn":16,"passed":true,"reasons":[],"tools":["write_file × 4","run_command × 2"],"format_passed":1,"tool_actions":6,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":24.0,"model_steps":4,"tool_errors":0,"input_tokens":10563,"output_tokens":3083,"cache_read_tokens":305403,"cache_write_tokens":null}],"complete":true,"totals":{"passed":16,"format_passed":16,"tool_actions":79,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":344.0,"model_steps":68,"tool_errors":0,"input_tokens":192548,"output_tokens":40266,"cache_read_tokens":3310453,"cache_write_tokens":null},"known":{"passed":16,"format_passed":16,"tool_actions":16,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":16,"elapsed_s":16,"model_steps":16,"tool_errors":16,"input_tokens":16,"output_tokens":16,"cache_read_tokens":16,"cache_write_tokens":0},"href":"round-001/agy-standard-A.zip"},{"batch":0,"host":"agy","mode":"repl","campaign":"A","id":"round-001-agy-repl-A","model":"gemini-4-hydrogen-high","commit":"714e9ff12caf3b0e78093a7a225edcb9d3c7aa59","status":"completed","seed":"234942809","pack":"267957adc214516cda4b4ee16376338fe421baacf65fc705e0b39f0a1a8a66e5","conditions":"66da5aaa23598408a4a19ca6f5c04ee131e8a38f30b342c8dde4404a92acf6f7","policy":"input_tokens 是宿主原报的新输入，cache_read_tokens 另报。逐个模型步骤只计一次，缓存写入和隐藏的服务重试无可用值。","matchable":true,"group":"[\"agy\",\"A\",\"gemini-4-hydrogen-high\",\"267957adc214516cda4b4ee16376338fe421baacf65fc705e0b39f0a1a8a66e5\",\"234942809\",\"66da5aaa23598408a4a19ca6f5c04ee131e8a38f30b342c8dde4404a92acf6f7\"]","turns":[{"turn":1,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 3"],"format_passed":1,"tool_actions":3,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":22.0,"model_steps":4,"tool_errors":0,"input_tokens":24506,"output_tokens":1711,"cache_read_tokens":45630,"cache_write_tokens":null},{"turn":2,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 4"],"format_passed":1,"tool_actions":4,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":55.0,"model_steps":5,"tool_errors":0,"input_tokens":15799,"output_tokens":4393,"cache_read_tokens":93502,"cache_write_tokens":null},{"turn":3,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 2"],"format_passed":1,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":25.0,"model_steps":3,"tool_errors":0,"input_tokens":8182,"output_tokens":1474,"cache_read_tokens":69127,"cache_write_tokens":null},{"turn":4,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 2"],"format_passed":1,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":24.0,"model_steps":3,"tool_errors":0,"input_tokens":7787,"output_tokens":1210,"cache_read_tokens":74401,"cache_write_tokens":null},{"turn":5,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 3"],"format_passed":1,"tool_actions":3,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":41.0,"model_steps":4,"tool_errors":0,"input_tokens":12318,"output_tokens":2408,"cache_read_tokens":109498,"cache_write_tokens":null},{"turn":6,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 1"],"format_passed":1,"tool_actions":1,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":19.0,"model_steps":2,"tool_errors":0,"input_tokens":4939,"output_tokens":529,"cache_read_tokens":60876,"cache_write_tokens":null},{"turn":7,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 1"],"format_passed":1,"tool_actions":1,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":20.0,"model_steps":2,"tool_errors":0,"input_tokens":5449,"output_tokens":1104,"cache_read_tokens":62587,"cache_write_tokens":null},{"turn":8,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 2"],"format_passed":1,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":39.0,"model_steps":3,"tool_errors":0,"input_tokens":8622,"output_tokens":848,"cache_read_tokens":98922,"cache_write_tokens":null},{"turn":9,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 1"],"format_passed":1,"tool_actions":1,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":26.0,"model_steps":2,"tool_errors":0,"input_tokens":4568,"output_tokens":1908,"cache_read_tokens":72099,"cache_write_tokens":null},{"turn":10,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 2"],"format_passed":1,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":40.0,"model_steps":3,"tool_errors":0,"input_tokens":7860,"output_tokens":1085,"cache_read_tokens":112853,"cache_write_tokens":null},{"turn":11,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 2"],"format_passed":1,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":44.0,"model_steps":3,"tool_errors":0,"input_tokens":8577,"output_tokens":1623,"cache_read_tokens":118756,"cache_write_tokens":null},{"turn":12,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 2"],"format_passed":1,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":45.0,"model_steps":3,"tool_errors":0,"input_tokens":8318,"output_tokens":1107,"cache_read_tokens":126431,"cache_write_tokens":null},{"turn":13,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 1"],"format_passed":1,"tool_actions":1,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":27.0,"model_steps":2,"tool_errors":0,"input_tokens":5595,"output_tokens":1104,"cache_read_tokens":87692,"cache_write_tokens":null},{"turn":14,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 2"],"format_passed":1,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":55.0,"model_steps":3,"tool_errors":0,"input_tokens":7817,"output_tokens":970,"cache_read_tokens":136801,"cache_write_tokens":null},{"turn":15,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 2"],"format_passed":1,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":52.0,"model_steps":3,"tool_errors":0,"input_tokens":7769,"output_tokens":823,"cache_read_tokens":141894,"cache_write_tokens":null},{"turn":16,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 1"],"format_passed":1,"tool_actions":1,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":38.0,"model_steps":2,"tool_errors":0,"input_tokens":5169,"output_tokens":2355,"cache_read_tokens":99158,"cache_write_tokens":null}],"complete":true,"totals":{"passed":16,"format_passed":16,"tool_actions":31,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":572.0,"model_steps":47,"tool_errors":0,"input_tokens":143275,"output_tokens":24652,"cache_read_tokens":1510227,"cache_write_tokens":null},"known":{"passed":16,"format_passed":16,"tool_actions":16,"exact_repeat_tool_calls":15,"native_exact_repeat_tool_calls":16,"elapsed_s":16,"model_steps":16,"tool_errors":16,"input_tokens":16,"output_tokens":16,"cache_read_tokens":16,"cache_write_tokens":0},"href":"round-001/agy-repl-A.zip"},{"batch":0,"host":"agy","mode":"standard","campaign":"B","id":"round-001-agy-standard-B","model":"gemini-4-hydrogen-high","commit":"","status":"completed","seed":"234942809","pack":"c8df16ece06f4dcf1bbe92d98507e38a03005fce4dfb0dd9d99e7791735d4a75","conditions":"66da5aaa23598408a4a19ca6f5c04ee131e8a38f30b342c8dde4404a92acf6f7","policy":"input_tokens 是宿主原报的新输入，cache_read_tokens 另报。逐个模型步骤只计一次，缓存写入和隐藏的服务重试无可用值。","matchable":true,"group":"[\"agy\",\"B\",\"gemini-4-hydrogen-high\",\"c8df16ece06f4dcf1bbe92d98507e38a03005fce4dfb0dd9d99e7791735d4a75\",\"234942809\",\"66da5aaa23598408a4a19ca6f5c04ee131e8a38f30b342c8dde4404a92acf6f7\"]","turns":[{"turn":1,"passed":true,"reasons":[],"tools":["run_command × 6","read_file × 4"],"format_passed":1,"tool_actions":10,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":36.0,"model_steps":7,"tool_errors":0,"input_tokens":49455,"output_tokens":6808,"cache_read_tokens":169228,"cache_write_tokens":null},{"turn":2,"passed":true,"reasons":[],"tools":["read_file × 2","run_command × 2"],"format_passed":1,"tool_actions":4,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":16.0,"model_steps":4,"tool_errors":1,"input_tokens":12049,"output_tokens":1612,"cache_read_tokens":175520,"cache_write_tokens":null},{"turn":3,"passed":true,"reasons":[],"tools":["read_file × 2","run_command × 3","write_file × 1"],"format_passed":1,"tool_actions":6,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":35.0,"model_steps":6,"tool_errors":0,"input_tokens":16748,"output_tokens":4563,"cache_read_tokens":294556,"cache_write_tokens":null},{"turn":4,"passed":true,"reasons":[],"tools":["read_file × 2","run_command × 2"],"format_passed":1,"tool_actions":4,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":17.0,"model_steps":4,"tool_errors":0,"input_tokens":11494,"output_tokens":2977,"cache_read_tokens":215934,"cache_write_tokens":null},{"turn":5,"passed":true,"reasons":[],"tools":["read_file × 4","run_command × 5","edit_file × 2"],"format_passed":1,"tool_actions":11,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":40.0,"model_steps":8,"tool_errors":1,"input_tokens":27185,"output_tokens":4442,"cache_read_tokens":502670,"cache_write_tokens":null},{"turn":6,"passed":true,"reasons":[],"tools":["read_file × 6","run_command × 3","edit_file × 3"],"format_passed":1,"tool_actions":12,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":34.0,"model_steps":7,"tool_errors":1,"input_tokens":20313,"output_tokens":3543,"cache_read_tokens":524105,"cache_write_tokens":null},{"turn":7,"passed":true,"reasons":[],"tools":["read_file × 4","run_command × 1"],"format_passed":1,"tool_actions":5,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":13.0,"model_steps":4,"tool_errors":0,"input_tokens":47761,"output_tokens":1074,"cache_read_tokens":396063,"cache_write_tokens":null},{"turn":8,"passed":true,"reasons":[],"tools":["read_file × 3","run_command × 4"],"format_passed":1,"tool_actions":7,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":17.0,"model_steps":6,"tool_errors":2,"input_tokens":18356,"output_tokens":1267,"cache_read_tokens":742927,"cache_write_tokens":null},{"turn":9,"passed":true,"reasons":[],"tools":["read_file × 1","run_command × 1"],"format_passed":1,"tool_actions":2,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":8.0,"model_steps":3,"tool_errors":0,"input_tokens":7245,"output_tokens":1692,"cache_read_tokens":384630,"cache_write_tokens":null},{"turn":10,"passed":true,"reasons":[],"tools":["read_file × 2","run_command × 1"],"format_passed":1,"tool_actions":3,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":8.0,"model_steps":3,"tool_errors":0,"input_tokens":8380,"output_tokens":1528,"cache_read_tokens":392050,"cache_write_tokens":null},{"turn":11,"passed":true,"reasons":[],"tools":["read_file × 6","run_command × 2","edit_file × 3"],"format_passed":1,"tool_actions":11,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":24.0,"model_steps":6,"tool_errors":0,"input_tokens":17583,"output_tokens":2467,"cache_read_tokens":806882,"cache_write_tokens":null},{"turn":12,"passed":true,"reasons":[],"tools":["read_file × 4","run_command × 2","edit_file × 1"],"format_passed":1,"tool_actions":7,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":23.0,"model_steps":5,"tool_errors":0,"input_tokens":13754,"output_tokens":3117,"cache_read_tokens":708596,"cache_write_tokens":null},{"turn":13,"passed":true,"reasons":[],"tools":["read_file × 4","run_command × 1"],"format_passed":1,"tool_actions":5,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":11.0,"model_steps":4,"tool_errors":0,"input_tokens":11324,"output_tokens":636,"cache_read_tokens":589927,"cache_write_tokens":null},{"turn":14,"passed":true,"reasons":[],"tools":["read_file × 1","run_command × 2"],"format_passed":1,"tool_actions":3,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":16.0,"model_steps":4,"tool_errors":0,"input_tokens":11173,"output_tokens":2161,"cache_read_tokens":601454,"cache_write_tokens":null},{"turn":15,"passed":true,"reasons":[],"tools":["read_file × 4","run_command × 2"],"format_passed":1,"tool_actions":6,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":13.0,"model_steps":4,"tool_errors":0,"input_tokens":14484,"output_tokens":1442,"cache_read_tokens":630017,"cache_write_tokens":null},{"turn":16,"passed":true,"reasons":[],"tools":["read_file × 3","run_command × 3"],"format_passed":1,"tool_actions":6,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":38.0,"model_steps":6,"tool_errors":0,"input_tokens":16417,"output_tokens":5652,"cache_read_tokens":998961,"cache_write_tokens":null}],"complete":true,"totals":{"passed":16,"format_passed":16,"tool_actions":102,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":349.0,"model_steps":81,"tool_errors":5,"input_tokens":303721,"output_tokens":44981,"cache_read_tokens":8133520,"cache_write_tokens":null},"known":{"passed":16,"format_passed":16,"tool_actions":16,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":16,"elapsed_s":16,"model_steps":16,"tool_errors":16,"input_tokens":16,"output_tokens":16,"cache_read_tokens":16,"cache_write_tokens":0},"href":"round-001/agy-standard-B.zip"},{"batch":0,"host":"agy","mode":"repl","campaign":"B","id":"round-001-agy-repl-B","model":"gemini-4-hydrogen-high","commit":"714e9ff12caf3b0e78093a7a225edcb9d3c7aa59","status":"completed","seed":"234942809","pack":"c8df16ece06f4dcf1bbe92d98507e38a03005fce4dfb0dd9d99e7791735d4a75","conditions":"66da5aaa23598408a4a19ca6f5c04ee131e8a38f30b342c8dde4404a92acf6f7","policy":"input_tokens 是宿主原报的新输入，cache_read_tokens 另报。逐个模型步骤只计一次，缓存写入和隐藏的服务重试无可用值。","matchable":true,"group":"[\"agy\",\"B\",\"gemini-4-hydrogen-high\",\"c8df16ece06f4dcf1bbe92d98507e38a03005fce4dfb0dd9d99e7791735d4a75\",\"234942809\",\"66da5aaa23598408a4a19ca6f5c04ee131e8a38f30b342c8dde4404a92acf6f7\"]","turns":[{"turn":1,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 10"],"format_passed":1,"tool_actions":10,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":53.0,"model_steps":11,"tool_errors":0,"input_tokens":43370,"output_tokens":7534,"cache_read_tokens":207407,"cache_write_tokens":null},{"turn":2,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 5"],"format_passed":1,"tool_actions":5,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":31.0,"model_steps":6,"tool_errors":0,"input_tokens":17479,"output_tokens":2928,"cache_read_tokens":211266,"cache_write_tokens":null},{"turn":3,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 4"],"format_passed":1,"tool_actions":4,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":34.0,"model_steps":5,"tool_errors":0,"input_tokens":13752,"output_tokens":5516,"cache_read_tokens":208690,"cache_write_tokens":null},{"turn":4,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 4"],"format_passed":1,"tool_actions":4,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":24.0,"model_steps":5,"tool_errors":0,"input_tokens":14904,"output_tokens":3967,"cache_read_tokens":241801,"cache_write_tokens":null},{"turn":5,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 4","edit_file × 2"],"format_passed":1,"tool_actions":6,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":39.0,"model_steps":6,"tool_errors":0,"input_tokens":18518,"output_tokens":4628,"cache_read_tokens":343075,"cache_write_tokens":null},{"turn":6,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 5","edit_file × 3"],"format_passed":1,"tool_actions":8,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":35.0,"model_steps":7,"tool_errors":0,"input_tokens":20523,"output_tokens":3333,"cache_read_tokens":456408,"cache_write_tokens":null},{"turn":7,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 3"],"format_passed":1,"tool_actions":3,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":15.0,"model_steps":4,"tool_errors":0,"input_tokens":10211,"output_tokens":1349,"cache_read_tokens":283519,"cache_write_tokens":null},{"turn":8,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 2"],"format_passed":1,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":13.0,"model_steps":3,"tool_errors":0,"input_tokens":8234,"output_tokens":1311,"cache_read_tokens":222356,"cache_write_tokens":null},{"turn":9,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 2"],"format_passed":1,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":14.0,"model_steps":3,"tool_errors":0,"input_tokens":8153,"output_tokens":2216,"cache_read_tokens":233085,"cache_write_tokens":null},{"turn":10,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 2"],"format_passed":1,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":13.0,"model_steps":3,"tool_errors":0,"input_tokens":7316,"output_tokens":1729,"cache_read_tokens":244016,"cache_write_tokens":null},{"turn":11,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 3","edit_file × 3"],"format_passed":1,"tool_actions":6,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":23.0,"model_steps":5,"tool_errors":0,"input_tokens":16250,"output_tokens":3183,"cache_read_tokens":425932,"cache_write_tokens":null},{"turn":12,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 3","edit_file × 1"],"format_passed":1,"tool_actions":4,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":31.0,"model_steps":5,"tool_errors":0,"input_tokens":14116,"output_tokens":4309,"cache_read_tokens":466193,"cache_write_tokens":null},{"turn":13,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 2"],"format_passed":1,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":8.0,"model_steps":3,"tool_errors":0,"input_tokens":8564,"output_tokens":875,"cache_read_tokens":292282,"cache_write_tokens":null},{"turn":14,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 2"],"format_passed":1,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":20.0,"model_steps":3,"tool_errors":0,"input_tokens":7561,"output_tokens":2100,"cache_read_tokens":300806,"cache_write_tokens":null},{"turn":15,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 4"],"format_passed":1,"tool_actions":4,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":22.0,"model_steps":5,"tool_errors":0,"input_tokens":13003,"output_tokens":2450,"cache_read_tokens":522650,"cache_write_tokens":null},{"turn":16,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 3"],"format_passed":1,"tool_actions":3,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":30.0,"model_steps":4,"tool_errors":0,"input_tokens":12273,"output_tokens":4857,"cache_read_tokens":439929,"cache_write_tokens":null}],"complete":true,"totals":{"passed":16,"format_passed":16,"tool_actions":67,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":405.0,"model_steps":78,"tool_errors":0,"input_tokens":234227,"output_tokens":52285,"cache_read_tokens":5099415,"cache_write_tokens":null},"known":{"passed":16,"format_passed":16,"tool_actions":16,"exact_repeat_tool_calls":11,"native_exact_repeat_tool_calls":16,"elapsed_s":16,"model_steps":16,"tool_errors":16,"input_tokens":16,"output_tokens":16,"cache_read_tokens":16,"cache_write_tokens":0},"href":"round-001/agy-repl-B.zip"},{"batch":0,"host":"agy","mode":"standard","campaign":"C","id":"round-001-agy-standard-C","model":"gemini-4-hydrogen-high","commit":"","status":"completed","seed":"234942809","pack":"09647a8fe598538551e38935bd0c69de13f3e299bd68b79d9a297967c0d58a4c","conditions":"66da5aaa23598408a4a19ca6f5c04ee131e8a38f30b342c8dde4404a92acf6f7","policy":"input_tokens 是宿主原报的新输入，cache_read_tokens 另报。逐个模型步骤只计一次，缓存写入和隐藏的服务重试无可用值。","matchable":true,"group":"[\"agy\",\"C\",\"gemini-4-hydrogen-high\",\"09647a8fe598538551e38935bd0c69de13f3e299bd68b79d9a297967c0d58a4c\",\"234942809\",\"66da5aaa23598408a4a19ca6f5c04ee131e8a38f30b342c8dde4404a92acf6f7\"]","turns":[{"turn":1,"passed":true,"reasons":[],"tools":["read_file × 4","run_command × 8","write_file × 1"],"format_passed":1,"tool_actions":13,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":55.0,"model_steps":10,"tool_errors":2,"input_tokens":39943,"output_tokens":7529,"cache_read_tokens":190086,"cache_write_tokens":null},{"turn":2,"passed":true,"reasons":[],"tools":["read_file × 1","run_command × 2","write_file × 1"],"format_passed":1,"tool_actions":4,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":19.0,"model_steps":5,"tool_errors":0,"input_tokens":12050,"output_tokens":2502,"cache_read_tokens":153609,"cache_write_tokens":null},{"turn":3,"passed":true,"reasons":[],"tools":["read_file × 2","run_command × 2","write_file × 1"],"format_passed":1,"tool_actions":5,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":22.0,"model_steps":5,"tool_errors":0,"input_tokens":14598,"output_tokens":3181,"cache_read_tokens":171067,"cache_write_tokens":null},{"turn":4,"passed":true,"reasons":[],"tools":["read_file × 2","run_command × 3","write_file × 1"],"format_passed":1,"tool_actions":6,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":43.0,"model_steps":6,"tool_errors":0,"input_tokens":17153,"output_tokens":8181,"cache_read_tokens":250600,"cache_write_tokens":null},{"turn":5,"passed":true,"reasons":[],"tools":["read_file × 2","write_file × 1","run_command × 1"],"format_passed":1,"tool_actions":4,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":18.0,"model_steps":4,"tool_errors":0,"input_tokens":10718,"output_tokens":2975,"cache_read_tokens":197446,"cache_write_tokens":null},{"turn":6,"passed":true,"reasons":[],"tools":["read_file × 1","run_command × 3","write_file × 1"],"format_passed":1,"tool_actions":5,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":24.0,"model_steps":5,"tool_errors":0,"input_tokens":14587,"output_tokens":4704,"cache_read_tokens":270761,"cache_write_tokens":null},{"turn":7,"passed":true,"reasons":[],"tools":["read_file × 1","run_command × 3","write_file × 1"],"format_passed":1,"tool_actions":5,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":30.0,"model_steps":5,"tool_errors":0,"input_tokens":14199,"output_tokens":5765,"cache_read_tokens":315606,"cache_write_tokens":null},{"turn":8,"passed":true,"reasons":[],"tools":["read_file × 4","run_command × 2","write_file × 1"],"format_passed":1,"tool_actions":7,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":24.0,"model_steps":5,"tool_errors":0,"input_tokens":13911,"output_tokens":4767,"cache_read_tokens":362277,"cache_write_tokens":null},{"turn":9,"passed":true,"reasons":[],"tools":["read_file × 1","write_file × 1","run_command × 2"],"format_passed":1,"tool_actions":4,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":27.0,"model_steps":5,"tool_errors":0,"input_tokens":15899,"output_tokens":5431,"cache_read_tokens":399083,"cache_write_tokens":null},{"turn":10,"passed":true,"reasons":[],"tools":["read_file × 2","run_command × 2","write_file × 1"],"format_passed":1,"tool_actions":5,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":28.0,"model_steps":5,"tool_errors":0,"input_tokens":13814,"output_tokens":5596,"cache_read_tokens":435712,"cache_write_tokens":null},{"turn":11,"passed":true,"reasons":[],"tools":["read_file × 2","write_file × 1","run_command × 1"],"format_passed":1,"tool_actions":4,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":14.0,"model_steps":4,"tool_errors":0,"input_tokens":10535,"output_tokens":2010,"cache_read_tokens":372898,"cache_write_tokens":null},{"turn":12,"passed":true,"reasons":[],"tools":["read_file × 2","run_command × 4","write_file × 1"],"format_passed":1,"tool_actions":7,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":38.0,"model_steps":6,"tool_errors":0,"input_tokens":20051,"output_tokens":6953,"cache_read_tokens":602067,"cache_write_tokens":null},{"turn":13,"passed":true,"reasons":[],"tools":["read_file × 2","run_command × 2","write_file × 1"],"format_passed":1,"tool_actions":5,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":31.0,"model_steps":5,"tool_errors":0,"input_tokens":14349,"output_tokens":7157,"cache_read_tokens":553759,"cache_write_tokens":null},{"turn":14,"passed":true,"reasons":[],"tools":["read_file × 2","run_command × 2","write_file × 1"],"format_passed":1,"tool_actions":5,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":29.0,"model_steps":5,"tool_errors":0,"input_tokens":15831,"output_tokens":5708,"cache_read_tokens":604786,"cache_write_tokens":null},{"turn":15,"passed":true,"reasons":[],"tools":["read_file × 3","run_command × 4","write_file × 1"],"format_passed":1,"tool_actions":8,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":40.0,"model_steps":6,"tool_errors":1,"input_tokens":21008,"output_tokens":7832,"cache_read_tokens":790999,"cache_write_tokens":null},{"turn":16,"passed":true,"reasons":[],"tools":["read_file × 1","run_command × 3","write_file × 1"],"format_passed":1,"tool_actions":5,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":40.0,"model_steps":6,"tool_errors":0,"input_tokens":19021,"output_tokens":7723,"cache_read_tokens":862100,"cache_write_tokens":null}],"complete":true,"totals":{"passed":16,"format_passed":16,"tool_actions":92,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":482.0,"model_steps":87,"tool_errors":3,"input_tokens":267667,"output_tokens":88014,"cache_read_tokens":6532856,"cache_write_tokens":null},"known":{"passed":16,"format_passed":16,"tool_actions":16,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":16,"elapsed_s":16,"model_steps":16,"tool_errors":16,"input_tokens":16,"output_tokens":16,"cache_read_tokens":16,"cache_write_tokens":0},"href":"round-001/agy-standard-C.zip"},{"batch":0,"host":"agy","mode":"repl","campaign":"C","id":"round-001-agy-repl-C","model":"gemini-4-hydrogen-high","commit":"714e9ff12caf3b0e78093a7a225edcb9d3c7aa59","status":"completed","seed":"234942809","pack":"09647a8fe598538551e38935bd0c69de13f3e299bd68b79d9a297967c0d58a4c","conditions":"66da5aaa23598408a4a19ca6f5c04ee131e8a38f30b342c8dde4404a92acf6f7","policy":"input_tokens 是宿主原报的新输入，cache_read_tokens 另报。逐个模型步骤只计一次，缓存写入和隐藏的服务重试无可用值。","matchable":true,"group":"[\"agy\",\"C\",\"gemini-4-hydrogen-high\",\"09647a8fe598538551e38935bd0c69de13f3e299bd68b79d9a297967c0d58a4c\",\"234942809\",\"66da5aaa23598408a4a19ca6f5c04ee131e8a38f30b342c8dde4404a92acf6f7\"]","turns":[{"turn":1,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 5"],"format_passed":1,"tool_actions":5,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":52.0,"model_steps":6,"tool_errors":1,"input_tokens":29853,"output_tokens":3499,"cache_read_tokens":96063,"cache_write_tokens":null},{"turn":2,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 2"],"format_passed":1,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":21.0,"model_steps":3,"tool_errors":0,"input_tokens":8462,"output_tokens":1649,"cache_read_tokens":66138,"cache_write_tokens":null},{"turn":3,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 2"],"format_passed":1,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":25.0,"model_steps":3,"tool_errors":0,"input_tokens":7385,"output_tokens":2024,"cache_read_tokens":74978,"cache_write_tokens":null},{"turn":4,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 4"],"format_passed":1,"tool_actions":4,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":102.0,"model_steps":5,"tool_errors":0,"input_tokens":20288,"output_tokens":13183,"cache_read_tokens":155079,"cache_write_tokens":null},{"turn":5,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 2"],"format_passed":1,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":31.0,"model_steps":3,"tool_errors":0,"input_tokens":8840,"output_tokens":2366,"cache_read_tokens":131203,"cache_write_tokens":null},{"turn":6,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 2"],"format_passed":1,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":29.0,"model_steps":3,"tool_errors":0,"input_tokens":8580,"output_tokens":2874,"cache_read_tokens":142951,"cache_write_tokens":null},{"turn":7,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 3"],"format_passed":1,"tool_actions":3,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":41.0,"model_steps":4,"tool_errors":0,"input_tokens":11274,"output_tokens":3253,"cache_read_tokens":216162,"cache_write_tokens":null},{"turn":8,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 2"],"format_passed":1,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":26.0,"model_steps":3,"tool_errors":0,"input_tokens":9540,"output_tokens":1956,"cache_read_tokens":180995,"cache_write_tokens":null},{"turn":9,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 2"],"format_passed":1,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":40.0,"model_steps":3,"tool_errors":0,"input_tokens":10313,"output_tokens":4755,"cache_read_tokens":194227,"cache_write_tokens":null},{"turn":10,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 2"],"format_passed":1,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":33.0,"model_steps":3,"tool_errors":0,"input_tokens":8148,"output_tokens":2863,"cache_read_tokens":212339,"cache_write_tokens":null},{"turn":11,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 2"],"format_passed":1,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":32.0,"model_steps":3,"tool_errors":0,"input_tokens":8458,"output_tokens":1724,"cache_read_tokens":225659,"cache_write_tokens":null},{"turn":12,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 2"],"format_passed":1,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":35.0,"model_steps":3,"tool_errors":0,"input_tokens":10359,"output_tokens":3820,"cache_read_tokens":237299,"cache_write_tokens":null},{"turn":13,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 2"],"format_passed":1,"tool_actions":2,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":39.0,"model_steps":3,"tool_errors":0,"input_tokens":9014,"output_tokens":4493,"cache_read_tokens":259994,"cache_write_tokens":null},{"turn":14,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 3"],"format_passed":1,"tool_actions":3,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":47.0,"model_steps":4,"tool_errors":0,"input_tokens":10656,"output_tokens":2287,"cache_read_tokens":374402,"cache_write_tokens":null},{"turn":15,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 3"],"format_passed":1,"tool_actions":3,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":63.0,"model_steps":4,"tool_errors":0,"input_tokens":12130,"output_tokens":5683,"cache_read_tokens":400370,"cache_write_tokens":null},{"turn":16,"passed":true,"reasons":[],"tools":["mcp_agy-python-repl_conversation_run_code × 3"],"format_passed":1,"tool_actions":3,"exact_repeat_tool_calls":0,"native_exact_repeat_tool_calls":0,"elapsed_s":58.0,"model_steps":4,"tool_errors":0,"input_tokens":12256,"output_tokens":3914,"cache_read_tokens":429147,"cache_write_tokens":null}],"complete":true,"totals":{"passed":16,"format_passed":16,"tool_actions":41,"exact_repeat_tool_calls":null,"native_exact_repeat_tool_calls":0,"elapsed_s":674.0,"model_steps":57,"tool_errors":1,"input_tokens":185556,"output_tokens":60343,"cache_read_tokens":3397006,"cache_write_tokens":null},"known":{"passed":16,"format_passed":16,"tool_actions":16,"exact_repeat_tool_calls":15,"native_exact_repeat_tool_calls":16,"elapsed_s":16,"model_steps":16,"tool_errors":16,"input_tokens":16,"output_tokens":16,"cache_read_tokens":16,"cache_write_tokens":0},"href":"round-001/agy-repl-C.zip"}],"metrics":{"passed":["通过回合","回合"],"format_passed":["仅提交规定格式的答卷","回合"],"tool_actions":["工具调用","次"],"exact_repeat_tool_calls":["同参再次调用 · 可从公开原文复算","次"],"native_exact_repeat_tool_calls":["同参再次调用 · 按原始参数编号","次"],"elapsed_s":["耗时","秒"],"model_steps":["模型步数","步"],"tool_errors":["工具错误","次"],"input_tokens":["输入 token","token"],"output_tokens":["输出 token","token"],"cache_read_tokens":["缓存读 token","token"],"cache_write_tokens":["缓存写 token","token"]},"campaigns":{"A":{"name":"四机发布故障复盘","titles":{"1":"建基线","2":"查真正的重试","3":"跨机时间窗口","4":"关联发布记录","5":"接收迟到批","6":"重算影响","7":"同一批重投","8":"处理工单并列","9":"交接保存","10":"跨进程接手","11":"撤销且不复活","12":"破损分片","13":"更换完整分片","14":"提出回滚名单","15":"新维护豁免","16":"交付可重算的复盘"}},"B":{"name":"多仓插件升级与回退","titles":{"1":"盘点有效配置","2":"找调用路径","3":"缩小故障面","4":"界定改动","5":"局部修复","6":"外部仓变更","7":"长测试误绿","8":"超时接续","9":"保存中间版本","10":"接续追问","11":"跨仓重命名","12":"阻断坏发布","13":"幂等重试","14":"只回退一处","15":"随机交叉验收","16":"交付发布件"}},"C":{"name":"跨模型用量与费用对账","titles":{"1":"建立账本","2":"识别重复和重试","3":"两种缓存协议","4":"跨午夜","5":"迟到价目表","6":"按成功任务分摊","7":"对账差异","8":"找漏数","9":"冻结上期","10":"跨进程回访","11":"混入重复付款","12":"成本异常追根","13":"补发用量","14":"输出边界","15":"重试导出","16":"交付财务摘要"}}}}
+  </script>
+  <script>
+   "use strict";
+const data = JSON.parse(document.getElementById('dataset').textContent);
+const $ = id => document.getElementById(id), runs = data.runs, metrics = data.metrics;
+const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 15 }), statuses = { completed: '已完成', interrupted: '已中断', blocked: '受阻', failed: '运行失败', running: '运行中', pending: '尚未开始', unavailable: '不可用', not_run: '未运行', invalid: '无效' };
+const el = (tag, cls, txt) => {
+    const n = document.createElement(tag);
+    if (cls)
+        n.className = cls;
+    if (txt !== undefined)
+        n.textContent = txt;
+    return n;
+};
+const add = (parent, tag, cls, txt) => parent.appendChild(el(tag, cls, txt));
+const clean = n => n.replaceChildren();
+const mode = r => r.mode === 'standard' ? '标准' : 'REPL';
+const commit = r => r.commit ? (r.commit.match(/^[0-9a-f]{12,}$/i) ? r.commit.slice(0, 10) : r.commit) : '提交未记录';
+const nick = r => data.batches[r.batch] + ' · ' + mode(r) + (r.mode === 'repl' ? ' · ' + commit(r) : '');
+const show = x => x === null || x === undefined ? '未知' : number.format(x);
+const status = r => statuses[r.status] || r.status || '状态未知';
+const state = t => !t ? ['absent', '未收件'] : t.passed === null ? ['unknown', '未判分'] : t.passed ? ['pass', '通过'] : ['fail', '未通过'];
+const metric = () => $('metric').value;
+const val = r => r ? r.totals[metric()] : null;
+let current = null, activeTurn = 1;
+runs.forEach((r, i) => r.index = i);
+function opt(select, value, label) {
+    select.add(new Option(label, String(value)));
+}
+function scoped() {
+    return runs.filter(r => r.host === $('host').value && r.campaign === $('campaign').value);
+}
+function same(r) {
+    return runs.filter(x => x.group === r.group);
+}
+function baseline(r) {
+    return same(r).find(x => x.mode === 'standard' && x.batch <= r.batch) || null;
+}
+function previous(r) {
+    if (r.mode !== 'repl' || !r.commit)
+        return null;
+    return same(r).filter(x => x.mode === 'repl' && x.commit && x.commit !== r.commit && x.batch < r.batch && x.complete).at(-1) || null;
+}
+function delta(current, ref) {
+    const a = val(current), b = val(ref);
+    if (a === null || b === null)
+        return null;
+    const d = a - b;
+    return (d > 0 ? '+' : '') + show(Number(d.toPrecision(15)));
+}
+function note(r) {
+    if (!r)
+        return '';
+    if (!r.complete)
+        return (r.status === 'completed' ? '完成记录不全' : status(r)) + ' · 已收 ' + r.turns.length + '/16 回合';
+    if (val(r) === null && metric().includes('tokens') && r.known.model_steps < 16)
+        return '模型步数有记录 ' + r.known.model_steps + '/16 回合';
+    if (val(r) === null)
+        return '此指标有记录 ' + r.known[metric()] + '/16 回合';
+    return status(r) + ' · 16/16 回合';
+}
+function archive(parent, r, label) {
+    if (!r.href) {
+        add(parent, 'span', 'meta', '归档未提供');
+        return;
+    }
+    const a = add(parent, 'a', 'anchor', label);
+    a.href = r.href;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+}
+function selectRun(r) {
+    current = r;
+    activeTurn = r.turns[0]?.turn || 1;
+    $('run').value = String(r.index);
+    render();
+}
+function chooseScope() {
+    const rows = scoped();
+    const picker = $('run');
+    clean(picker);
+    const ordered = [...rows].sort((a, b) => b.batch - a.batch || Number(b.mode === 'repl') - Number(a.mode === 'repl') || b.index - a.index);
+    ordered.forEach(r => opt(picker, r.index, nick(r) + ' · ' + (r.model || '模型未记录')));
+    picker.disabled = !rows.length;
+    if (ordered.length)
+        selectRun(ordered[0]);
+    else {
+        current = null;
+        $('empty').hidden = false;
+        $('report').hidden = true;
+    }
+}
+function card(container, label, r, refType) {
+    const box = add(container, 'div', 'score-card' + (refType === 'current' ? ' current' : ''));
+    add(box, 'div', 'score-label', label);
+    const v = val(r), read = add(box, 'div', 'score-value', r ? show(v) : '—');
+    if (v !== null)
+        add(read, 'span', 'score-unit', metrics[metric()][1]);
+    if (!r) {
+        add(box, 'p', 'score-meta', refType === 'baseline' ? '没有同条件的标准运行' : '没有同条件、已完成的更早 REPL 提交');
+        return;
+    }
+    add(box, 'p', 'score-meta', nick(r));
+    if (refType === 'current') {
+        add(box, 'p', 'difference', note(r));
+        return;
+    }
+    if (r === current) {
+        add(box, 'p', 'difference', '当前查看的就是此参照');
+        return;
+    }
+    const d = delta(current, r);
+    add(box, 'p', 'difference', d === null ? '差值未知 · ' + (val(current) === null ? note(current) : note(r)) : '差值 ' + d + ' ' + metrics[metric()][1]);
+}
+function comparables() {
+    const d = $('cards');
+    clean(d);
+    card(d, '当前运行', current, 'current');
+    card(d, '首次标准', baseline(current), 'baseline');
+    card(d, '前次 REPL', previous(current), 'previous');
+    const cohort = same(current).filter(x => x.batch <= current.batch && x.mode === 'repl' && x.commit && x.complete && val(x) !== null);
+    const n = new Set(cohort.map(r => r.commit)).size;
+    $('trend').textContent = n < 2 ? '趋势未建立。截至所选批次，同条件且该指标完整的 REPL 提交有 ' + n + ' 个，至少需要两个不同提交才能观察变化。' : '截至所选批次，有 ' + n + ' 个不同的 REPL 提交可比较。表中列出实测差值，稳定改善仍需独立复测。';
+}
+function mismatch(r) {
+    const reasons = [];
+    if (r.model !== current.model)
+        reasons.push('模型不同');
+    if (r.pack !== current.pack)
+        reasons.push('题包不同');
+    if (r.seed !== current.seed)
+        reasons.push('种子不同');
+    if (r.conditions !== current.conditions)
+        reasons.push('运行条件不同');
+    if (!r.matchable || !current.matchable)
+        reasons.push('模型或题包指纹不全');
+    return reasons.join('、') || '单独展示';
+}
+function history() {
+    const box = $('history'), rows = same(current);
+    clean(box);
+    const largest = Math.max(0, ...rows.map(val).filter(v => v !== null));
+    for (const r of rows) {
+        const tr = add(box, 'tr', r === current ? 'selected' : '');
+        const label = add(add(tr, 'td'), 'button', 'run-button', data.batches[r.batch]);
+        label.type = 'button';
+        label.setAttribute('aria-label', '查看 ' + nick(r));
+        label.onclick = () => selectRun(r);
+        add(tr, 'td', 'identifier', mode(r) + (r.mode === 'repl' ? ' · ' + commit(r) : ''));
+        add(tr, 'td', '', note(r));
+        const value = val(r), cell = add(tr, 'td', 'num', show(value));
+        if (value !== null && largest > 0) {
+            const track = add(cell, 'div', 'track');
+            track.setAttribute('aria-hidden', 'true');
+            const bar = add(track, 'span');
+            bar.style.width = (100 * value / largest) + '%';
+        }
+        for (const ref of [baseline(r), previous(r)]) {
+            add(tr, 'td', 'num', ref === r ? '参照' : ref ? (delta(r, ref) ?? '未知') : '—');
+        }
+        archive(add(tr, 'td'), r, '打开 ↗');
+    }
+    const others = scoped().filter(r => r.group !== current.group);
+    $('other').hidden = !others.length;
+    $('other-count').textContent = '另有 ' + others.length + ' 条运行条件不同，分开查看';
+    const list = $('other-list');
+    clean(list);
+    for (const r of others) {
+        const li = add(list, 'li');
+        const b = add(li, 'button', 'text-button', nick(r) + ' · ' + (r.model || '模型未记录'));
+        b.type = 'button';
+        b.onclick = () => selectRun(r);
+        li.append('　' + mismatch(r));
+    }
+}
+function turnDetail() {
+    const t = current.turns.find(t => t.turn === activeTurn), panel = $('detail');
+    clean(panel);
+    const head = add(panel, 'div', 'detail-title');
+    add(head, 'h3', '', String(activeTurn).padStart(2, '0') + ' · ' + (data.campaigns[current.campaign].titles[activeTurn] || '回合'));
+    const [key, txt] = state(t);
+    add(head, 'span', 'state state-' + key, txt);
+    if (!t) {
+        add(panel, 'p', 'hint', '这个回合尚无收件记录。');
+        return;
+    }
+    const facts = add(panel, 'dl', 'facts');
+    for (const [k, [label, unit]] of Object.entries(metrics)) {
+        if (k === 'passed')
+            continue;
+        const group = add(facts, 'div');
+        add(group, 'dt', '', label);
+        add(group, 'dd', '', show(t[k]) + (t[k] !== null && k === 'elapsed_s' ? ' ' + unit : ''));
+    }
+    if (t.reasons.length || t.passed === false) {
+        const reason = add(panel, 'div', 'reason');
+        add(reason, 'strong', '', t.passed === false ? '失败原因' : '记录说明');
+        if (t.reasons.length) {
+            const list = add(reason, 'ul');
+            for (const item of t.reasons)
+                add(list, 'li', '', item);
+        }
+        else
+            add(reason, 'p', '', '判分记录未提供具体原因。');
+    }
+    const tools = t.tools === null ? '未知' : t.tools.length ? t.tools.join('、') : '记录为空';
+    add(panel, 'p', 'detail-line', '工具记录　' + tools);
+    const link = add(panel, 'p', 'detail-line');
+    archive(link, current, '查看本次运行归档 ↗');
+}
+function turns() {
+    const group = $('turns');
+    clean(group);
+    $('received').textContent = '已收 ' + current.turns.length + '/16 回合 · 已判 ' + current.known.passed + ' 回合';
+    for (let n = 1; n <= 16; n++) {
+        const t = current.turns.find(t => t.turn === n), [key, txt] = state(t), b = add(group, 'button', 'turn');
+        b.type = 'button';
+        b.dataset.turn = n;
+        b.setAttribute('aria-pressed', String(n === activeTurn));
+        b.setAttribute('aria-label', '第 ' + n + ' 回合，' + txt);
+        add(b, 'b', '', String(n).padStart(2, '0'));
+        add(b, 'span', 'state-' + key, txt);
+        if (metric() !== 'passed') {
+            const x = t?.[metric()];
+            add(b, 'span', 'turn-metric', x === undefined ? '—' : show(x));
+        }
+        b.onclick = () => {
+            activeTurn = n;
+            for (const other of group.children)
+                other.setAttribute('aria-pressed', String(other === b));
+            turnDetail();
+        };
+    }
+    turnDetail();
+}
+function render() {
+    if (!current)
+        return;
+    $('empty').hidden = true;
+    $('report').hidden = false;
+    const r = current, k = metric();
+    $('comparison-title').textContent = metrics[k][0] + '对照';
+    $('metric-head').textContent = metrics[k][0] + (k === 'elapsed_s' ? '（秒）' : '');
+    $('model').textContent = r.host.toUpperCase() + ' · ' + (r.model || '模型未记录') + ' · ' + r.campaign + ' ' + data.campaigns[r.campaign].name;
+    const proof = $('proof');
+    clean(proof);
+    for (const [title, value] of [['运行', r.id || '未记录'], ['插件提交', r.commit || '未记录'], ['种子', r.seed || '未记录'], ['题包 SHA-256', r.pack || '未记录'], ['其他运行条件', r.conditions ? '记录指纹 ' + r.conditions : '未提供额外字段'], ...(r.policy ? [['本批计量说明', r.policy]] : [])])
+        add(proof, 'p', 'identifier', title + '　' + value);
+    $('unit-note').textContent = k.includes('tokens') ? r.host === 'dsh' ? 'DSH 的输入是供应方报告的总输入，已包含缓存读取。输入、缓存读与缓存写分别展示。缺失的字段保留为未知。' : 'AGY 的输入是新输入，缓存读取单列。每个可见模型步骤只计一次。缺失的字段保留为未知。' : '整流程指标需要 16 个回合全部完成且该指标齐全。未收件与显式零值分别显示。';
+    comparables();
+    history();
+    turns();
+}
+$('counts').textContent = data.batches.length + ' 批次　/　' + runs.length + ' 条运行';
+for (const host of ['dsh', 'agy'])
+    opt($('host'), host, host.toUpperCase());
+for (const [k, c] of Object.entries(data.campaigns))
+    opt($('campaign'), k, k + ' · ' + c.name);
+for (const [k, [label]] of Object.entries(metrics))
+    opt($('metric'), k, label);
+if (runs.length) {
+    $('host').value = runs[0].host;
+    $('campaign').value = runs[0].campaign;
+}
+for (const id of ['host', 'campaign'])
+    $(id).onchange = chooseScope;
+$('metric').onchange = render;
+$('run').onchange = () => selectRun(runs[Number($('run').value)]);
+chooseScope();
+  </script>
+ </body>
+</html>

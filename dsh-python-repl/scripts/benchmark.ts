@@ -202,18 +202,36 @@ export function summarizeRuns(runs: BenchRun[]) {
     }) }
 }
 
+const runtimeDirectories = ['lib', 'python', 'vendor']
+
 async function runtimeDigest(pluginRoot: string) {
-  const parts: string[] = []
+  const manifest = await readFile(join(pluginRoot, 'package.json'), 'utf8')
+  const parts: string[] = [`package.json:${sha(manifest)}`]
+  await stat(join(pluginRoot, 'lib/index.js'))
+  const files: string[] = JSON.parse(manifest).files ?? []
+  if (files.some(entry => entry.startsWith('lib/python_repl_core/'))) {
+    await stat(join(pluginRoot, 'lib/python_repl_core/__init__.py'))
+  }
   const scan = async (relative: string): Promise<void> => {
     for (const entry of (await readdir(join(pluginRoot, relative), { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
       const name = join(relative, entry.name)
       if (entry.isDirectory() && entry.name !== '__pycache__') await scan(name)
-      else if (entry.isFile() && entry.name.endsWith('.py')) parts.push(`${name}:${sha(await readFile(join(pluginRoot, name), 'utf8'))}`)
+      else if (entry.isFile() && /\.(?:js|py)$/.test(entry.name)) parts.push(`${name}:${sha(await readFile(join(pluginRoot, name), 'utf8'))}`)
     }
   }
-  parts.push(`lib/index.js:${sha(await readFile(join(pluginRoot, 'lib/index.js'), 'utf8'))}`)
-  await scan('python'); await scan('vendor')
+  for (const directory of runtimeDirectories) await scan(directory)
   return sha(parts.join('\n'))
+}
+
+export async function stageBenchmarkRuntime(pluginRoot: string, staged: string) {
+  const original = await runtimeDigest(pluginRoot)
+  await mkdir(staged, { recursive: true })
+  await cp(join(pluginRoot, 'package.json'), join(staged, 'package.json'))
+  for (const directory of runtimeDirectories) await cp(join(pluginRoot, directory), join(staged, directory), { recursive: true })
+  await symlink(await realpath(join(pluginRoot, 'node_modules')), join(staged, 'node_modules'))
+  const fingerprint = await runtimeDigest(staged)
+  if (fingerprint !== original || await runtimeDigest(pluginRoot) !== original) throw new Error('准备评测期间插件内容发生了变化，请在构建完成后重新运行')
+  return fingerprint
 }
 
 function totalMetrics(turns: RunMetrics[]): RunMetrics {
@@ -333,15 +351,8 @@ export async function runBenchmark(options: BenchOptions) {
   let pluginRoot = resolve(options.pluginRoot)
   let fingerprint: string | null = null
   if (!options.dryRun && options.mode === 'ptc') {
-    const original = await runtimeDigest(pluginRoot)
     const staged = join(runRoot, 'runtime')
-    await mkdir(join(staged, 'lib'), { recursive: true })
-    await cp(join(pluginRoot, 'lib/index.js'), join(staged, 'lib/index.js'))
-    await cp(join(pluginRoot, 'package.json'), join(staged, 'package.json'))
-    for (const directory of ['python', 'vendor']) await cp(join(pluginRoot, directory), join(staged, directory), { recursive: true })
-    await symlink(await realpath(join(pluginRoot, 'node_modules')), join(staged, 'node_modules'))
-    fingerprint = await runtimeDigest(staged)
-    if (fingerprint !== original || await runtimeDigest(pluginRoot) !== original) throw new Error('准备评测期间插件内容发生了变化，请在构建完成后重新运行')
+    fingerprint = await stageBenchmarkRuntime(pluginRoot, staged)
     pluginRoot = staged
   }
   const appBuild = options.dryRun ? null : sha(await readFile(join(options.app, 'Contents/Info.plist'), 'utf8'))
