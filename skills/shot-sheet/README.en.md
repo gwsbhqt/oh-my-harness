@@ -52,7 +52,7 @@ The Python API exposes five synchronous functions: `sheet`, `compare`, `annotate
 ## Results and limitations
 
 - Image results contain `out`, `width`, and `height`; the default maximum image edge is 3900 pixels. Media results also contain duration and requested sample times. Frame extraction returns each frame's path, dimensions, and time.
-- Video extraction selects the frame displayed at the requested time. Supported formats depend on the local FFmpeg installation, and media must have a readable duration. The default samples the midpoint of eight equal intervals, with a maximum of 200 frames.
+- Video extraction selects the frame displayed at the requested time. Supported formats depend on the local FFmpeg installation, and media must have a readable duration. The default samples the midpoint of eight equal intervals, with a maximum of 200 frames. MKV and WebM sampling follows the video track. If its duration tag is missing or ambiguous, the tool scans video packet timestamps. When the final frame also lacks a usable duration, the sampling range may include trailing audio.
 - Frame extraction refuses existing destinations. `media_sheet` refuses overwrite unless explicitly given `overwrite=True`. `sheet`, `compare`, and `annotate` replace their output files; first confirm that each output belongs to the task and differs from the inputs.
 - Without a CJK font the tool warns and uses Pillow's default font, which may not render Chinese. Open the actual output to verify order, labels, cropping, and boxes; successful execution alone is not visual acceptance.
 

@@ -294,6 +294,68 @@ def test_common_video_formats_extract_requested_frames(tmp_path, monkeypatch):
                     assert pixel[channel] > 180 and all(pixel[i] < 70 for i in range(3) if i != channel)
 
 
+def test_default_video_sampling_excludes_longer_audio(tmp_path):
+    import shutil
+    import subprocess
+    import pytest
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("视频测试需要 ffmpeg 和 ffprobe")
+
+    width, height = 32, 24
+    for index in range(8):
+        _img(tmp_path / f"input-{index}.png", (width, height), (30 * index, 220 - 20 * index, 20 * index))
+    cases = [("recording.mkv", "ffv1", "pcm_s16le", "2", "1", []),
+             ("recording.webm", "libvpx-vp9", "libopus", "0", "0", []),
+             ("streamed.mkv", "libx264", "pcm_s16le", "2", "1",
+              ["-x264-params", "bframes=3:b-adapt=0:scenecut=0", "-pix_fmt", "yuv420p", "-live", "1"])]
+    for name, codec, audio, video_start, audio_start, options in cases:
+        source = tmp_path / name
+        subprocess.run(["ffmpeg", "-v", "error", "-itsoffset", video_start, "-framerate", "8", "-i",
+                        str(tmp_path / "input-%d.png"), "-itsoffset", audio_start, "-f", "lavfi", "-i",
+                        "sine=frequency=440:duration=4", "-c:v", codec, "-c:a", audio, *options, str(source)],
+                       check=True, capture_output=True)
+        result = shot_sheet.extract_frames(str(source), str(tmp_path / f"{name}-frames"))
+        assert result["duration"] == 1
+        assert [frame["time"] for frame in result["frames"]] == [(i + 0.5) / 8 for i in range(8)]
+        reference = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(source), "-map", "0:v:0",
+                                             "-fps_mode", "passthrough", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"])
+        size = width * height * 3
+        assert len(reference) == size * 8
+        for index, frame in enumerate(result["frames"]):
+            with Image.open(frame["path"]) as image:
+                assert image.tobytes() == reference[index * size:(index + 1) * size]
+
+
+def test_video_duration_priority_and_fallback(tmp_path, monkeypatch):
+    import json
+    import subprocess
+    from shot_sheet import media
+
+    source = tmp_path / "timing.mkv"
+    source.write_bytes(b"timing fixture")
+    stream = {"start_time": "2", "time_base": "1/1000", "tags": {"DURATION": "00:00:03.250000000"}}
+    container = {"format_name": "matroska,webm", "start_time": "1", "duration": "6", "tags": {"encoder": "Lavf"}}
+    monkeypatch.setattr(media.shutil, "which", lambda name: name)
+
+    def probe(command, **kwargs):
+        if "packet=pts,duration" in command:
+            kwargs["stdout"].write(packets)
+            return subprocess.CompletedProcess(command, 0, None, "")
+        return subprocess.CompletedProcess(command, 0, json.dumps({"streams": [stream], "format": container}), "")
+
+    monkeypatch.setattr(media, "_run_media", probe)
+    stream["duration"] = "0.75"
+    assert media._media_info(source, None)[1] == 0.75
+    del stream["duration"]
+    assert media._media_info(source, None)[1] == 1.25
+    packets = b"3000,N/A\n2900,80\n"
+    for tag in ("N/A", "00:00:01.000000000", ""):
+        stream["tags"]["DURATION"] = tag
+        assert media._media_info(source, None)[1] == 5
+    packets = b"3100,50\n2800,80\n"
+    assert media._media_info(source, None)[1] == 1.15
+
+
 def test_reordered_video_frames_match_one_pass_playback(tmp_path):
     import shutil
     import subprocess

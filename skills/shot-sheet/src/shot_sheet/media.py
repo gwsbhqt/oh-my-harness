@@ -8,6 +8,7 @@ from fractions import Fraction
 import json
 import math
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -16,10 +17,10 @@ import tempfile
 from PIL import Image, UnidentifiedImageError
 
 
-def _run_media(command, *, action, timeout):
+def _run_media(command, *, action, timeout, stdout=subprocess.PIPE):
     """执行媒体命令，保留工具名、当前操作及原生错误。"""
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+        result = subprocess.run(command, stdout=stdout, stderr=subprocess.PIPE, text=True, timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         raise TimeoutError(f"{command[0]} {action}超时（超过 {timeout:g} 秒）") from exc
     except OSError as exc:
@@ -41,6 +42,43 @@ class _VideoTiming:
     time_base: Fraction
     start_pts: int
     container_start: Fraction
+
+
+def _matroska_video_duration(stream, container, video_start):
+    tags = {key.upper(): value for key, value in stream.get("tags", {}).items()}
+    tag = tags.get("DURATION", "")
+    match = re.fullmatch(r"([0-9]{1,16}):([0-5][0-9]):([0-5][0-9](?:\.[0-9]+)?)", tag)
+    if not match:
+        return 0.0
+    hours, minutes, seconds = match.groups()
+    clock = int(hours) * 3600 + int(minutes) * 60 + Fraction(seconds)
+    # FFmpeg's Matroska muxer records the ending timestamp in DURATION.
+    container_tags = {key.upper(): value for key, value in container.get("tags", {}).items()}
+    if container_tags.get("ENCODER", "").startswith("Lavf"):
+        return float(clock - Fraction(str(video_start)))
+    return float(clock) if video_start == 0 else 0.0
+
+
+def _video_packet_end(path, timeout):
+    # An unindexed recording can have millions of packets. Keep the listing off the Python heap.
+    with tempfile.TemporaryFile() as listing:
+        _run_media(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                    "packet=pts,duration", "-of", "csv=p=0", str(path)],
+                   action="读取视频轨结束时间", timeout=timeout, stdout=listing)
+        listing.seek(0)
+        latest = None
+        for line in listing:
+            fields = line.rstrip().split(b",", 2)
+            try:
+                pts = int(fields[0])
+            except ValueError:
+                continue
+            span = int(fields[1]) if len(fields) > 1 and fields[1].isdigit() else 0
+            if latest is None or (pts, span) > latest:
+                latest = (pts, span)
+    if latest is not None and latest[1] > 0:
+        return latest[0] + latest[1]
+    return None
 
 
 def _media_info(source, timeout):
@@ -66,7 +104,8 @@ def _media_info(source, timeout):
         raise RuntimeError("视频抽帧需要 ffmpeg 和 ffprobe，请先安装 FFmpeg")
     result = _run_media(
         ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-         "stream=start_time,start_pts,time_base,duration:format=start_time,duration", "-of", "json", str(path)],
+         "stream=start_time,start_pts,time_base,duration:stream_tags=DURATION:"
+         "format=format_name,start_time,duration:format_tags=ENCODER", "-of", "json", str(path)],
         action="读取视频信息", timeout=timeout,
     )
     try:
@@ -88,10 +127,6 @@ def _media_info(source, timeout):
     container_start = finite_or(container.get("start_time"), 0.0)
     video_start = finite_or(stream.get("start_time"), container_start)
     stream_duration = finite_or(stream.get("duration"), 0.0)
-    container_duration = finite_or(container.get("duration"), 0.0)
-    duration = stream_duration if stream_duration > 0 else container_duration - max(0, video_start - container_start)
-    if duration <= 0:
-        raise ValueError("ffprobe 读取视频信息失败：视频没有可用的时长信息，无法按时间抽帧")
     try:
         time_base = Fraction(stream["time_base"])
         if time_base <= 0:
@@ -102,6 +137,19 @@ def _media_info(source, timeout):
         start_pts = int(stream["start_pts"])
     except (KeyError, TypeError, ValueError):
         start_pts = round(Fraction(str(video_start)) / time_base)
+    if "matroska" in container.get("format_name", "").split(","):
+        tagged_duration = _matroska_video_duration(stream, container, video_start)
+        if tagged_duration > 0 and stream_duration <= 0:
+            stream_duration = tagged_duration
+        elif tagged_duration <= 0:
+            # For streamed Matroska even the reported stream duration may be a file bitrate estimate.
+            end_pts = _video_packet_end(path, timeout)
+            if end_pts is not None and end_pts > start_pts:
+                stream_duration = float((end_pts - start_pts) * time_base)
+    container_duration = finite_or(container.get("duration"), 0.0)
+    duration = stream_duration if stream_duration > 0 else container_duration - max(0, video_start - container_start)
+    if duration <= 0:
+        raise ValueError("ffprobe 读取视频信息失败：视频没有可用的时长信息，无法按时间抽帧")
     return path, duration, None, _VideoTiming(time_base, start_pts, Fraction(str(container_start)))
 
 
