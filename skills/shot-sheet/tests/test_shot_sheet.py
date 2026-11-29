@@ -58,6 +58,26 @@ def test_annotate_absolute_and_relative(tmp_path):
     assert max(r["width"], r["height"]) <= 3900
 
 
+def test_camera_orientation_is_applied_before_absolute_annotations(tmp_path):
+    original = Image.new("RGB", (160, 96), (204, 140, 50))
+    original.paste((32, 90, 150), (80, 0, 160, 96))
+    exif = Image.Exif()
+    exif[274] = 6  # Stored sideways, displayed 90 degrees clockwise.
+    src, out = tmp_path / "camera.jpg", tmp_path / "annotated.png"
+    original.save(src, exif=exif)
+    with Image.open(src) as camera:
+        top, bottom = camera.getpixel((40, 48)), camera.getpixel((120, 48))
+    result = shot_sheet.annotate(str(src), [(0, 112, 20, 20)], str(out), width=2)
+    assert (result["width"], result["height"]) == (96, 160)
+    with Image.open(out) as annotated:
+        assert annotated.getpixel((70, 20)) == top
+        assert annotated.getpixel((70, 130)) == bottom
+        assert annotated.getpixel((1, 123)) == shot_sheet.RED
+        assert annotated.getexif().get(274, 1) == 1
+    with Image.open(src) as camera:
+        assert camera.size == (160, 96) and camera.getexif()[274] == 6
+
+
 def test_annotate_relative_box_with_integer_zero(tmp_path):
     src = _img(str(tmp_path / "page.png"), (1000, 500), (255, 255, 255))
     out = str(tmp_path / "ann.png")

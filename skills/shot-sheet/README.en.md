@@ -37,7 +37,7 @@ The DSH and Antigravity kernels prepare Pillow 10 or later before loading this s
 
 ## Common operations
 
-The caller supplies the input files. Input order determines panel order.
+The caller supplies the input files. Input order determines panel order. Sheets, comparisons, and annotations follow the orientation stored in the photo. Use coordinates from the upright image for annotations.
 
 ```sh
 shot-sheet sheet --panels '[["first.png","First screen"],["second.png","Second screen"]]' --out review.png --cols 2

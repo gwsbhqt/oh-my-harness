@@ -47,7 +47,7 @@ shot-sheet compare --input '{"pairs":[["before/01.png","after/01.png","总览页
 
 ## 编号红框
 
-框使用原图的横坐标、纵坐标、宽和高，也支持 0 到 1 的相对比例。编号起点和线宽可调整。
+框按图片正常显示的方向取横坐标、纵坐标、宽和高，也支持 0 到 1 的相对比例。编号起点和线宽可调整。
 
 ```bash
 shot-sheet annotate --image page.png --boxes '[[120,300,400,200],[0.5,0.1,0.3,0.2]]' --out annotated.png

@@ -9,7 +9,7 @@ import glob
 import os
 import warnings
 from typing import Literal
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 FONTS = [
     "/System/Library/Fonts/PingFang.ttc",
@@ -75,7 +75,9 @@ def _wrap(dr, text, f, maxw):
 
 
 def _open(path):
-    return Image.open(path).convert("RGB")
+    with Image.open(path) as source:
+        upright = ImageOps.exif_transpose(source)
+    return upright if upright.mode == "RGB" else upright.convert("RGB")
 
 
 def _contain(im, cw, ch, upscale=False):
@@ -302,7 +304,7 @@ def compare(pairs: list[tuple[str, str] | tuple[str, str, str]], out: str, *,
 def annotate(image: str, boxes: list[tuple[int | float, int | float, int | float, int | float]],
              out: str | None = None, *, max_edge: int = DEFAULT_MAX_EDGE,
              start: int = 1, width: int = 6):
-    """红框编号标注：boxes 是 [(x, y, w, h)]，原图像素；四个值都 ≤1 且至少一个是小数时按相对比例算。
+    """红框编号标注：boxes 是 [(x, y, w, h)]，按原图正常显示方向取像素；四个值都 ≤1 且至少一个是小数时按相对比例算。
 
     image 是原图路径；out 缺省在原图旁边加 -annotated 后缀。
     max_edge 是成品长边上限；start 是首个编号，width 是框线像素，均为正整数。

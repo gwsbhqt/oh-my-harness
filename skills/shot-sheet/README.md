@@ -37,7 +37,7 @@ DSH 和 Antigravity 的 Python 内核会按声明准备 Pillow 10 或更高版�
 
 ## 常用操作
 
-以下输入文件由调用者提供。图片顺序就是排版顺序。
+以下输入文件由调用者提供。图片顺序就是排版顺序。拼图、对比和标注都按照片记录的方向显示。标注坐标以摆正后的图像为准。
 
 ```sh
 shot-sheet sheet --panels '[["first.png","第一屏"],["second.png","第二屏"]]' --out review.png --cols 2
