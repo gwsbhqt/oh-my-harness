@@ -183,6 +183,8 @@ def verify_round(manifest):
                 key = run["id"], turn["turn"]
                 if (
                     key in native_turns
+                    or type(turn["turn"]) is not int
+                    or turn["turn"] < 1
                     or any(type(n) is not int for n in known)
                     or names != list(range(1, len(names) + 1))
                     or len(ordinals) != turn["tool_actions"]
@@ -211,6 +213,15 @@ def verify_round(manifest):
                 with archive.open(name) as stream:
                     if hash_stream(stream)["sha256"] != sha256:
                         raise ValueError(f"投放成员指纹不符 {name}")
+    turn_limits = {}
+
+    def register_run(record, limit):
+        run_id = record.get("id")
+        if run_id is not None:
+            if run_id in turn_limits:
+                raise ValueError(f"重复的运行编号 {run_id}")
+            turn_limits[run_id] = limit
+
     seen = set()
     archived = 0
     turn_count = 0
@@ -277,6 +288,7 @@ def verify_round(manifest):
                             raise ValueError(
                                 f"格式与最终答复原文不符 {identity} 第{turn['turn']}轮"
                             )
+        register_run(run, len(turns))
         turn_count += len(turns)
     for attempt in round_data.get("attempts", []):
         evidence = attempt.get("archive")
@@ -286,6 +298,11 @@ def verify_round(manifest):
             archived += verify_archive(
                 local_path(manifest.parent, evidence["path"]), evidence
             )
+        register_run(attempt, attempt.get("submitted_turns") if evidence else None)
+    for run_id, number in native_turns:
+        limit = turn_limits.get(run_id)
+        if type(limit) is not int or number > limit:
+            raise ValueError(f"原始参数等价编号缺少对应的逐轮记录 {run_id} 第{number}轮")
     return {"runs": len(seen), "turn_records": turn_count, "archived_files": archived}
 
 

@@ -42,14 +42,14 @@ def _media_info(source, timeout):
         with Image.open(path) as image:
             if image.format == "GIF":
                 ends = []
-                duration = 0.0
+                duration_ms = 0
                 for index in range(image.n_frames):
                     image.seek(index)
-                    duration += max(0, image.info.get("duration", 0)) / 1000
-                    ends.append(duration)
-                if duration <= 0:
+                    duration_ms += max(0, image.info.get("duration", 0))
+                    ends.append(duration_ms / 1000)
+                if duration_ms <= 0:
                     raise ValueError("GIF 没有可用的帧时长，无法按时间抽帧")
-                return path, duration, ends, 0.0, 0.0
+                return path, ends[-1], ends, 0.0, 0.0
     except UnidentifiedImageError:
         pass
 

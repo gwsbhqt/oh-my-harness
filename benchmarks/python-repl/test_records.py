@@ -1,5 +1,6 @@
 """Regression tests for lossless session archives and a fixed standard reference."""
 
+import hashlib
 import json
 import tempfile
 import unittest
@@ -47,6 +48,51 @@ class RecordsTest(unittest.TestCase):
                 out.write(b"!")
             with self.assertRaises(ValueError):
                 verify_archive(archive, saved)
+
+    def test_native_evidence_requires_its_recorded_run_and_turn(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "source"
+            source.mkdir()
+            (source / "events.jsonl").write_text('{"example": true}\n')
+            saved = create_archive(source, root / "session.zip")
+            native = root / "native.json"
+            native_turn = {"turn": 2, "tool_actions": 1, "ordinals": [1],
+                           "complete_argument_calls": 1, "exact_repeat_tool_calls": 0}
+            native.write_text(json.dumps({"runs": [{"id": "sample-A", "turns": [native_turn]}]}))
+            run = {
+                "id": "sample-A", "host": "agy", "mode": "repl", "campaign": "A",
+                "status": "interrupted", "archive": {"path": "session.zip", **saved},
+                "turns": [{"turn": 1, "passed": False},
+                          {"turn": 2, "passed": None, "tool_actions": 1,
+                           "native_exact_repeat_tool_calls": 0}],
+            }
+            data = {"runs": [run], "packs": {"A": {}}, "native_action_equivalence": {
+                "path": native.name, "sha256": hashlib.sha256(native.read_bytes()).hexdigest(),
+            }}
+            manifest = root / "records.json"
+            manifest.write_text(json.dumps(data))
+            self.assertEqual(verify_round(manifest)["turn_records"], 2)
+            run["turns"].pop()
+            for runs in ([run], []):
+                with self.subTest(runs=len(runs)):
+                    manifest.write_text(json.dumps(dict(data, runs=runs)))
+                    with self.assertRaisesRegex(ValueError, "sample-A 第2轮"):
+                        verify_round(manifest)
+
+            attempt = {"id": run["id"], "reached_model": True, "submitted_turns": 2,
+                       "archive": run["archive"]}
+            manifest.write_text(json.dumps(dict(data, runs=[], attempts=[attempt])))
+            self.assertEqual(verify_round(manifest)["runs"], 0)
+            # An observation with the same ID cannot cover a missing formal turn.
+            manifest.write_text(json.dumps(dict(data, attempts=[attempt])))
+            with self.assertRaisesRegex(ValueError, "sample-A"):
+                verify_round(manifest)
+
+            attempt["submitted_turns"] = 1
+            manifest.write_text(json.dumps(dict(data, runs=[], attempts=[attempt])))
+            with self.assertRaisesRegex(ValueError, "sample-A 第2轮"):
+                verify_round(manifest)
 
     def test_whole_reply_uses_the_recorded_host_format(self):
         for host in ("agy", "dsh"):

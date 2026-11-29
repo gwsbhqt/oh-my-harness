@@ -122,6 +122,24 @@ def test_gif_extracts_by_elapsed_time_and_preserves_inputs(tmp_path):
     assert open(source, "rb").read() == original
 
 
+def test_gif_samples_exact_frame_and_duration_boundaries(tmp_path):
+    import pytest
+
+    source = tmp_path / "colors.gif"
+    frames = [Image.new("RGB", (8, 8), color) for color in ("red", "lime", "blue")]
+    frames[0].save(source, save_all=True, append_images=frames[1:], duration=[100, 200, 300])
+
+    result = shot_sheet.extract_frames(str(source), str(tmp_path / "frames"), times=[0.299, 0.3, 0.301])
+    colors = []
+    for frame in result["frames"]:
+        with Image.open(frame["path"]) as image:
+            colors.append(image.getpixel((0, 0)))
+    assert colors == [(0, 255, 0), (0, 0, 255), (0, 0, 255)]
+    assert result["duration"] == 0.6
+    with pytest.raises(ValueError, match="采样时间"):
+        shot_sheet.extract_frames(str(source), str(tmp_path / "end"), times=[0.6])
+
+
 def test_gif_media_sheet_samples_range_and_keeps_color_order(tmp_path):
     source = _gif(tmp_path / "animation.gif")
     out = str(tmp_path / "review.png")
