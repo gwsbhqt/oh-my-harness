@@ -1,6 +1,7 @@
 """Preserve user bindings and shared object identity in Prime's independent snapshot records."""
 from __future__ import annotations
 
+import builtins
 import pickle
 import sys
 from contextvars import ContextVar
@@ -637,9 +638,16 @@ def install_snapshot_names(dill_impl: Any, *, legacy_underscore_aliases: bool, c
             state.revived.update((i, memo[i]) for i in linked if i in memo)
         else:
             result = revive_one(value, ns, backfill, {})
-        if backfill and state is not None and state.legacy_names:
-            # A function's saved globals must not introduce a second binding for an ambiguous legacy record.
-            backfill[:] = [(name, dep) for name, dep in backfill if name not in state.legacy_names]
+        if backfill and state is not None:
+            # dill includes referenced builtins in a function's globals. They already resolve
+            # through builtins; explicit user assignments have their own snapshot records.
+            live_builtins = ns.get("__builtins__", builtins)
+            builtin_names = vars(live_builtins) if type(live_builtins) is ModuleType else live_builtins
+            if type(builtin_names) is not dict:
+                builtin_names = {}
+            legacy_names = state.legacy_names or ()
+            backfill[:] = [(name, dep) for name, dep in backfill if name not in legacy_names
+                           and not (name in builtin_names and dep is builtin_names[name])]
         return result
 
     def restore(ns, path, committed=None, max_bytes=None, max_variable_bytes=None):

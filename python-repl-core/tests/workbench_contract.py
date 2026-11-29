@@ -79,6 +79,7 @@ async def check_before_restart(workbench, *, plain_legacy_receipt):
 
 
 async def check_after_restart(workbench, copy_id, copied_count, copied_rows):
+    assert "len" not in globals(), "using len inside a saved function created a user binding"
     legacy = legacy_receipt["values"]
     assert legacy["contract_total"] is legacy_total, "the old receipt and its alias diverged"
     assert legacy_total.__globals__["contract_basket"] is legacy["contract_basket"], "the old function lost its list"

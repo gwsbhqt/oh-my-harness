@@ -449,6 +449,32 @@ assert ns["total"]() == 23 and "_total" not in ns, ns.keys()
                                capture_output=True, text=True, timeout=20)
         self.assertEqual(child.returncode, 0, child.stderr)
 
+    def test_builtin_dependencies_do_not_create_bindings_on_restore(self):
+        import builtins
+
+        ns = {"__name__": "__main__", "str": builtins.str, "len": builtins.sum}
+        exec("def sample(rows): return str(len(rows)), tuple(rows), sorted(rows)", ns)
+        records = {name: ns[name] for name in ("sample", "str", "len")}
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                if legacy:
+                    blobs = {name: dill.dumps(value, recurse=True) for name, value in records.items()}
+                    Path(self.path).write_bytes(dill.dumps(blobs))
+                else:
+                    saved = repl._snapshot_state(records, self.path, self.manifest, 1 << 20, 1 << 20, False)
+                    self.assertEqual(set(saved["saved"]), set(records))
+                fresh = {}
+                restored = repl._restore_state(fresh, self.path)
+                self.assertEqual(restored["failed"], [])
+                self.assertEqual(set(fresh), set(records))
+                self.assertIs(fresh["str"], builtins.str)
+                self.assertIs(fresh["len"], builtins.sum)
+                self.assertEqual(fresh["sample"]([3, 1]), ("4", (3, 1), [1, 3]))
+
+                restricted = {"__builtins__": {}}
+                self.assertEqual(repl._restore_state(restricted, self.path)["failed"], [])
+                self.assertEqual(restricted["sample"]([3, 1]), ("4", (3, 1), [1, 3]))
+
     def test_preexisting_legacy_snapshot_still_loads(self):
         Path(self.path).write_bytes(dill.dumps({"old": dill.dumps({"rows": [1]})}))
         fresh = {}
