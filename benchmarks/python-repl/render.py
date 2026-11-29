@@ -145,7 +145,7 @@ def latest_comparisons(data):
 
     selected = {}
     for series in data["comparisons"]:
-        if series["scope"] != "all":
+        if series["scope"] != "all" or series.get("reference_review"):
             continue
         host = series["host"]
         if host not in selected or last_score(series) > last_score(selected[host]):
@@ -243,7 +243,11 @@ def trend_figure(data):
             fontweight="bold", color=TEXT_COLOR,
         )
         if series is None:
-            figure.text(left, 0.77, "暂无三项工作流汇总", fontsize=11, color="#596b72")
+            held = any(s["host"] == host and s.get("reference_review") for s in data["comparisons"])
+            note = "暂停比较 · 首轮仅供复盘" if held else "暂无三项工作流汇总"
+            figure.text(left, 0.76, note, fontsize=12, color="#596b72")
+            if held:
+                figure.text(left, 0.65, "等待修复后同条件的完整测评。", fontsize=10, color="#596b72")
             for axis in axes[:, column]:
                 axis.set_axis_off()
             continue

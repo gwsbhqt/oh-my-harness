@@ -12,7 +12,11 @@
 
 ### 首轮和后续提交怎样比较
 
-每个宿主各保留一套固定的标准模式基准。DSH 用标准模式和 Python REPL 模式，模型为 DeepSeek V4.1 Flash。AGY 用未加载 Python REPL 插件的标准模式和加载插件的模式，模型为 Gemini 4 Hydrogen High。同一宿主的每组都能使用其正常工具、写本地脚本和中间文件。每个工作流从独立的新会话开始，题目按轮投放。[首轮协议和三个题包指纹](results/round-001/protocol.json)随数据长期保留，题包内含逐轮材料和主持人答案。
+各宿主使用自己通过验收的标准基准。首轮 DSH 的最终交付要求冲突，该批保留作历史复盘。后续 DSH 比较须先完成修复后同条件的两组完整验收。[修复试验与原件](results/dsh-format-repair/README.md)
+
+DSH 用标准模式和 Python REPL 模式，模型为 DeepSeek V4.1 Flash。AGY 用未加载 Python REPL 插件的标准模式和加载插件的模式，模型为 Gemini 4 Hydrogen High。同一宿主的每组都能使用其正常工具、写本地脚本和中间文件。每个工作流从独立的新会话开始，题目按轮投放。[首轮协议和三个题包指纹](results/round-001/protocol.json)随数据长期保留，题包内含逐轮材料和主持人答案。
+
+DSH 长程主持程序用公开的 `benchmarkPatch(options, python, finalFormatPlugin)` 生成两种模式的专用 SDK 配置。默认载入同目录的交卷检查模块。若主持程序把受测进程限制在专用工作区，先把该模块放入双方都能读、参测者不能写的运行支持目录，把绝对路径作为第三个参数。逐批记录模块指纹、题包指纹和首次交卷情况。纠正格式所用的步骤、时间及 token 全部计入原回合。[公开配置入口](../../dsh-python-repl/scripts/benchmark.ts) · [同回合交卷检查](../../dsh-python-repl/scripts/benchmark-final-format.mjs)
 
 以后每个受测提交只追加该宿主的 REPL 成绩，同时引用第一次的标准组和上一个可比的 REPL 提交。固定输入、评分版本、模型、推理设置和宿主条件都要随记录保存。条件变动时单列，旧成绩继续保留。标准组同一次运行被引用多次，只计一个样本。
 
@@ -40,8 +44,11 @@ python3 suite.py release --pack "$judge_dir/A.zip" --turn 1 --workspace "$partic
 ```sh
 python3 suite.py grade --pack "$judge_dir/A.zip" --turn 1   --reply "$judge_dir/reply-01.json" --workspace "$participant_dir"
 python3 records.py grade-reply --host dsh --pack "$judge_dir/A.zip" --turn 1 \
-  --reply "$judge_dir/final-01.txt" --workspace "$participant_dir"
+  --reply "$judge_dir/final-01.txt" --workspace "$participant_dir" \
+  --evidence "$judge_dir/turn-01-evidence.zip"
 ```
+
+`--evidence` 把本轮原始答复与评分所需的文件复制到临时工作区，原裁判读取同一份副本。归档收录原文、正式回执、题包摘要及这些文件。缺少文件时清单会标明。B 题还区分裁判读取内容的文件和只检查名称的文件。每轮在发下一道题前写到新的 ZIP，保存在参测工作区之外。读者用同一题包、归档中的 `reply.txt` 和 `workspace/` 即可重放。[证据格式与回归用例](test_grade_evidence.py)
 
 评分输出 `passed` 和 `failures`。退出码 1 且输出合法评分表示答错，主持器继续下一轮并保留这次失败。命令本身无法读取题包或评分源码指纹不符时，记录为运行异常。评分仅使用本轮答卷和要求的实际文件。模型选择、插件是否加载、重启是否真实发生、读取了哪些文件，都从宿主回执另外核实。
 
@@ -66,7 +73,7 @@ python3 dashboard.py results --output results/dashboard.html
 uv run --script render.py --trends results results/trends.png
 uv run --script render.py results/round-001/records.json results/round-001/scores.png
 python3 records.py verify results/round-001/records.json
-python3 records.py plan --reference results/round-001/records.json --host dsh --commit "$(git rev-parse HEAD)"
+python3 records.py plan --reference results/round-001/records.json --host agy --commit "$(git rev-parse HEAD)"
 ```
 
 

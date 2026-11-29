@@ -324,12 +324,17 @@ interface BenchPatchRow {
 }
 
 /** Match dsh-base's executor rows explicitly; a missing PTC runtime must never select native. */
-export function benchmarkPatch(options: Pick<BenchOptions, 'credentials' | 'provider' | 'model' | 'api' | 'baseUrl' | 'keyRef' | 'mode' | 'pluginRoot'>, python?: string): BenchPatchRow[] {
+export function benchmarkPatch(options: Pick<BenchOptions, 'credentials' | 'provider' | 'model' | 'api' | 'baseUrl' | 'keyRef' | 'mode' | 'pluginRoot'>, python?: string, finalFormatPlugin = fileURLToPath(new URL('./benchmark-final-format.mjs', import.meta.url))): BenchPatchRow[] {
   if (!['native', 'ptc', 'node-ptc'].includes(options.mode)) throw new Error('模式必须为 native、ptc 或 node-ptc')
   if (options.mode === 'ptc' && !python) throw new Error('PTC 评测必须指定现有 Python 内核运行环境')
   return [
     { id: 'credentials', disabled: false, config: { path: resolve(options.credentials), watch: false } },
     { id: 'agent-default-model', config: { provider: options.provider, model: options.model } },
+    { id: 'deliverable-file-references', disabled: true },
+    { insert: [{ id: 'benchmark-final-format', name: resolve(finalFormatPlugin) }] },
+    { id: 'system-prompt', config: {
+      personaSuffix: 'Honor the final answer format explicitly requested by the user. When the user requests only a JSON object, send the complete object as the entire final message, with no preamble, Markdown fence, summary, or trailing explanation. Follow the specified scope of each field independently. If a file is requested, check the actual file against its own schema before handing it in.',
+    } },
     { id: 'llm-pi-ai', config: { providers: { [options.provider]: { apiKeyEnv: options.keyRef, api: options.api, baseURL: options.baseUrl,
       models: [{ id: options.model, name: options.model, contextWindow: 1000000, maxTokens: 16384, input: ['text'] }] } } } },
     { id: 'tool-executor-native', disabled: options.mode !== 'native' },

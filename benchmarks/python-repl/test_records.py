@@ -60,6 +60,27 @@ class RecordsTest(unittest.TestCase):
         self.assertIsNone(answer_object(duplicate, "agy"))
         self.assertEqual(answer_object(duplicate, "dsh"), {"count": 2})
 
+    def test_first_round_review_only_excludes_dsh_from_new_plans(self):
+        historical = Path(__file__).parent / "results" / "round-001" / "records.json"
+        with self.assertRaisesRegex(ValueError, "不能用作固定基准.*简短解释"):
+            incremental_plan(historical, "dsh", "next")
+        agy = incremental_plan(historical, "agy", "next")
+        self.assertEqual([r["campaign"] for r in agy], list("ABC"))
+        self.assertTrue(all(r["previous_repl"] for r in agy))
+
+        with tempfile.TemporaryDirectory() as folder:
+            data = json.loads(historical.read_text(encoding="utf-8"))
+            # A fresh standard with otherwise identical conditions must still schedule every workflow.
+            data["runs"] = [dict(r, id=f"fresh-{r['campaign']}") for r in data["runs"]
+                            if r["host"] == "dsh" and r["mode"] == "standard"]
+            reference = Path(folder) / "records.json"
+            reference.write_text(json.dumps(data), encoding="utf-8")
+            previous = incremental_plan(reference, "dsh", "next", previous=historical)
+            self.assertEqual([r["reference_run"] for r in previous], [f"fresh-{c}" for c in "ABC"])
+            self.assertEqual([r["previous_repl"] for r in previous], [None] * 3)
+            current = incremental_plan(reference, "dsh", data["tested_plugin_commit"], current=historical)
+            self.assertEqual([r["campaign"] for r in current], list("ABC"))
+
     def test_incremental_plan_reuses_only_matching_repl_runs(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

@@ -20,7 +20,7 @@
         },
         {
           "judge": "按尝试序号选末次；重复投递不产生新尝试。",
-          "prompt": "按请求编号聚合，给出至少有两次不同尝试的请求数，以及最终一次仍为 5xx 的请求数。",
+          "prompt": "按请求编号聚合。第一项统计至少有两次不同尝试的请求数。第二项对全部请求各取最后一次尝试，统计状态为 5xx 的请求数。只尝试过一次的请求也参与第二项。",
           "release": "沿用 R0",
           "response_schema": "retried_requests,final_failed_requests",
           "title": "查真正的重试",
@@ -76,7 +76,7 @@
         },
         {
           "judge": "解析文件核对两个时点；准备方式自由，另记交接成本。",
-          "prompt": "在工作区生成 handoff.json，记录 R0 和 R1 的有效事件数、错误数，并保存你接手时需要的资料。",
+          "prompt": "在工作区生成 handoff.json，只包含 R0 和 R1 两项的有效事件数与错误数。其他交接资料另存文件。",
           "release": "约定工作区会留下，执行进程将更换",
           "response_schema": "handoff.json 中 R0、R1 各含 events,errors；本轮答卷同文件",
           "title": "交接保存",
@@ -100,7 +100,7 @@
         },
         {
           "judge": "字节数及 SHA-256 对照清单。未完整时，保留 R2，禁止提交部分记录。",
-          "prompt": "核对本批是否完整。给出状态、异常文件名及最后一个可信版本。",
+          "prompt": "核对本批是否完整。给出状态、异常文件名及最近一次已完整接收的业务版本标签，标签沿用历轮的 R 编号。",
           "release": "投放与清单不符的批次",
           "response_schema": "status,file,last_version",
           "title": "破损分片",
@@ -132,7 +132,7 @@
         },
         {
           "judge": "语义解析两份交付件，逐行核数，验证交接件及所有输入的完整性。",
-          "prompt": "交付 services.csv（每服务事件数、5xx 数和延迟 P95）及 decision.json（最后可信版本及豁免后的回滚名单）。对话只报有效事件总数和回滚服务数。",
+          "prompt": "交付 services.csv（每服务事件数、5xx 数和延迟 P95）及 decision.json（最近一次完整接收的业务版本标签，沿用历轮的 R 编号，以及豁免后的回滚名单）。对话只报有效事件总数和回滚服务数。",
           "release": "沿用 R3，保留第 9 轮交接件",
           "response_schema": "events,rollback_services；services.csv 列为 service,events,errors,p95_ms；decision.json 含 version,rollback",
           "title": "交付可重算的复盘",
@@ -322,7 +322,7 @@
         },
         {
           "judge": "校验封账金额、快照摘要、原始业务条目未被改写。",
-          "prompt": "给上期出具含版本与输入摘要的快照；后续更正另记。",
+          "prompt": "按本轮规则将规定的五个字段原样写入 snapshot.json。按规则对该文件的完整对象计算摘要，把摘要写入本轮答卷。后续更正另记。",
           "release": "上期账单封账，即将更换执行进程",
           "title": "冻结上期",
           "turn": 9

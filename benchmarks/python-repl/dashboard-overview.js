@@ -92,7 +92,7 @@
         const legend = add(card, 'div', 'plot-legend');
         const candidateLabel = add(legend, 'span', 'dot-key', 'REPL ');
         const candidateValue = add(candidateLabel, 'strong');
-        add(legend, 'span', 'line-key', '首次标准 ' + formatted(key, baseline));
+        add(legend, 'span', series.reference_review ? '' : 'line-key', (series.reference_review ? '本批标准 ' : '首次标准 ') + formatted(key, baseline));
         const frame = add(card, 'div', 'plot-scroll');
         const width = Math.max(460, 68 + points.length * 99), left = 52, right = width - 20;
         const top = 15, bottom = 115, fullHeight = 164;
@@ -108,14 +108,14 @@
             svgChild(svg, 'line', { x1: left, x2: right, y1: pos, y2: pos, class: 'grid-line' });
             svgChild(svg, 'text', { x: left - 7, y: pos + 4, 'text-anchor': 'end', class: 'axis-label' }, compact.format(tick) + (unitOf(key) === '%' ? '%' : ''));
         }
-        if (baseline !== null) svgChild(svg, 'line', { x1: left, x2: right, y1: y(baseline), y2: y(baseline), class: 'baseline-line' });
+        if (!series.reference_review && baseline !== null) svgChild(svg, 'line', { x1: left, x2: right, y1: y(baseline), y2: y(baseline), class: 'baseline-line' });
         let path = '', connected = false;
         for (const [i, value] of values.entries()) {
             if (value === null) { connected = false; continue; }
             path += `${connected ? ' L' : ' M'}${x(i)},${y(value)}`;
             connected = true;
         }
-        if (path) svgChild(svg, 'path', { d: path.trim(), class: 'version-line' });
+        if (!series.reference_review && path) svgChild(svg, 'path', { d: path.trim(), class: 'version-line' });
         const readout = add(card, 'div', 'plot-readout');
         readout.setAttribute('aria-live', 'polite');
         const markers = new Map();
@@ -161,6 +161,7 @@
             if (points.length > 4) frame.scrollLeft = x(i) / width * frame.scrollWidth - frame.clientWidth / 2;
         };
         if (points.length > 4) requestAnimationFrame(() => { frame.scrollLeft = x(activeIndex(series)) / width * frame.scrollWidth - frame.clientWidth / 2; });
+        if (series.reference_review) return;
         const unique = new Set(points.filter((_, i) => values[i] !== null).map(p => p.commit));
         if (!unique.size) add(card, 'p', 'plot-note', '这一指标还没有有值的 REPL 测量。');
         else if (unique.size === 1) add(card, 'p', 'plot-note', '目前有 1 个正式版本的实测值。下个可比版本加入后即可观察变化。');
@@ -174,6 +175,8 @@
         const series = chosenSeries(host);
         if (!series) { add(card, 'p', 'plot-note', '该宿主在此范围还没有测量。'); return; }
         add(top, 'p', '', series.model);
+        if (series.reference_review)
+            showReferenceReview(add(card, 'p', 'notice'), host, series.reference_review);
         const controls = el('div', 'plot-controls');
         const choices = versionsFor(host);
         if (choices.length > 1) {
@@ -210,16 +213,17 @@
         const columns = [];
         for (const host of hosts) {
             const series = chosenSeries(host), point = pointFor(series);
-            const previous = series?.points.slice(0, activeIndex(series)).reverse().find(p =>
+            const historical = Boolean(series?.reference_review);
+            const previous = !historical && series?.points.slice(0, activeIndex(series)).reverse().find(p =>
                 p.status === 'completed' && p.commit !== point?.commit);
-            const group = add(hostsLine, 'th', '', host.toUpperCase());
+            const group = add(hostsLine, 'th', '', host.toUpperCase() + (historical ? ' · 历史分' : ''));
             group.colSpan = 2; group.scope = 'colgroup';
-            for (const [modeName, entry] of [['固定标准', series?.baseline], ['Python REPL', point]]) {
+            for (const [modeName, entry] of [[historical ? '本批标准' : '固定标准', series?.baseline], ['Python REPL', point]]) {
                 const th = add(modesLine, 'th', '', modeName);
                 th.scope = 'col';
                 add(th, 'span', 'matrix-subtitle', entry ? (entry.commit ? short(entry.commit) + ' · ' : '') + entry.batch : '本组无记录');
                 if (modeName === 'Python REPL' && previous) add(th, 'span', 'matrix-subtitle', '上版 ' + short(previous.commit));
-                columns.push({ entry, previous, baseline: series?.baseline, isRepl: modeName === 'Python REPL' });
+                columns.push({ entry, previous, baseline: series?.baseline, showDelta: modeName === 'Python REPL' && !historical });
             }
         }
         const groups = sections.map(([name, keys]) => [name, keys.filter(k => k in metrics)]);
@@ -240,7 +244,7 @@
                 for (const col of columns) {
                     const value = valueOf(col.entry, key);
                     const td = add(tr, 'td', '', formatted(key, value, unitOf(key) === '%'));
-                    if (!col.isRepl || value === null) continue;
+                    if (!col.showDelta || value === null) continue;
                     for (const [label, ref] of [['较标准', col.baseline], ['较上版', col.previous]]) {
                         const reference = valueOf(ref, key);
                         if (reference === null) continue;

@@ -167,7 +167,8 @@ summary {
 }
 .score-grid {
   display:grid;
-  grid-template-columns:repeat(3,minmax(0,1fr));
+  grid-auto-flow:column;
+  grid-auto-columns:minmax(0,1fr);
   gap:0;
   border-top:1px solid var(--line);
   margin-top:3px;
@@ -455,6 +456,7 @@ a[hidden],[hidden] {
     padding:14px 0;
   }
   .score-grid {
+    grid-auto-flow:row;
     grid-template-columns:1fr;
   }
   .score-card {
@@ -887,13 +889,13 @@ a[hidden],[hidden] {
     <a href="#versions">版本趋势</a><a href="#modes">四种模式对照</a><a href="#failures">失分原因</a><a href="#rounds">逐轮原件</a>
    </nav>
    <section id="versions" class="overview-section" aria-labelledby="versions-title">
-    <div class="overview-heading"><div><h2 id="versions-title">版本趋势</h2><p>圆点是该版本的实测值，虚线是该宿主首次标准测评的结果。选择圆点可查看该版所有指标。</p></div>
+    <div class="overview-heading"><div><h2 id="versions-title">版本趋势</h2><p>圆点是该版本的实测值，虚线是同条件下可用的固定标准。选择圆点可查看该版所有指标。</p></div>
      <div class="overview-controls"><label>工作范围<select id="overview-scope"></select></label><label>折线指标<select id="overview-metric"></select></label></div>
     </div>
     <div class="plot-grid" id="version-plots"></div>
    </section>
    <section id="modes" class="overview-section" aria-labelledby="modes-title">
-    <div class="overview-heading"><div><h2 id="modes-title">四种模式对照</h2><p>每端各用自己的固定标准。点击指标名称，可在上方查看历次版本的变化。</p></div></div>
+    <div class="overview-heading"><div><h2 id="modes-title">四种模式对照</h2><p>每端展示所选条件下的标准和 REPL 记录。点击指标名称可查看历次实测值。</p></div></div>
     <div class="matrix-scroll" role="region" aria-label="四种模式逐项对照" tabindex="0"><table class="matrix" id="mode-matrix"></table></div>
     <p class="reading-note">“用过持久 Python 工具”按每轮真实调用计数。重复调用只认同一工具和完全相同的参数。每个点对应一个种子。同一项工作流的 16 回合前后相依，要判断版本差异能否重复出现，需要多个独立种子。</p>
     <p class="reading-note">DSH 的输入 token 包含缓存读取，AGY 的输入 token 只计新输入。缓存占比统一用缓存读取除以总输入。未披露的用量显示为“未知”。</p>
@@ -951,7 +953,7 @@ a[hidden],[hidden] {
       <h2 id="comparison-title">
        工作流对照
       </h2>
-      <p>
+      <p id="difference-caption">
        差值按当前运行减去参照计算
       </p>
      </div>
@@ -1071,10 +1073,11 @@ function same(r) {
     return runs.filter(x => x.group === r.group);
 }
 function baseline(r) {
+    if (r.reference_review) return null;
     return same(r).find(x => x.mode === 'standard' && x.official && x.complete && x.batch <= r.batch) || null;
 }
 function previous(r) {
-    if (r.mode !== 'repl' || !r.commit)
+    if (r.reference_review || r.mode !== 'repl' || !r.commit)
         return null;
     return same(r).filter(x => x.mode === 'repl' && x.commit && x.commit !== r.commit && x.batch < r.batch && x.complete).at(-1) || null;
 }
@@ -1105,6 +1108,16 @@ function archive(parent, r, label) {
     a.href = r.href;
     a.target = '_blank';
     a.rel = 'noopener noreferrer';
+}
+function showReferenceReview(panel, host, review) {
+    clean(panel);
+    add(panel, 'strong', '', host.toUpperCase() + ' 历史分，暂缓比较。');
+    panel.append(' ' + review.reason);
+    if (review.source) {
+        panel.append(' ');
+        const link = add(panel, 'a', 'anchor', '查看本批复核说明');
+        link.href = review.source;
+    }
 }
 function selectRun(r) {
     current = r;
@@ -1138,7 +1151,7 @@ function card(container, label, r, refType) {
         return;
     }
     add(box, 'p', 'score-meta', nick(r));
-    if (refType === 'current') {
+    if (refType === 'current' || refType === 'historical') {
         add(box, 'p', 'difference', note(r));
         return;
     }
@@ -1152,6 +1165,12 @@ function card(container, label, r, refType) {
 function comparables() {
     const d = $('cards');
     clean(d);
+    if (current.reference_review) {
+        for (const r of same(current))
+            card(d, mode(r) + ' · 历史分', r, r === current ? 'current' : 'historical');
+        showReferenceReview($('trend'), current.host, current.reference_review);
+        return;
+    }
     card(d, '当前运行', current, 'current');
     card(d, '首次标准', baseline(current), 'baseline');
     card(d, '前次 REPL', previous(current), 'previous');
@@ -1167,6 +1186,8 @@ function mismatch(r) {
         reasons.push('题包不同');
     if (r.seed !== current.seed)
         reasons.push('种子不同');
+    if (Boolean(r.reference_review) !== Boolean(current.reference_review))
+        reasons.push('历史分单独保留');
     if (r.conditions !== current.conditions)
         reasons.push('运行条件不同');
     if (!r.matchable || !current.matchable)
@@ -1217,6 +1238,8 @@ function turnDetail() {
     add(head, 'h3', '', String(activeTurn).padStart(2, '0') + ' · ' + (data.campaigns[current.campaign].titles[activeTurn] || '回合'));
     const [key, txt] = state(t);
     add(head, 'span', 'state state-' + key, txt);
+    if (current.reference_review)
+        add(head, 'a', 'anchor', current.host.toUpperCase() + ' 历史分，暂缓比较').href = '#trend';
     if (!t) {
         add(panel, 'p', 'hint', '这个回合尚无收件记录。');
         return;
@@ -1285,7 +1308,8 @@ function render() {
     $('empty').hidden = true;
     $('report').hidden = false;
     const r = current, k = metric();
-    $('comparison-title').textContent = metrics[k][0] + '对照';
+    $('comparison-title').textContent = metrics[k][0] + (r.reference_review ? ' · 历史分' : '对照');
+    $('difference-caption').hidden = Boolean(r.reference_review);
     $('metric-head').textContent = metrics[k][0] + (k === 'elapsed_s' ? '（秒）' : '');
     $('model').textContent = r.host.toUpperCase() + ' · ' + (r.model || '模型未记录') + ' · ' + r.campaign + ' ' + data.campaigns[r.campaign].name;
     const proof = $('proof');

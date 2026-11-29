@@ -4,10 +4,22 @@ import { mkdtemp, mkdir, writeFile, readFile, chmod, rm } from 'node:fs/promises
 import { tmpdir } from 'node:os'
 import { serveBenchmarkLogs } from '../scripts/benchmark-reuse.ts'
 import { join } from 'node:path'
-import { makeTask, parseRunEvents, gradeTask, taskById, taskIds, summarizeRuns, runBenchmark, stageBenchmarkRuntime, type BenchRun } from '../scripts/benchmark.ts'
+import { makeTask, parseRunEvents, gradeTask, taskById, taskIds, summarizeRuns, runBenchmark, benchmarkPatch, stageBenchmarkRuntime, type BenchRun } from '../scripts/benchmark.ts'
 
 const lines = (events: unknown[]) => events.map(event => JSON.stringify(event)).join('\n')
 const ended = [{ type: 'status', phase: 'turn_end', reason: { kind: 'completed' } }, { type: 'final', text: '完成' }]
+
+it('both DSH benchmark modes honor an explicitly constrained final reply', () => {
+  const host = { credentials: 'credentials.yml', provider: 'fixture', model: 'fixture', api: 'openai-completions', baseUrl: '', keyRef: 'FIXTURE', pluginRoot: '.' }
+  for (const mode of ['native', 'ptc'] as const) {
+    const patch = benchmarkPatch({ ...host, mode }, 'python3')
+    assert.equal(patch.find(row => row.id === 'deliverable-file-references')?.disabled, true)
+    assert.ok(patch.some(row => row.insert?.some(plugin => plugin.id === 'benchmark-final-format' && plugin.name?.endsWith('/benchmark-final-format.mjs'))))
+    assert.match(String(patch.find(row => row.id === 'system-prompt')?.config?.personaSuffix), /entire final message/)
+    assert.equal(patch.find(row => row.id === 'tool-executor-native')?.disabled, mode !== 'native')
+    assert.equal(patch.find(row => row.id === 'tool-executor-ptc')?.disabled, mode === 'native')
+  }
+})
 
 it('benchmark tasks use valid CSV, stable inputs and a hand-calculated answer', () => {
   const task = makeTask('total', 4)

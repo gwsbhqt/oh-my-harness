@@ -66,6 +66,14 @@ class TrendRenderTest(unittest.TestCase):
             self.assertIn(f"标准\n{reference}/48", [t.get_text() for t in axis.texts])
             self.assertIn(f"{measured}/48", [t.get_text() for t in axis.texts])
 
+    def test_held_reference_is_visible_without_plotting_a_performance_line(self):
+        held = dict(series("dsh", [point(1, 0, 12)], point(1, 2, 8)), reference_review={"reason": "format"})
+        agy = series("agy", [point(1, 48, 10)], point(1, 48, 10))
+        figure = self.figure(held, agy)
+        self.assertEqual(len(figure.axes[0].lines), 0)
+        self.assertGreater(len(figure.axes[1].lines), 0)
+        self.assertTrue(any("暂停比较" in item.get_text() for item in figure.texts))
+
     def test_missing_metrics_break_only_their_own_line(self):
         from matplotlib.path import Path
 

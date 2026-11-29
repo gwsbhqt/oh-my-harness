@@ -20,11 +20,11 @@
 
 ## Python REPL 每次迭代表现如何？
 
-用发布故障复盘、跨仓插件升级和账单对账共 48 轮工作，对照 DSH 与 AGY 各自的标准模式。每个受测提交保留逐轮答案、工具调用、模型用量和实际交付成绩。两端各有自己的固定基准。
+用发布故障复盘、跨仓插件升级和账单对账共 48 轮工作，对照 DSH 与 AGY 各自的标准模式。每个受测提交保留逐轮答案、工具调用、模型用量和实际交付成绩。AGY 沿用首次标准基准。DSH 首轮的交付格式要求互相冲突，旧分数保留作复盘。修复后两种模式在两道真实验收题上均最终通过，标准模式各补交一次，REPL 两题首答通过。DSH 版本比较暂停，等待同条件的完整长测。[DSH 修复与真答卷](benchmarks/python-repl/results/dsh-format-repair/README.md)
 
 首轮正式成绩按完整交付判分。DSH 标准 2/48、REPL 0/48。AGY 标准与锁定版本 REPL 均为 48/48。DSH 的 94 份失分答卷都在规定的答案外附了说明。单独复判答案后，80 份内容通过，5 份仍有错误，8 份缺少当轮文件，1 份无法解析。当前为单种子观测。
 
-[![DSH 与 AGY 的逐版本交付成绩和累计耗时，圆点为版本实测，虚线为首次标准基准](benchmarks/python-repl/results/trends.png)](benchmarks/python-repl/results/README.md)
+[![DSH 暂停比较，AGY 展示各版本的实测交付成绩、耗时和首次标准基准](benchmarks/python-repl/results/trends.png)](benchmarks/python-repl/results/README.md)
 
 [下载离线交互看板](benchmarks/python-repl/results/dashboard.html?raw=1) · [四种模式的指标与失分原因](benchmarks/python-repl/results/README.md) · [首轮逐题成绩图](benchmarks/python-repl/results/round-001/scores.png)
 

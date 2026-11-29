@@ -140,6 +140,11 @@ def answer_object(text, host):
 
 
 def grade_reply(args):
+    if getattr(args, "evidence", None) is not None:
+        from grade_evidence import grade_with_evidence
+
+        return grade_with_evidence(args)
+
     from suite import grade
 
     text = args.reply.read_text(encoding="utf-8")
@@ -284,6 +289,18 @@ def verify_round(manifest):
     return {"runs": len(seen), "turn_records": turn_count, "archived_files": archived}
 
 
+def load_reviewed_records(manifest):
+    data = load_json(manifest)
+    review_path = Path(manifest).with_name("reference-review.json")
+    if not review_path.is_file():
+        return data, {}
+    hosts = load_json(review_path)["hosts"]
+    return data, {
+        host: review for host, review in hosts.items()
+        if review.get("reference_eligible") is False
+    }
+
+
 def measurement_conditions(batch, run):
     conditions = {}
     for field in CONDITIONS:
@@ -316,18 +333,25 @@ def comparison_key(batch, run):
 
 
 def incremental_plan(reference, host, commit, current=None, previous=None):
-    data = load_json(reference)
-    current_data = load_json(current) if current else {"runs": [], "packs": {}}
+    data, restricted = load_reviewed_records(reference)
+    if host in restricted:
+        raise ValueError(f"{host.upper()} 本批成绩仅供历史查阅，不能用作固定基准。{restricted[host]['reason']}")
+    current_data, current_restrictions = load_reviewed_records(current) if current else ({"runs": []}, {})
     finished = {
         comparison_key(current_data, run)
         for run in current_data["runs"]
-        if run["host"] == host
+        if host not in current_restrictions
+        and run["host"] == host
         and run["mode"] == "repl"
         and run.get("plugin_commit") == commit
         and run["status"] == "completed"
     }
     prior_runs = {}
-    history = [data, load_json(previous)] if previous else [data]
+    history = [data]
+    if previous:
+        previous_data, previous_restrictions = load_reviewed_records(previous)
+        if host not in previous_restrictions:
+            history.append(previous_data)
     for batch in history:
         for run in batch["runs"]:
             if (
@@ -383,6 +407,10 @@ def main():
     replay.add_argument("--turn", type=int, choices=range(1, 17), required=True)
     replay.add_argument("--reply", type=Path, required=True)
     replay.add_argument("--workspace", type=Path, required=True)
+    replay.add_argument(
+        "--evidence", type=Path, metavar="FILE.zip",
+        help="在工作区外独占保存本轮答卷、原裁判回执及判分所用的文件副本",
+    )
     check = commands.add_parser("verify", help="校验逐轮收件和全部归档字节")
     check.add_argument("manifest", type=Path)
     plan = commands.add_parser(

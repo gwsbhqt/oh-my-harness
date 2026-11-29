@@ -158,6 +158,38 @@ class DashboardTest(unittest.TestCase):
                 if n:
                     self.assertIsNone(s["baseline"])
 
+    def test_reviewed_host_keeps_its_scores_apart_from_identical_future_conditions(self):
+        for index, commit in enumerate((V1, V2), start=1):
+            name = f"round-{index}"
+            rows = [r for host in ("dsh", "agy") for version in (None, commit) for r in suite(name, host, version)]
+            manifest = self.publish(batch(name, commit, rows))
+            if index == 1:
+                review_path = manifest.with_name("reference-review.json")
+        original = self.load()
+        reason = "宿主提示与答卷格式冲突。"
+        review_path.write_text(json.dumps({"hosts": {
+            "dsh": {"reference_eligible": False, "reason": reason, "source": "README.md"},
+            "agy": {"reference_eligible": True, "reason": reason},
+        }}), encoding="utf-8")
+        report = self.load()
+        review = {"reason": reason, "source": "round-1/README.md"}
+        for scope in ("all", *CAMPAIGNS):
+            count = 48 if scope == "all" else 16
+            old, new = series(report, "dsh", scope)
+            self.assertEqual(old["reference_review"], review)
+            self.assertNotIn("reference_review", new)
+            self.assertEqual(old["conditions"], new["conditions"])
+            self.assertNotEqual(old["series_id"], new["series_id"])
+            self.assertEqual([old["baseline"]["batch"], new["baseline"]["batch"]], ["round-1", "round-2"])
+            self.assertEqual([p["values"]["passed"] for p in old["points"]], [count, None])
+            self.assertEqual([p["values"]["passed"] for p in new["points"]], [None, count])
+            self.assertEqual(series(report, "agy", scope), series(original, "agy", scope))
+        dsh = [r for r in report["runs"] if r["host"] == "dsh" and r["campaign"] == "A"]
+        self.assertEqual([r.get("reference_review") for r in dsh], [review, review, None, None])
+        self.assertEqual(len({r["group"] for r in dsh}), 2)
+        self.assertEqual(dsh[0]["group"], dsh[1]["group"])
+        self.assertEqual(dsh[2]["group"], dsh[3]["group"])
+
     def test_unrecorded_settings_compare_within_one_batch_only(self):
         for n, commit in enumerate((V1, V2), start=1):
             name = f"round-{n}"
@@ -346,6 +378,11 @@ class DashboardTest(unittest.TestCase):
         for host, expected in [("dsh", [(2, 258, 0, 0), (0, 261, 5, 0)]),
                                ("agy", [(48, 273, 6, 6), (48, 139, 1, 1)])]:
             cohort, = series(report, host, "all")
+            if host == "dsh":
+                self.assertIn("96/96", cohort["reference_review"]["reason"])
+                self.assertEqual(cohort["reference_review"]["source"], "round-001/README.md")
+            else:
+                self.assertNotIn("reference_review", cohort)
             sources = [cohort["baseline"], cohort["points"][0]]
             self.assertEqual([s["values"]["repl_used_turns"] for s in sources], [0, 48])
             for sample, counts in zip(sources, expected):

@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import quote, urlsplit, urlunsplit
 
 from dashboard_diagnosis import build_diagnosis
-from records import condition_hash, measurement_conditions
+from records import condition_hash, load_reviewed_records, measurement_conditions
 
 TURNS = 16
 HOSTS = {"dsh", "agy"}
@@ -297,7 +297,9 @@ def measurement(rows, scope, host):
     }
 
 
-def condition_group(conditions, source_id):
+def condition_group(conditions, source_id, review=None):
+    if review:
+        return ("historical", source_id, conditions)
     # Two batches with no recorded runtime settings do not establish identical conditions.
     return conditions or ("batch", source_id)
 
@@ -308,7 +310,8 @@ def comparisons(runs, batches, slots, contexts):
         if not (r["official"] and r["matchable"] and r["id"]):
             continue
         batch_packs, source_id = contexts[r["batch"]]
-        fixed = r["host"], r["model"], r["seed"], condition_group(r["conditions"], source_id)
+        group = condition_group(r["conditions"], source_id, r.get("reference_review"))
+        fixed = r["host"], r["model"], r["seed"], group
         suite = tuple(batch_packs.get(c) for c in CAMPAIGNS)
         groups[(*fixed, "all", suite)].append(r)
         groups[(*fixed, r["campaign"], batch_packs[r["campaign"]])].append(r)
@@ -331,7 +334,11 @@ def comparisons(runs, batches, slots, contexts):
                 break
         series_id = fingerprint(key)
         setting = f"条件 {series_id[:8]}" if conditions else f"设置未记录，仅本批 {series_id[:8]}"
+        review = rows[0].get("reference_review")
+        if review:
+            setting = f"历史分 · {setting}"
         series.append({
+            **({"reference_review": review} if review else {}),
             "host": host,
             "scope": scope,
             "model": model,
@@ -359,12 +366,19 @@ def load_data(manifests, output, base_url):
     for batch_index, manifest in enumerate(discover_manifests(manifests)):
         if manifest == output:
             raise ValueError("输出不能覆盖作为输入的批次记录")
-        data = json.loads(manifest.read_text(encoding="utf-8"))
+        data, restricted = load_reviewed_records(manifest)
         label = text(data.get("round")) or f"批次 {batch_index + 1}"
         batches.append(label)
         batch_packs = {c: pack_key(data.get("packs", {}).get(c)) for c in CAMPAIGNS}
         source_id = None
         prefix = archive_prefix(manifest, label, output)
+        reference_reviews = {
+            host: {
+                "reason": safe_failure(review["reason"]),
+                "source": public_href(review.get("source"), prefix, base_url),
+            }
+            for host, review in restricted.items()
+        }
         diagnosis = build_diagnosis(manifest, data)["runs"]
         official_batch = not text(data.get("status")).startswith("observ")
         declared = full_commit(data.get("tested_plugin_commit"))
@@ -383,10 +397,11 @@ def load_data(manifests, output, base_url):
             valid = bool(official and model and seed and digest and claimed_pack == digest)
             settings = measurement_conditions(data, raw)
             conditions = condition_hash(data, raw) if any(v not in ("", [], {}) for v in settings.values()) else ""
-            if not conditions and source_id is None:
+            reference_review = reference_reviews.get(host)
+            if (not conditions or reference_review) and source_id is None:
                 source_id = fingerprint(data)
             group = (
-                [host, campaign, model, digest, seed, condition_group(conditions, source_id), packet[1]]
+                [host, campaign, model, digest, seed, condition_group(conditions, source_id, reference_review), packet[1]]
                 if valid else ["unknown", len(runs)]
             )
             archive = raw.get("archive") or {}
@@ -430,6 +445,7 @@ def load_data(manifests, output, base_url):
             runs.append(
                 {
                     "batch": batch_index,
+                    **({"reference_review": reference_review} if reference_review else {}),
                     "host": host,
                     "mode": mode,
                     "campaign": campaign,
