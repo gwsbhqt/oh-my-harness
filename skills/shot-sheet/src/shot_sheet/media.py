@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import bisect
+from fractions import Fraction
 import json
 import math
 import os
@@ -109,10 +110,18 @@ def _sample_times(duration, count, start, end, interval, times, max_frames):
         interval = _number(interval, "interval")
         if interval <= 0:
             raise ValueError("interval 必须大于 0")
-        number = math.ceil((end - start) / interval)
-        if number > max_frames:
+        # Keep decimal sampling boundaries exact until converting a timestamp for the decoder.
+        first, step, stop = (Fraction(str(value)) for value in (start, interval, end))
+        extra = first + max_frames * step
+        if extra < stop and float(extra) < end:
             raise ValueError(f"抽帧数量超过 max_frames={max_frames}")
-        return [start + i * interval for i in range(number) if start + i * interval < end]
+        selected = []
+        for index in range(max_frames):
+            point = first + index * step
+            if point >= stop or float(point) >= end:
+                break
+            selected.append(float(point))
+        return selected
     count = 8 if count is None else count
     if type(count) is not int or count < 1:
         raise ValueError("count 必须是正整数")

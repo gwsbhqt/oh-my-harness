@@ -140,6 +140,23 @@ def test_gif_samples_exact_frame_and_duration_boundaries(tmp_path):
         shot_sheet.extract_frames(str(source), str(tmp_path / "end"), times=[0.6])
 
 
+def test_interval_honors_exclusive_end_and_frame_limit(tmp_path):
+    import pytest
+
+    source = _gif(tmp_path / "colors.gif")
+    output = tmp_path / "frames"
+    result = shot_sheet.extract_frames(source, str(output), start=0.3, end=0.9,
+                                       interval=0.2, max_frames=3)
+    assert [frame["time"] for frame in result["frames"]] == [0.3, 0.5, 0.7]
+    assert len(list(output.glob("*.png"))) == 3
+
+    for interval in (0.19, 1e-320):
+        with pytest.raises(ValueError, match="max_frames=3"):
+            shot_sheet.extract_frames(source, str(tmp_path / "excess"), start=0.3, end=0.9,
+                                      interval=interval, max_frames=3)
+    assert not (tmp_path / "excess").exists()
+
+
 def test_gif_media_sheet_samples_range_and_keeps_color_order(tmp_path):
     source = _gif(tmp_path / "animation.gif")
     out = str(tmp_path / "review.png")
