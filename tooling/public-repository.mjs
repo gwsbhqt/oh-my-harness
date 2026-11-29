@@ -2,12 +2,28 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 
+async function publishedText(file, stat, sample) {
+  const handle = await fs.open(file, 'r')
+  try {
+    if (stat.isSymbolicLink() || stat.size > sample.length) {
+      const { bytesRead } = await handle.read(sample, 0, sample.length, 0)
+      if (sample.subarray(0, bytesRead).includes(0)) return null
+    }
+    // The positional probe leaves the handle at byte zero. A later NUL still marks a binary file.
+    const content = await handle.readFile()
+    return content.includes(0) ? null : content.toString('utf8')
+  } finally {
+    await handle.close()
+  }
+}
+
 export async function publicFiles(root) {
   const names = [...new Set(execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
     cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
   }).split('\0').filter(Boolean))]
   const published = new Set(names)
   const files = new Map()
+  const sample = Buffer.allocUnsafe(8 * 1024)
   for (const name of names) {
     const file = path.join(root, name)
     const stat = await fs.lstat(file).catch(error => { if (error.code === 'ENOENT') return null; throw error })
@@ -20,8 +36,7 @@ export async function publicFiles(root) {
       if (actual === '..' || actual.startsWith(`..${path.sep}`) || path.isAbsolute(actual)) throw new Error(`${name}: symlink leaves the repository`)
     }
     if (stat.isDirectory()) throw new Error(`${name}: nested repositories are not part of this checkout`)
-    const content = await fs.readFile(file)
-    files.set(name, content.includes(0) ? null : content.toString('utf8'))
+    files.set(name, await publishedText(file, stat, sample))
   }
   return files
 }
@@ -51,6 +66,15 @@ function prose(source) {
   }).join('\n')
 }
 
+function blankInlineCode(text) {
+  // Escaped characters and unmatched runs stay visible. A code span closes on
+  // a run of the same length and cannot continue across a paragraph break.
+  const tokens = /\\[\\`]|(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)|`+/g
+  return text.split(/(\r?\n[ \t]*\r?\n)/).map(paragraph =>
+    paragraph.replace(tokens, (match, delimiter) => delimiter ? blank(match) : match)
+  ).join('')
+}
+
 function sourceSetTargets(source) {
   const targets = []
   while (source) {
@@ -67,7 +91,7 @@ function sourceSetTargets(source) {
 }
 
 export function documentLinks(source, { markdown = true } = {}) {
-  const text = markdown ? prose(source).replace(/(`+)([^]*?)\1/g, blank) : source.replace(/<!--[^]*?-->/g, blank)
+  const text = markdown ? blankInlineCode(prose(source)) : source.replace(/<!--[^]*?-->/g, blank)
   const links = []
   const add = (match, target) => links.push({ target: entities(target.replace(/^<|>$/g, '').replace(/\\([\\()[\]<> ])/g, '$1')), line: lineAt(text, match.index) })
   for (const match of text.matchAll(/\]\(\s*(<[^>\n]+>|(?:\\.|[^()\s]|\([^()\n]*\))+)(?:\s+["'][^\n]*?["'])?\s*\)/g)) add(match, match[1])
@@ -98,7 +122,7 @@ export function documentAnchors(source) {
     generated.add(anchor)
     anchors.add(anchor)
   }
-  for (const tag of text.replace(/(`+)([^]*?)\1/g, blank).matchAll(/<[A-Za-z][^>]*>/g)) {
+  for (const tag of blankInlineCode(text).matchAll(/<[A-Za-z][^>]*>/g)) {
     for (const match of tag[0].matchAll(/\b(?:id|name)\s*=\s*["']([^"']+)["']/g)) anchors.add(entities(match[1]))
   }
   return anchors

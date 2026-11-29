@@ -47,6 +47,25 @@ test('链接检查覆盖 Markdown 图片、HTML 属性和引用式链接，跳�
   assert.deepEqual(documentationIssues(fixture).map(({ line }) => line).sort(), [3, 3, 6])
 })
 
+test('行内代码按完整的反引号配对，保留段落间的真实链接和锚点', () => {
+  const source = [
+    'A literal unmatched backtick: `',
+    '  ',
+    '[setup](missing.md) <a id="visible"></a>',
+    '',
+    '``code ` [example](hidden.md) <a id="hidden"></a>',
+    'continues on the next line``',
+    'An escaped \\` precedes [reference](also-missing.md).',
+    'Use `node` to run it.',
+  ].join('\n')
+  assert.deepEqual(documentLinks(source), [
+    { target: 'missing.md', line: 3 },
+    { target: 'also-missing.md', line: 7 },
+  ])
+  assert.deepEqual([...documentAnchors(source)], ['visible'])
+  assert.deepEqual(documentationIssues(new Map([['README.md', source]])).map(issue => issue.line), [3, 7])
+})
+
 test('当前标题生成锚点，支持中文、行内代码、重复标题及显式锚点', () => {
   const source = '# Hello, `world`!\n## 中文标题\n## Hello, world!\nSetext\n------\n<a id="named"></a>\n`<a id="sample"></a>`\n```md\n# hidden\n```'
   assert.deepEqual([...documentAnchors(source)], ['hello-world', '中文标题', 'hello-world-1', 'setext', 'named'])
@@ -131,6 +150,20 @@ test('删除许可证或漏掉发布声明时失败', () => {
   fixture.delete('dsh-fixture/LICENSE')
   fixture.set('skills/fixture/pyproject.toml', 'name = "fixture"')
   assert.equal(licenseIssues(fixture).length, 2)
+})
+
+test('大文件按实际内容分类，晚出现的二进制标记和文本末尾都能查到', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'public-content-'))
+  t.after(() => fs.rm(directory, { recursive: true, force: true }))
+  execFileSync('git', ['init', '--quiet', directory])
+  const text = 'a'.repeat(8191) + '界\n' + 'b'.repeat(8192) + '\nend'
+  await fs.writeFile(path.join(directory, 'review.zip'), text)
+  await fs.writeFile(path.join(directory, 'early.bin'), '\0' + text)
+  await fs.writeFile(path.join(directory, 'late.txt'), text + '\0')
+  await fs.symlink('early.bin', path.join(directory, 'alias'))
+  const files = await publicFiles(directory)
+  assert.equal(files.get('review.zip'), text)
+  for (const file of ['early.bin', 'late.txt', 'alias']) assert.equal(files.get(file), null)
 })
 
 test('干净目录无依赖可检查，包含隐藏文件，忽略未发布产物并拒绝外部软链', async t => {
