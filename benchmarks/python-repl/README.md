@@ -12,7 +12,7 @@
 
 ### 首轮和后续提交怎样比较
 
-各宿主使用自己通过验收的标准基准。首轮 DSH 的最终交付要求冲突，该批保留作历史复盘。后续 DSH 比较须先完成修复后同条件的两组完整验收。[修复试验与原件](results/dsh-format-repair/README.md)
+各宿主使用自己通过验收的标准基准。首轮 DSH 的最终交付要求冲突，该批保留作历史复盘。后续 DSH 评测引用修复后完整重跑的标准模式，并沿用当批题包、裁判和交卷规则。[修复试验与原件](results/dsh-format-repair/README.md) · [DSH 修复后完整重跑](results/round-002/README.md)
 
 DSH 用标准模式和 Python REPL 模式，模型为 DeepSeek V4.1 Flash。AGY 用未加载 Python REPL 插件的标准模式和加载插件的模式，模型为 Gemini 4 Hydrogen High。同一宿主的每组都能使用其正常工具、写本地脚本和中间文件。每个工作流从独立的新会话开始，题目按轮投放。[首轮协议和三个题包指纹](results/round-001/protocol.json)随数据长期保留，题包内含逐轮材料和主持人答案。
 

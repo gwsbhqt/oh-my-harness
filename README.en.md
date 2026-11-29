@@ -20,11 +20,11 @@ This independently maintained project primarily supports macOS. Each host has it
 
 ## How does each Python REPL revision perform?
 
-Follow 48 turns of incident analysis, a multi-repository upgrade, and billing reconciliation. AGY retains its initial standard-mode baseline. Both DSH modes received conflicting final-answer instructions in the first round. The original scores remain available for review. Both DSH modes passed two live acceptance turns after the repair. Standard mode resubmitted both answers once, and the REPL passed both on the first submission. DSH comparisons are on hold pending complete runs under the corrected conditions. The run record pairs each measured revision with its answers, tool actions, reported usage, and graded deliveries. [DSH repair and original submissions](benchmarks/python-repl/results/dsh-format-repair/README.md)
+After fixing conflicting final-answer instructions, DSH passed **42/48** turns in standard mode and **48/48** with Python REPL. All 48 final replies in each mode met the JSON format requirement. Standard mode resubmitted 46 replies, and REPL resubmitted 19. Future DSH runs use this standard-mode result as their baseline. AGY retains its original standard-mode baseline. [Full DSH rerun and turn-by-turn evidence](benchmarks/python-repl/results/round-002/README.md)
 
 In the first run, DSH scored 2/48 in standard mode and 0/48 with the REPL. AGY scored 48/48 in both standard mode and the pinned REPL. All 94 failed DSH replies included prose outside the required answer. When the original grader checked the enclosed answers separately, 80 passed, 5 failed, 8 lacked the files needed for review, and 1 could not be parsed. The results cover one seed.
 
-[![DSH comparisons on hold and measured AGY revisions with delivery scores, elapsed time and its fixed baseline](benchmarks/python-repl/results/trends.png)](benchmarks/python-repl/results/README.md)
+[![Measured DSH and AGY delivery scores, elapsed time and standard-mode baselines](benchmarks/python-repl/results/trends.png)](benchmarks/python-repl/results/README.md)
 
 [Download the offline dashboard](benchmarks/python-repl/results/dashboard.html?raw=1) · [Compare modes and review scoring failures](benchmarks/python-repl/results/README.md) · [First-run turn-by-turn scores](benchmarks/python-repl/results/round-001/scores.png)
 
