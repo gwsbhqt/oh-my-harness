@@ -5,7 +5,8 @@ import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from PIL import Image
+import pytest
+from PIL import Image, ImageChops
 import shot_sheet
 
 
@@ -38,6 +39,48 @@ def test_long_notes_fall_below_the_grid(tmp_path):
     band = im.crop((0, im.height * 3 // 4, im.width, im.height))
     colors = {c for _, c in band.getcolors(maxcolors=1 << 24)}
     assert shot_sheet.WHITE in colors
+
+
+@pytest.mark.parametrize("encoding", ["RGBA", "palette", "RGB-key"])
+@pytest.mark.parametrize("entry", ["sheet", "compare"])
+def test_transparent_screenshot_matches_white_reference(tmp_path, encoding, entry):
+    size = (200, 120)
+    corner, shadow, body = (200, 20, 100), (15, 55, 95), (45, 120, 170)
+    shadow_box, body_box = (20, 20, 185, 108), (15, 12, 180, 98)
+    source = tmp_path / "window.png"
+    if encoding == "RGBA":
+        image = Image.new("RGBA", size, (*corner, 0))
+        image.paste((*shadow, 128), shadow_box)
+        image.paste((*body, 255), body_box)
+    elif encoding == "palette":
+        image = Image.new("P", size, 0)
+        image.putpalette([*corner, *shadow, *body])
+        image.paste(1, shadow_box)
+        image.paste(2, body_box)
+        image.info["transparency"] = bytes([0, 128, 255])
+    else:
+        image = Image.new("RGB", size, corner)
+        image.paste(shadow, shadow_box)
+        image.paste(body, body_box)
+        image.info["transparency"] = corner
+    image.save(source)
+
+    reference = tmp_path / "reference.png"
+    expected = Image.new("RGB", size, "white")
+    # Alpha 128 over white rounds to (135, 155, 175). RGB color keys are binary.
+    expected.paste(shadow if encoding == "RGB-key" else (135, 155, 175), shadow_box)
+    expected.paste(body, body_box)
+    expected.save(reference)
+
+    for path, name in [(source, "actual.png"), (reference, "expected.png")]:
+        if entry == "sheet":
+            shot_sheet.sheet([(path, "窗口")], tmp_path / name, cols=1, cell=(220, 140))
+        else:
+            shot_sheet.compare([(path, reference, "窗口")], tmp_path / name, cell=(220, 140))
+    with Image.open(tmp_path / "actual.png") as actual, Image.open(tmp_path / "expected.png") as expected:
+        assert actual.mode == expected.mode == "RGB"
+        assert actual.size == expected.size
+        assert ImageChops.difference(actual, expected).getbbox() is None
 
 
 def test_compare_pairs(tmp_path):

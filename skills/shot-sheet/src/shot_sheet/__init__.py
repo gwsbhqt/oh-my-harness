@@ -77,6 +77,11 @@ def _wrap(dr, text, f, maxw):
 def _open(path):
     with Image.open(path) as source:
         upright = ImageOps.exif_transpose(source)
+    if "A" in upright.getbands() or "transparency" in upright.info:
+        rgba = upright.convert("RGBA")
+        background = Image.new("RGB", rgba.size, WHITE)
+        background.paste(rgba, mask=rgba.getchannel("A"))
+        return background
     return upright if upright.mode == "RGB" else upright.convert("RGB")
 
 
