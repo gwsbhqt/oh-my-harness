@@ -256,6 +256,23 @@ def tool_hint(message: str, args=None, *, tool_name: str | None = None) -> str |
 _NAMES_SHOWN = 10
 
 
+def _source_range(tb):
+    """Instruction start and end in the same UTF-8 byte offsets as the AST, when available."""
+    frame = traceback.extract_tb(tb, limit=1)[0]
+    start, end = (frame.lineno, frame.colno), (frame.end_lineno, frame.end_colno)
+    return None if None in start or None in end else (start, end)
+
+
+def _target_names(target):
+    import ast
+
+    if isinstance(target, ast.Name):
+        yield target.id
+    elif isinstance(target, (ast.Tuple, ast.List, ast.Starred)):
+        for child in ast.iter_child_nodes(target):
+            yield from _target_names(child)
+
+
 def _defined(stmt) -> list[str]:
     """Top-level names a statement would bind: def, class, import, plain assignment."""
     import ast
@@ -264,21 +281,21 @@ def _defined(stmt) -> list[str]:
         return [stmt.name]
     if isinstance(stmt, (ast.Import, ast.ImportFrom)):
         return [(alias.asname or alias.name).split(".")[0] for alias in stmt.names if alias.name != "*"]
-    targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target] if isinstance(stmt, ast.AnnAssign) else []
-    names: list[str] = []
-    for target in targets:
-        for node in ast.walk(target):
-            if isinstance(node, ast.Name):
-                names.append(node.id)
-    return names
+    if isinstance(stmt, ast.Assign):
+        targets = stmt.targets
+    elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
+        targets = [stmt.target]
+    else:
+        return []
+    return [name for target in targets for name in _target_names(target)]
 
 
 def skipped_note(exc: BaseException) -> str | None:
-    """Which later lines of the failed cell never ran, and what they would have defined.
+    """Which later statements of the failed cell never ran, and what they would have defined.
 
     A cell that fails on line 3 never reaches the `def helper` on line 10, and
     a later NameError does not identify that earlier failure. Inspect only
-    top-level statements; return None when nothing was skipped.
+    top-level statements, including completed statements sharing the failed line.
     """
     import ast
     import linecache
@@ -296,23 +313,47 @@ def skipped_note(exc: BaseException) -> str | None:
     except SyntaxError:
         return None
     body = tree.body
-    at = next((i for i, stmt in enumerate(body) if stmt.lineno <= line <= (stmt.end_lineno or stmt.lineno)), None)
-    if at is None or at + 1 >= len(body):
+    position = _source_range(tb)
+    at = None
+    completed = 0
+    for i, stmt in enumerate(body):
+        if stmt.lineno <= line <= (stmt.end_lineno or stmt.lineno):
+            # Without a matching instruction range, only statements after the last candidate are certain.
+            at = i
+            if (position is not None and (stmt.lineno, stmt.col_offset) <= position[0]
+                    and position[1] <= (stmt.end_lineno, stmt.end_col_offset)):
+                completed = sum(previous.end_lineno == line for previous in body[:i])
+                break
+    if at is None:
         return None
+    stopped = f"The cell stopped at line {line}"
+    if completed:
+        prefix = "the first statement" if completed == 1 else f"the first {completed} statements"
+        stopped += f" after {prefix} completed"
     later = body[at + 1:]
+    if not later:
+        return f"{stopped}.\n" if completed else None
     names = list(dict.fromkeys(name for stmt in later for name in _defined(stmt)))
     first, last = later[0].lineno, later[-1].end_lineno or later[-1].lineno
-    span = f"line {first}" if first == last else f"lines {first}-{last}"
+    spans = []
+    if first == body[at].end_lineno:
+        count = sum(stmt.lineno == first for stmt in later)
+        suffix = "the last statement" if count == 1 else f"the last {count} statements"
+        spans.append(f"{suffix} on line {first}")
+        first += 1
+    if first <= last:
+        spans.append(f"line {first}" if first == last else f"lines {first}-{last}")
+    span = " and ".join(spans)
     if not names:
-        return f"The cell stopped at line {line}; {span} did not run.\n"
+        return f"{stopped}; {span} did not run.\n"
     missing = [n for n in names if n not in namespace]
-    stale = [n for n in names if n in namespace]
+    kept = [n for n in names if n in namespace]
     parts = []
     if missing:
         parts.append(f"not defined: {', '.join(missing[:_NAMES_SHOWN])}" + (f" (+{len(missing) - _NAMES_SHOWN} more)" if len(missing) > _NAMES_SHOWN else ""))
-    if stale:
-        parts.append(f"still the value from an earlier cell: {', '.join(stale[:_NAMES_SHOWN])}" + (f" (+{len(stale) - _NAMES_SHOWN} more)" if len(stale) > _NAMES_SHOWN else ""))
-    return f"The cell stopped at line {line}; {span} did not run, so {'; '.join(parts)}.\n"
+    if kept:
+        parts.append(f"previous values kept: {', '.join(kept[:_NAMES_SHOWN])}" + (f" (+{len(kept) - _NAMES_SHOWN} more)" if len(kept) > _NAMES_SHOWN else ""))
+    return f"{stopped}; {span} did not run, so {'; '.join(parts)}.\n"
 
 
 def _next_step(message: str, args, tool_name: str | None) -> str | None:
@@ -389,19 +430,15 @@ def _site(exc: BaseException):
     while tb.tb_next is not None:
         tb = tb.tb_next
     frame = tb.tb_frame
-    positions = list(frame.f_code.co_positions())
-    index = tb.tb_lasti // 2
-    if not 0 <= index < len(positions):
-        return frame, None
-    line, end_line, col, end_col = positions[index]
-    if None in (line, end_line, col, end_col):
+    position = _source_range(tb)
+    if position is None:
         return frame, None
     try:
         tree = ast.parse("".join(linecache.getlines(frame.f_code.co_filename)))
     except (SyntaxError, ValueError):
         return frame, None
     for node in ast.walk(tree):
-        if isinstance(node, ast.expr) and (node.lineno, node.col_offset, node.end_lineno, node.end_col_offset) == (line, col, end_line, end_col):
+        if isinstance(node, ast.expr) and ((node.lineno, node.col_offset), (node.end_lineno, node.end_col_offset)) == position:
             return frame, node
     return frame, None
 

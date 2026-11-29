@@ -24,7 +24,25 @@ it('lists running jobs of the owner and subagents that are not idle', () => {
   assert.equal(listUnfinished(jobs, agents, 'other', [], 10), undefined)
 })
 
-it('a cell that starts a subagent is remembered by the session', async () => {
+it('maps named starts and forks only through the owning session’s child catalog', async () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+  const session = new ReplSession({ python: process.env['DSH_PY'] ?? 'python3', vendorRoot: join(root, 'vendor', 'prime'), pythonRoot: join(root, 'python') })
+  after(() => session.dispose())
+  const tools = new Map<string, BoundTool>([
+    ['subagent', async () => ({ kind: 'activation', name: 'writer/review' })],
+    ['subagent_fork', async () => ({ kind: 'activation', name: 'writer/check' })],
+  ])
+  const cell = await session.runCell('a = await tools.subagent({"description": "review docs", "prompt": "x"})\nb = await tools.subagent_fork({"description": "check links", "prompt": "y"})\n(a["name"], b["name"])', tools)
+  assert.equal(cell.error, undefined, JSON.stringify(cell))
+  assert.match(cell.logs.join(''), /writer\/review.*writer\/check/)
+  const agents = new Map([['child-1', { status: 'running' }], ['child-2', { status: 'idle' }]])
+  const catalog = [{ name: 'review', id: 'child-1' }, { name: 'check', id: 'child-2' }]
+  const live = listUnfinished(undefined, agents, 'creator', session.subagentsStarted, 10, catalog)
+  assert.deepEqual(live?.subagents, [{ id: 'writer/review', label: 'review docs' }])
+  assert.equal(listUnfinished(undefined, agents, 'creator', session.subagentsStarted, 10, []), undefined)
+})
+
+it('keeps a session id from an earlier host activation receipt', async () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..')
   const session = new ReplSession({ python: process.env['DSH_PY'] ?? 'python3', vendorRoot: join(root, 'vendor', 'prime'), pythonRoot: join(root, 'python') })
   after(() => session.dispose())

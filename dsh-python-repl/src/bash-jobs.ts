@@ -441,6 +441,9 @@ export class JobNotices {
   }
 }
 
+export type StartedSubagent = ({ name: string } | { id: string }) & { label: string }
+export interface ChildCatalogEntry { id: string; name?: string }
+
 export interface Unfinished {
   jobs: Array<{ id: string; label: string }>
   subagents: Array<{ id: string; label: string }>
@@ -456,16 +459,26 @@ export function listUnfinished(
   jobs: { list?(caller: string): Array<{ id: string; label?: string; status: string }> } | undefined,
   agents: { get?(id: string): { status?: string } | undefined } | undefined,
   owner: string | undefined,
-  subagents: ReadonlyArray<{ id: string; label: string }>,
+  subagents: readonly StartedSubagent[],
   shown: number,
+  catalog: readonly ChildCatalogEntry[] = [],
 ): Unfinished | undefined {
   const live = owner === undefined ? [] : (jobs?.list?.(owner) ?? [])
     .filter((job) => LIVE.has(job.status))
     .map((job) => ({ id: job.id, label: (job.label ?? '').replace(/\s+/g, ' ').slice(0, 80) }))
-  const running = subagents.filter((s) => {
-    const status = agents?.get?.(s.id)?.status
-    return status !== undefined && status !== 'idle'
-  })
+  const children = new Map<string, string>()
+  for (const child of catalog) {
+    children.set(child.id, child.id)
+    if (child.name !== undefined) children.set(child.name, child.id)
+  }
+  const running: Unfinished['subagents'] = []
+  for (const child of subagents) {
+    const address = 'name' in child ? child.name : child.id
+    // The receipt has a tree-relative path. The creator’s catalog uses one name segment.
+    const id = 'id' in child ? child.id : children.get(address.slice(address.lastIndexOf('/') + 1))
+    const status = id === undefined ? undefined : agents?.get?.(id)?.status
+    if (status !== undefined && status !== 'idle') running.push({ id: address, label: child.label })
+  }
   return live.length === 0 && running.length === 0 ? undefined : { jobs: live.slice(0, shown), subagents: running.slice(-shown) }
 }
 

@@ -98,14 +98,14 @@ describe('asking the user from a cell', () => {
 describe('subagents from a cell', () => {
   it('a start returns an activation receipt, not the child result', async () => {
     // DSH 0.2.2's subagent tool is activation-only: the result arrives later
-    // as a message; the cell must not treat the child id as an answer.
+    // as a message; the receipt identifies the child by its name.
     const session = newSession()
     const tools = new Map<string, BoundTool>([
-      ['subagent', async () => ({ kind: 'activation', subagentId: 'child-123' })],
+      ['subagent', async () => ({ kind: 'activation', name: 'child-123' })],
     ])
     const result = await session.runCell(
       'r = await tools.subagent({"description": "x", "prompt": "y"})\n'
-      + '(r["kind"], r["subagentId"], "result" in r)',
+      + '(r["kind"], r["name"], "result" in r)',
       tools,
     )
     assert.equal(result.error, undefined, JSON.stringify(result))
@@ -122,14 +122,14 @@ describe('subagents from a cell', () => {
         peak = Math.max(peak, live)
         await new Promise((r) => setTimeout(r, 200))
         live -= 1
-        return { kind: 'activation', subagentId: `child-${(args as { prompt: string }).prompt}` }
+        return { kind: 'activation', name: `child-${(args as { prompt: string }).prompt}` }
       }],
     ])
     const started = Date.now()
     const result = await session.runCell(
       'import asyncio\n'
       + 'rs = await asyncio.gather(*[tools.subagent({"description": "d", "prompt": p}) for p in "abc"])\n'
-      + '[r["subagentId"] for r in rs]\n',
+      + '[r["name"] for r in rs]\n',
       tools,
     )
     assert.equal(result.error, undefined, JSON.stringify(result))

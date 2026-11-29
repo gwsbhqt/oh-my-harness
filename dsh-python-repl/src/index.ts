@@ -41,13 +41,17 @@ import { boundCellOutput, type SaveOutput } from './output-budget.ts'
 import { redactHome } from './redact.ts'
 import { sharedPipeline, type PipelineLike } from './background-tools.ts'
 import type { SubagentsLike } from './agent-runs.ts'
-import { JobNotices, listUnfinished, unfinishedNotice, type HostJobs, type JobsService } from './bash-jobs.ts'
+import { JobNotices, listUnfinished, unfinishedNotice, type ChildCatalogEntry, type HostJobs, type JobsService } from './bash-jobs.ts'
 import { copyKernelSources, sharedCoreRoot } from './kernel-sources.ts'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { reminderSummary, reminderText } from '../../tooling/runtime/notice.mjs'
 
 export const name = 'dsh-python-repl'
 
+
+interface ChildCatalogProjection {
+  snapshot(session: object, keys: readonly string[]): { values: { subagentCatalog?: readonly ChildCatalogEntry[] } }
+}
 
 /** The one method of DSH's `spillStore` service this plugin uses; the package itself is not a dependency. */
 interface SpillStoreLike {
@@ -348,7 +352,7 @@ export class PythonReplRuntime extends PtcRuntime {
       if (event?.type === 'compaction/end' && typeof session?.id === 'string') {
         const repl = this.sessions.get(session.id)
         repl?.noteCompaction()
-        if (repl !== undefined) repl.unfinishedAtCompaction = this.unfinishedWork(repl)
+        if (repl !== undefined) repl.unfinishedAtCompaction = this.unfinishedWork(repl, session)
       }
     }) as never, { global: true })
     ctx.inject(['tools' as never], (scoped) => {
@@ -923,8 +927,12 @@ export class PythonReplRuntime extends PtcRuntime {
    * the ids it would await or message. Goals are not listed: DSH sends the
    * objective again every goal round.
    */
-  unfinishedWork(session: ReplSession): ReplSession['unfinishedAtCompaction'] {
-    return listUnfinished(this.ctx.get('jobs' as never), this.ctx.get('agents') as never, session.jobOwner, session.subagentsStarted, UNFINISHED_SHOWN)
+  unfinishedWork(session: ReplSession, owner: object): ReplSession['unfinishedAtCompaction'] {
+    const projections = this.ctx.get('sessionProjections' as never) as ChildCatalogProjection | undefined
+    const catalog = session.subagentsStarted.some(child => 'name' in child)
+      ? projections?.snapshot(owner, ['subagentCatalog']).values.subagentCatalog
+      : undefined
+    return listUnfinished(this.ctx.get('jobs' as never), this.ctx.get('agents') as never, session.jobOwner, session.subagentsStarted, UNFINISHED_SHOWN, catalog)
   }
 
   /** Stop kernels idle past idleKernelMinutes; one at a time, failures only logged. */

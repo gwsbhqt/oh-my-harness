@@ -17,7 +17,7 @@ import { withFileSource } from './panel-source.ts'
 import type { PanelState, PanelSkillReport, PanelName, PanelPreview, PanelCell, PanelControlAction, PanelControlResult, PanelNameAction, PanelNameResult } from './panel-types.ts'
 import { CellLog } from './cell-log.ts'
 import { callsReport, newCall, traceNotes, withWaitCap, type CellTrace } from './cell-trace.ts'
-import { BashOutputReceipts, withJobBash, type HostJobs } from './bash-jobs.ts'
+import { BashOutputReceipts, withJobBash, type HostJobs, type StartedSubagent } from './bash-jobs.ts'
 import { waitCapFor } from './subagent.ts'
 import { estimateTokens, SOFT_NOTE_EVERY, SOFT_OUTPUT_TOKENS, softOutputNote, wasCut } from './output-budget.ts'
 
@@ -585,7 +585,7 @@ export class ReplSession {
   }
 
   /** Subagents this session's cells started (newest last, bounded), for the unfinished-work list at compaction. */
-  readonly subagentsStarted: Array<{ id: string; label: string }> = []
+  readonly subagentsStarted: StartedSubagent[] = []
   /** Background jobs and subagents still running at the last compaction (src/index.ts records it). */
   unfinishedAtCompaction: { jobs: Array<{ id: string; label: string }>; subagents: Array<{ id: string; label: string }> } | undefined
   /** The agent that owns this session's jobs, as of the latest cell. */
@@ -1683,10 +1683,12 @@ export class ReplSession {
   }
 
   #noteSubagent(result: unknown, args: unknown): void {
-    const id = (result as { subagentId?: unknown } | null)?.subagentId
-    if (typeof id !== 'string') return
+    const receipt = result as { name?: unknown; subagentId?: unknown } | null
     const description = (args as { description?: unknown } | null)?.description
-    this.subagentsStarted.push({ id, label: typeof description === 'string' ? description.slice(0, 80) : 'subagent' })
+    const label = typeof description === 'string' ? description.slice(0, 80) : 'subagent'
+    if (typeof receipt?.name === 'string') this.subagentsStarted.push({ name: receipt.name, label })
+    else if (typeof receipt?.subagentId === 'string') this.subagentsStarted.push({ id: receipt.subagentId, label })
+    else return
     if (this.subagentsStarted.length > SUBAGENTS_KEPT) this.subagentsStarted.splice(0, this.subagentsStarted.length - SUBAGENTS_KEPT)
   }
 
@@ -1755,7 +1757,7 @@ export class ReplSession {
       recordTool?.(reply.status !== 'ok')
       if (job !== undefined && !isCatalogBinding(request.tool)) job.append(`[tool] ${request.tool} ${reply.status === 'ok' ? 'ok' : 'failed'}\n`)
       if (traced !== undefined) { traced.status = reply.status === 'ok' ? 'ok' : 'error'; traced.endedAt = Date.now() }
-      if (request.tool === 'subagent' && reply.status === 'ok') this.#noteSubagent(reply.result, request.args)
+      if ((request.tool === 'subagent' || request.tool === 'subagent_fork') && reply.status === 'ok') this.#noteSubagent(reply.result, request.args)
       if (pending.timer !== undefined) clearTimeout(pending.timer)
       try {
         kernel.reply(id, reply)

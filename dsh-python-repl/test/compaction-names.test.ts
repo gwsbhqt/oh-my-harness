@@ -37,6 +37,28 @@ it('lists the kernel\'s names once a compaction ends, and only the user\'s own',
   } finally { await runtime.disposeAll() }
 })
 
+it('looks up a named child in the host projection for the session that compacted', async () => {
+  const ctx = new Context()
+  const owner = { id: 'example-parent' }
+  const snapshots: Array<{ session: unknown; keys: readonly string[] }> = []
+  ctx.provide('sessionProjections' as never, { snapshot(session: unknown, keys: readonly string[]) {
+    snapshots.push({ session, keys })
+    return { values: { subagentCatalog: [{ name: 'review', id: 'example-child' }] } }
+  } } as never)
+  ctx.provide('agents' as never, { get: (id: string) => id === 'example-child' ? { status: 'running' } : undefined } as never)
+  await ctx.plugin(PythonReplRuntime, Config({ python: process.env['DSH_PY'] ?? 'python3', skillRoots: [] }))
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  const runtime = ctx.get('ptcRuntime') as PythonReplRuntime
+  const emit = ctx.emit.bind(ctx) as unknown as (name: string, ...args: unknown[]) => void
+  try {
+    const session = runtime.sessionFor(owner.id)
+    session.subagentsStarted.push({ name: 'writer/review', label: 'read docs' })
+    emit('session/event', owner, { type: 'compaction/end', data: {} })
+    assert.deepEqual(snapshots, [{ session: owner, keys: ['subagentCatalog'] }])
+    assert.match(await runtime.stateContext(owner.id), /Subagents: writer\/review \(read docs\)/)
+  } finally { await runtime.disposeAll() }
+})
+
 it('bounds UTF-8 compaction notices and replaces them on the next compaction', async () => {
   const ctx = new Context()
   await ctx.plugin(PythonReplRuntime, Config({ python: process.env['DSH_PY'] ?? 'python3', skillRoots: [] }))

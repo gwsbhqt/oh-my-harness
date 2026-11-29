@@ -35,7 +35,48 @@ describe('failed and cancelled cells', () => {
     assert.match(text, /^ToolCallError: old_string was not found/)
     assert.match(text, /Before it stopped this cell ran: #1 read ok; #2 edit failed\./)
     assert.match(text, /Completed calls are not undone — continue from the failing line, not the whole cell\./)
-    assert.match(text, /The cell stopped at line 2; lines 3-5 did not run, so not defined: helper; still the value from an earlier cell: rows\./)
+    assert.match(text, /The cell stopped at line 2; lines 3-5 did not run, so not defined: helper; previous values kept: rows\./)
+  })
+
+  it('keeps both tool receipts when the last statement on their line fails', async () => {
+    const s = session()
+    let issued = 0
+    const tools = new Map<string, BoundTool>([['issue_ticket', async () => ({ ticket: ++issued })]])
+    const text = message(await s.runCell('first = await tools.issue_ticket({}); second = await tools.issue_ticket({}); second["missing"]', tools))
+    assert.match(text, /^KeyError:/)
+    assert.match(text, /Before it stopped this cell ran: #1 issue_ticket ok; #2 issue_ticket ok\./)
+    assert.equal(issued, 2)
+    assert.equal(message(await s.runCell('assert (first["ticket"], second["ticket"]) == (1, 2)', new Map())), '')
+    assert.match(text, /The cell stopped at line 1 after the first 2 statements completed\./)
+    assert.doesNotMatch(text, /did not run|from an earlier cell/)
+  })
+
+  it('names only the unexecuted suffix when all statements share one line', async () => {
+    const s = session()
+    const text = message(await s.runCell('label = "样本标签"; {}["missing"]; label = "unused"; extra = 1', new Map()))
+    assert.equal(message(await s.runCell('assert label == "样本标签" and "extra" not in globals()', new Map())), '')
+    assert.match(text, /after the first statement completed; the last 2 statements on line 1 did not run, so not defined: extra; previous values kept: label\./)
+  })
+
+  it('distinguishes a partial line from whole lines and reports only assignment bindings', async () => {
+    const text = message(await session().runCell([
+      'labels = {}; labels["missing"]; pending = True',
+      'left, [middle, *rest] = 1, [2, 3]',
+      'labels[[index for index in keys][0]] = 1; owner.attr = 2',
+      'declared: int',
+    ].join('\n'), new Map()))
+    assert.match(text, /the last statement on line 1 and lines 2-4 did not run, so not defined: pending, left, middle, rest\./)
+  })
+
+  it('reports only later lines when Python omits column positions', async (t) => {
+    const previous = process.env['PYTHONNODEBUGRANGES']
+    t.after(() => {
+      if (previous === undefined) delete process.env['PYTHONNODEBUGRANGES']
+      else process.env['PYTHONNODEBUGRANGES'] = previous
+    })
+    process.env['PYTHONNODEBUGRANGES'] = '1'
+    const text = message(await session().runCell('done = 1; {}["missing"]; ambiguous = 2\ncertain = 3', new Map()))
+    assert.match(text, /The cell stopped at line 1; line 2 did not run, so not defined: certain\./)
   })
 
   it('say nothing extra for a cell that made no calls and had nothing after the failing line', async () => {
