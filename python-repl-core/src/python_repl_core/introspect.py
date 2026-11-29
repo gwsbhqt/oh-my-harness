@@ -7,6 +7,7 @@ import sys
 from types import MemberDescriptorType
 from typing import Any
 
+from .packages import InstallResult
 from .recovery_copies import ReadCopyResult, SaveCopyResult
 from .skill_listing import SkillList, SkillPage
 
@@ -102,7 +103,7 @@ def measure_size(
             unknown_advice = "length counts retained items from an incomplete search"
     elif cls_root is SkillList or (list_types and _is_exact(cls_root, list_types)):
         host_length = list.__len__(value)
-    elif cls_root is SkillPage or (dict_types and _is_exact(cls_root, dict_types)):
+    elif cls_root is SkillPage or cls_root is InstallResult or (dict_types and _is_exact(cls_root, dict_types)):
         host_length = dict.__len__(value)
     if host_length is not None:
         return {
@@ -142,7 +143,7 @@ def measure_size(
             raise UnknownSize
         cls = type(item)
         if cls is ReadCopyResult or cls is SaveCopyResult:
-            add(len(cls.__repr__(item)))
+            add(len(cls._display_text(item)))
         elif cls is str or cls is bytes or cls is bytearray:
             if len(item) > limit - chars:
                 raise OverBudget

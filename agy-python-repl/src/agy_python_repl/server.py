@@ -57,15 +57,18 @@ def _reply(receipt: dict[str, Any], text: str) -> CallToolResult:
 @mcp.tool(
     title="Run Python Code",
     description=(
-        "Run Python in this persistent kernel. Reuse existing variables, functions and prebound tools. "
-        "Assignments are silent. Compute the requested answer once. Display one value or end at the last "
-        "labeled print in the user's language. Once those fields are complete, reply immediately. Keep the "
-        "backing rows in the kernel for follow-up. "
+        "Run Python in this persistent kernel. Reuse saved variables and prebound tools. For counts and "
+        "rankings, compute and display the requested answer in one cell per question. Once visible, "
+        "return that answer to the user. "
         "For a test or build that needs more than 60 seconds, set `timeout_seconds` on this call."
     ),
 )
 async def run_code(
-    code: str,
+    code: Annotated[str, Field(description=(
+        "Persistent Python. Every print and the final expression are user-visible. Bind working data "
+        "silently. Label the requested fields and ranks in the user's language, including actual ties. Keep candidate "
+        "slices, alternate calculations and confidence checks out of the output unless requested."
+    ))],
     timeout_seconds: Annotated[
         float,
         Field(description="Wall-clock limit for the entire run_code cell, in seconds (default 60)."),

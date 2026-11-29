@@ -461,3 +461,102 @@ class KernelPreludeTests(unittest.IsolatedAsyncioTestCase):
             "'generator', 'Hostile', 'list, len=1', 1, 'unknown', 'long_txt_fn(s=...)', '次项')"
         )
         self.assertEqual(res["result"], expected)
+
+    async def test_builtin_tool_receipts_and_nested_copies_preview_and_size(self) -> None:
+        (self.workspace / "a.txt").write_text("alpha\nbeta\ngamma\n", encoding="utf-8")
+        (self.workspace / "b.txt").write_text("alpha one\nalpha two\nalpha three\n", encoding="utf-8")
+        manager = self.new_manager()
+        setup = await manager.run_code(
+            "w_res = await write('created.txt', 'first line\\nsecond line\\n')\n"
+            "e_res = await edit('created.txt', 'second', 'updated')\n"
+            "r_res = await read('created.txt')\n"
+            "Path('created.txt').unlink()\n"
+            "from unittest.mock import patch\n"
+            "from agy_python_repl import builtin_tools\n"
+            "with patch.object(builtin_tools, '_BASH_MAX_BYTES', 8192):\n"
+            "    b_res = await bash('python3 -c \"print(\\'X\\' * 80000)\"')\n"
+            "assert b_res.stdout.truncated and b_res.stdout.keptBytes == 8192\n"
+            "spill = Path(b_res.stdout.spillPath)\n"
+            "assert spill.stat().st_size == b_res.stdout.totalBytes\n"
+            "spill.unlink()\n"
+            "b_short = await bash('echo short-ok')\n"
+            "g_full = await glob('*.txt')\n"
+            "g_inc = await glob('*.txt', limit=1)\n"
+            "gr_full = await grep('alpha', scope='all')\n"
+            "gr_inc = await grep('alpha', 'b.txt', scope='all', limit=1)\n"
+            "pv_res = repl.preview({'k': 1})\n"
+            "save_rec = await repl.save_copy('w_res', 'e_res', 'r_res', 'b_short', 'g_full', 'gr_full', 'pv_res')\n"
+            "cp_res = await repl.read_copy(save_rec['copy_id'])\n"
+            "save_big = await repl.save_copy('b_res')\n"
+            "cp_big = await repl.read_copy(save_big['copy_id'])\n"
+            "receipts = [w_res, e_res, r_res, b_res, g_full, g_inc, gr_full, gr_inc, pv_res]\n"
+            "pv_all = [repl.preview(x) for x in receipts]\n"
+            "sz_short = [await repl.size(x) for x in receipts]\n"
+            "sz_det = [await repl.size(x, details=True) for x in receipts]\n"
+            "cp_pv = repl.preview(cp_res, chars=12000, depth=8)\n"
+            "cp_big_pv = repl.preview(cp_big)\n"
+            "cp_sz = await repl.size(cp_res)\n"
+            "cp_det = await repl.size(cp_res, details=True)\n"
+            "sv_sz = await repl.size(save_rec)\n"
+            "sv_det = await repl.size(save_rec, details=True)\n"
+            "assert all(not p['unsupported'] for p in pv_all), [p for p in pv_all if p['unsupported']]\n"
+            "assert [p['type'] for p in pv_all] == [type(x).__name__ for x in receipts]\n"
+            "assert pv_all[0]['text'].startswith('{') and 'operation' in pv_all[0]['text']\n"
+            "assert 'results' in pv_all[1]['text']\n"
+            "assert 'lines' in pv_all[2]['text'] and 'updated line' in pv_all[2]['text']\n"
+            "assert 'stdout' in pv_all[3]['text'] and pv_all[3]['truncated']\n"
+            "assert pv_all[4]['upstream_completeness'] == 'not_checked' and pv_all[5]['upstream_completeness'] == 'incomplete'\n"
+            "assert pv_all[6]['upstream_completeness'] == 'not_checked' and pv_all[7]['upstream_completeness'] == 'incomplete'\n"
+            "gr_unreadable = type(gr_full)(root=gr_full['root'], searchPath=gr_full['searchPath'], matches=[], total=0, outputCapped=False, scope='all', unreadable=[{'path': 'secret.txt', 'error': 'denied'}], skippedDirectories=[])\n"
+            "assert repl.preview(gr_unreadable)['upstream_completeness'] == 'incomplete'\n"
+            "assert 'matches' in pv_all[6]['text'] and 'lineNumber' in pv_all[6]['text']\n"
+            "assert 'upstream_completeness' in pv_all[8]['text']\n"
+            "assert sz_short == [f'{type(x).__name__}, len={dict.__len__(x)}' for x in receipts]\n"
+            "for x, d in zip(receipts, sz_det):\n"
+            "    assert d['type'] == type(x).__name__\n"
+            "    assert d['length'] == dict.__len__(x)\n"
+            "    assert d['chars'] is None and d['over_budget'] is None and d['status'] == 'unknown'\n"
+            "assert not cp_pv['unsupported'] and 'matches' in cp_pv['text'] and 'paths' in cp_pv['text']\n"
+            "assert 'stdout' in cp_pv['text'] and 'lines' in cp_pv['text']\n"
+            "assert not cp_big_pv['unsupported'] and cp_big_pv['truncated'] and 'stdout' in cp_big_pv['text']\n"
+            "assert cp_sz == 'ReadCopyResult, len=3' and cp_det['status'] == 'exact' and type(cp_det['chars']) is int\n"
+            "assert sv_sz == 'SaveCopyResult, len=3' and sv_det['status'] == 'exact' and type(sv_det['chars']) is int\n"
+            "'ok'",
+            cwd=self.workspace,
+        )
+        self.assertEqual(setup["status"], "ok", setup)
+        self.assertEqual(setup["result"], "'ok'")
+
+        await manager.shutdown_all()
+        reloaded = await self.new_manager().run_code(
+            "assert not repl.preview(gr_full)['unsupported'] and 'matches' in repl.preview(gr_full)['text']\n"
+            "assert not repl.preview(gr_full['matches'][0])['unsupported']\n"
+            "assert (await repl.size(gr_full)) == f'_GrepResult, len={dict.__len__(gr_full)}'\n"
+            "assert (await repl.size(gr_full, details=True))['chars'] is None\n"
+            "assert (await repl.size(gr_full['matches'][0], details=True))['length'] == dict.__len__(gr_full['matches'][0])\n"
+            "assert not repl.preview(cp_res)['unsupported'] and 'matches' in repl.preview(cp_res)['text']\n"
+            "assert (await repl.size(cp_res, details=True))['status'] == 'exact'\n"
+            "calls = []\n"
+            "def trap(*args, **kwargs): calls.append('hook'); raise AssertionError('hook ran')\n"
+            "class UnknownObj:\n"
+            "    __repr__ = __str__ = trap\n"
+            "cp_res['values']['unknown'] = UnknownObj()\n"
+            "unk_pv = repl.preview(cp_res, chars=12000)\n"
+            "assert unk_pv['unsupported'] and '<unsupported UnknownObj>' in unk_pv['text']\n"
+            "for base in (type(w_res), type(e_res), type(r_res), type(b_res), type(g_full), type(gr_full), type(pv_res), type(gr_full['matches'][0])):\n"
+            "    sub_cls = type(f'User{base.__name__}', (base,), {\n"
+            "        '__repr__': trap, '__str__': trap, '__len__': trap, '__iter__': trap, 'items': trap, '__getitem__': trap,\n"
+            "    })\n"
+            "    sub = sub_cls()\n"
+            "    p_sub = repl.preview(sub)\n"
+            "    s_sub = await repl.size(sub)\n"
+            "    d_sub = await repl.size(sub, details=True)\n"
+            "    assert p_sub['unsupported'] and f'<unsupported User{base.__name__}>' in p_sub['text']\n"
+            "    assert s_sub == f'User{base.__name__}'\n"
+            "    assert d_sub['length'] is None and d_sub['chars'] is None and d_sub['status'] == 'unknown'\n"
+            "assert calls == []\n"
+            "'reloaded-ok'",
+            cwd=self.workspace,
+        )
+        self.assertEqual(reloaded["status"], "ok", reloaded)
+        self.assertEqual(reloaded["result"], "'reloaded-ok'")

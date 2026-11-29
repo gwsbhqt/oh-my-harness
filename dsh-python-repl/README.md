@@ -143,7 +143,7 @@ pnpm --dir dsh-python-repl run check
 
 默认常驻的额外工具是 `job_output`、`job_kill`、`ask_user_question`、`read_image`、`web_search`、`present`、`todo_write`、`interrupt_agent` 和 `update_goal`。
 
-在两个 Python 工作台都可以用 `await repl.helpers("load")` 按名字查函数，大小写均可。`await repl.preview(result.lines)` 显示读回的文件行。`await repl.size(value, details=True)` 分别给出容器里的元素数和可安全估算的显示字符数。搜索结果不完整时，元素数只计算已拿到的条目。
+在两个 Python 工作台都可以用 `await repl.helpers("load")` 按名字查函数，大小写均可。`await repl.preview(result)` 可以直接预览工具回执，也可以预览包含它的副本。文本来自回执中已经保存的字段。对工具回执调用 `await repl.size(result, details=True)`，`length` 是顶层字段数，`chars` 为 `None` 表示展示字符数未知。对 `result.matches` 查大小，`length` 才是已返回的匹配条数。
 
 开启快照后，内核会在代码格成功结束时自动保存。跳过变量时，下一格和内核页会显示一个变量名和原因。如果回执缺少原因，且能核对到对应的磁盘清单，就给出清单位置。同一个问题只提醒一次。写盘失败以及恢复时也会提示。
 

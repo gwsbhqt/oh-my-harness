@@ -27,8 +27,8 @@ from python_repl_core.preview import preview as _preview
 from python_repl_core.skills_runtime import _SkillsNamespace, install_skills_import_guard
 
 from agy_python_repl.builtin_tools import (
-    BUILTIN_TOOL_NAMES, _NESTED_DICT_TYPES, _NestedList, _ReadLineList, _SearchList,
-    _ToolResult, create_builtin_tools, require_complete_stream,
+    BUILTIN_TOOL_NAMES, _NestedList, _RESULT_DICT_TYPES, _ReadLineList, _SEARCH_DICT_TYPES,
+    _SearchList, _ToolResult, create_builtin_tools, require_complete_stream,
 )
 
 SKILL_RETRY_MIME = "application/vnd.agy-python-repl.skill-retry+json"
@@ -215,6 +215,11 @@ class _VarList(list[str]):
         return f"[{', '.join(shown)}, … ({'; '.join(notes)})]"
 
 
+_LIST_TYPES: tuple[type[list], ...] = (_ReadLineList, _NestedList, _VarList, _HelperList)
+_TOOL_DICT_TYPES: tuple[type[dict], ...] = (*_RESULT_DICT_TYPES, _PreviewResult)
+_PREVIEW_DICT_TYPES: tuple[type[dict], ...] = (*_TOOL_DICT_TYPES, _ReadCopyResult, _SaveCopyResult)
+
+
 class _ReplHelper:
     """Kernel inspection, helper listing, package installation and recovery copies.
 
@@ -252,8 +257,9 @@ class _ReplHelper:
         raw = _preview(
             value, chars=chars, items=items, depth=depth,
             _list_view=(_SearchList, _SearchList._incomplete),
-            _list_types=(_ReadLineList, _NestedList, _VarList, _HelperList),
-            _dict_types=(*_NESTED_DICT_TYPES, _ReadCopyResult, _SaveCopyResult),
+            _list_types=_LIST_TYPES,
+            _dict_types=_PREVIEW_DICT_TYPES,
+            _search_dict_types=_SEARCH_DICT_TYPES,
         )
         if chars <= _DEFAULT_PREVIEW_CHARS:
             return _bound_preview_bytes(raw)
@@ -300,17 +306,17 @@ class _ReplHelper:
                 value,
                 budget,
                 list_view=(_SearchList, _SearchList._incomplete),
-                list_types=(_ReadLineList, _NestedList, _VarList, _HelperList),
-                dict_types=_NESTED_DICT_TYPES,
+                list_types=_LIST_TYPES,
+                dict_types=_TOOL_DICT_TYPES,
             )
         cls = type(value)
         type_name = _safe_type_name(value)
         if cls is _SearchList:
             suffix = " (retained items, incomplete search)" if value._incomplete is True else ""
             return f"{type_name}, len={list.__len__(value)}{suffix}"
-        if cls is _ReadLineList or cls is _NestedList or cls is _VarList or cls is _HelperList:
+        if any(cls is candidate for candidate in _LIST_TYPES):
             return f"{type_name}, len={list.__len__(value)}"
-        if any(cls is candidate for candidate in _NESTED_DICT_TYPES) or cls is _ReadCopyResult or cls is _SaveCopyResult:
+        if any(cls is candidate for candidate in _PREVIEW_DICT_TYPES):
             return f"{type_name}, len={dict.__len__(value)}"
         if any(cls is candidate for candidate in _SAFE_SIZED_EXACT):
             return f"{type_name}, len={len(value)}"

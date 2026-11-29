@@ -22,6 +22,7 @@ import sys
 import types
 from typing import Any
 
+import dsh_kernel as _bridge
 import prelude as _prelude
 
 _CORE_SRC = Path(__file__).resolve().parents[2] / "python-repl-core" / "src"
@@ -394,17 +395,19 @@ def restore_binding(name: str, originals: dict[str, Any]) -> dict[str, Any]:
     return {"name": name, "restored": True, "before": before, "after": _summary(ns[name])}
 
 
+# Tool dispatch supplies the direct views. Collected jobs and REPL methods return further dict views.
+_RESULT_DICT_TYPES = (
+    *dict.fromkeys(_bridge._VIEWS.values()), *_bridge._NESTED_DICT_TYPES,
+    _bridge._BashJobResult, _bridge._PreviewResult, _HelperView,
+)
+_RESULT_LIST_TYPES = (_bridge._NestedList,)
+_GREP_LIST_VIEW = (_bridge._GrepMatches, _bridge._GrepMatches._incomplete)
+
+
 def display_size(value: Any, budget: int = DISPLAY_BUDGET_CHARS) -> dict[str, Any]:
-    """Bounded sizing of builtin repr text and container length, not a prediction of rich display.
-
-    Delegates to shared `python_repl_core.introspect.measure_size`. Only exact
-    builtin values are inspected; custom hooks are never called.
-    """
-    from dsh_kernel import _GrepMatches, _NestedList, _NESTED_DICT_TYPES
-
+    """Measure builtin reprs and the stored field or item count of exact DSH result types."""
     return _measure_size(
         value, budget,
-        list_view=(_GrepMatches, _GrepMatches._incomplete),
-        list_types=(_NestedList,), dict_types=_NESTED_DICT_TYPES,
+        list_view=_GREP_LIST_VIEW, list_types=_RESULT_LIST_TYPES, dict_types=_RESULT_DICT_TYPES,
         _repr=globals().get("repr", repr),
     )

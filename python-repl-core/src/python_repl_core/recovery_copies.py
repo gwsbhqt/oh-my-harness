@@ -16,6 +16,23 @@ _PAYLOAD = "values.dill"
 _MANIFEST = "manifest.json"
 
 
+class _UnverifiedMetadata(ValueError):
+    pass
+
+
+def _display_fields(record, names):
+    # A lookup on the original dict can call a colliding user key's __eq__.
+    fields = {}
+    for key, value in islice(dict.items(record), len(names)):
+        if type(key) is not str:
+            raise _UnverifiedMetadata
+        if key in names:
+            fields[key] = value
+    if len(fields) < len(names) and dict.__len__(record) > len(names):
+        raise _UnverifiedMetadata
+    return fields
+
+
 class _CopyResult(dict):
     """A dictionary receipt whose display never renders the saved Python values."""
 
@@ -29,6 +46,14 @@ class _CopyResult(dict):
             return self[name]
         raise AttributeError(name)
 
+    def __repr__(self):
+        try:
+            return self._display_text()
+        except (_UnverifiedMetadata, RuntimeError):
+            return self._UNAVAILABLE_VIEW
+
+    __str__ = __repr__
+
     @classmethod
     def _names(cls, names):
         shown = ", ".join(compact_text(name, 48) for name in islice(names, cls._MAX_NAMES))
@@ -40,6 +65,7 @@ class _CopyResult(dict):
         lines = [f"{label} ({len(items)}):"]
         for issue in islice(items, cls._MAX_ISSUES):
             if type(issue) is dict:
+                issue = _display_fields(issue, ("name", "reason"))
                 name = compact_text(issue.get("name", "<unknown>"), 48)
                 reason = compact_text(issue.get("reason", ""), cls._MAX_REASON_CHARS)
                 lines.append(f"  - {name}: {reason}" if reason else f"  - {name}")
@@ -55,12 +81,14 @@ class SaveCopyResult(_CopyResult):
     _MAX_NAMES = 8
     _MAX_ISSUES = 3
     _MAX_REASON_CHARS = 120
+    _UNAVAILABLE_VIEW = "── save_copy · unavailable view ──"
 
-    def __repr__(self):
-        saved, skipped = self.get("saved"), self.get("skipped")
+    def _display_text(self):
+        fields = _display_fields(self, ("copy_id", "saved", "skipped"))
+        saved, skipped = fields.get("saved"), fields.get("skipped")
         if type(saved) is not list or type(skipped) is not list:
-            return "── save_copy · unavailable view ──"
-        copy_id = self.get("copy_id")
+            return self._UNAVAILABLE_VIEW
+        copy_id = fields.get("copy_id")
         lines = ["No copy saved." if copy_id is None else f"Copy ID: {compact_text(copy_id, 48)}"]
         if saved:
             lines.append(f"Saved ({len(saved)}): {self._names(saved)}")
@@ -68,11 +96,10 @@ class SaveCopyResult(_CopyResult):
             lines.extend(self._issues("skipped", skipped, "record"))
         return "\n".join(lines)
 
-    __str__ = __repr__
-
 
 class ReadCopyResult(_CopyResult):
     __slots__ = ("_copy_scopes_saved", "_source_copy_id")
+    _UNAVAILABLE_VIEW = "── read_copy · unavailable view ──"
 
     @property
     def source_copy_id(self):
@@ -108,22 +135,26 @@ class ReadCopyResult(_CopyResult):
             raise KeyError(f"{label!r} is a copied variable. Use cp.value({argument}) or cp['values'][{argument}]")
         raise KeyError(key)
 
-    def __repr__(self):
-        values, failed, skipped = self.get("values"), self.get("failed"), self.get("skipped")
+    def _display_text(self):
+        fields = _display_fields(self, ("values", "failed", "skipped"))
+        values, failed, skipped = fields.get("values"), fields.get("failed"), fields.get("skipped")
         if type(values) is not dict or type(failed) is not list or type(skipped) is not list:
-            fields = []
+            descriptions = []
             for name, expected in (("values", dict), ("failed", list), ("skipped", list)):
-                if name not in self:
-                    fields.append(f"{name}=missing")
-                elif type(self[name]) is expected:
-                    fields.append(f"{name}={len(self[name])}")
+                if name not in fields:
+                    descriptions.append(f"{name}=missing")
+                elif type(fields[name]) is expected:
+                    descriptions.append(f"{name}={len(fields[name])}")
                 else:
-                    actual = type.__dict__["__name__"].__get__(type(self[name]))
-                    fields.append(f"{name}={compact_text(actual, 48)}(invalid)")
-            return f"── read_copy · unavailable view ({', '.join(fields)}) ──"
+                    actual = type.__dict__["__name__"].__get__(type(fields[name]))
+                    descriptions.append(f"{name}={compact_text(actual, 48)}(invalid)")
+            return f"── read_copy · unavailable view ({', '.join(descriptions)}) ──"
         lines = [f"── read_copy · {len(values)} values · {len(failed)} failed · {len(skipped)} skipped (view of a dict) ──",
                  f'values ({len(values)}): {self._names(values)}  [access via c.value(name) or c["values"][name]]' if values else "values (0): (none)"]
-        copy_id = self.source_copy_id
+        try:
+            copy_id = ReadCopyResult._source_copy_id.__get__(self)
+        except AttributeError:  # Older receipts did not store the source ID.
+            copy_id = None
         if type(copy_id) is str and _ID.fullmatch(copy_id):
             lines.append(f"Copy ID: {copy_id}")
         if failed:
@@ -131,8 +162,6 @@ class ReadCopyResult(_CopyResult):
         if skipped:
             lines.extend(self._issues("skipped", skipped, "c"))
         return "\n".join(lines)
-
-    __str__ = __repr__
 
 
 def _root(location: str | Path | None) -> Path:

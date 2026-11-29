@@ -508,6 +508,18 @@ class _GlobResult(_SearchResult, GlobPaths):
         return "\n".join(out)
 
 
+_SEARCH_DICT_TYPES = (_GrepResult, _GlobResult)
+
+_RESULT_DICT_TYPES = (
+    *_NESTED_DICT_TYPES,
+    _ReadResult,
+    _WriteResult,
+    _EditResult,
+    _BashResult,
+    *_SEARCH_DICT_TYPES,
+)
+
+
 def _fold_arguments(name: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> dict[str, Any]:
     """Accept positional args, a single dict, or keyword args just like DSH's tool proxies."""
     if not args or (len(args) == 1 and args[0] is None):

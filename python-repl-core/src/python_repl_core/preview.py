@@ -5,6 +5,7 @@ from __future__ import annotations
 from types import MemberDescriptorType
 from typing import Any
 
+from .packages import InstallResult
 from .skill_listing import storage_type as skill_storage_type
 
 _MAX_CHARS = 50_000
@@ -49,10 +50,20 @@ def _type_name(value: Any) -> str:
     return str.__getitem__(name, slice(_NAME_CHARS))
 
 
+def _partial_search_field(key: Any, value: Any, list_types: tuple[type[list], ...]) -> bool:
+    if type(key) is not str:
+        return False
+    if key == "unreadable":
+        known_list = type(value) is list or any(type(value) is cls for cls in list_types)
+        return known_list and list.__len__(value) > 0
+    return value is True and key in ("outputCapped", "truncated", "clippedLines", "unreadableIncomplete")
+
+
 def preview(value: Any, *, chars: int = 4000, items: int = 20, depth: int = 8,
             _list_view: tuple[type[list], MemberDescriptorType] | None = None,
             _list_types: tuple[type[list], ...] = (),
-            _dict_types: tuple[type[dict], ...] = ()) -> dict[str, Any]:
+            _dict_types: tuple[type[dict], ...] = (),
+            _search_dict_types: tuple[type[dict], ...] = ()) -> dict[str, Any]:
     """Return a bounded JSON-compatible preview, without changing the value.
 
     ``chars`` bounds ``text`` including placeholders and ellipses, not metadata.
@@ -64,8 +75,8 @@ def preview(value: Any, *, chars: int = 4000, items: int = 20, depth: int = 8,
     or an exact dict view type. Only built-in descriptors read their contents.
 
     ``unsupported`` describes only encountered values, not unvisited portions.
-    A preview covers the value already in memory. Visiting an opted-in list
-    can report a known incomplete search. Other upstream coverage is unchecked.
+    An opted-in search list or an observed partial-result field on a registered
+    search receipt can report incomplete source data. Other coverage is unchecked.
     """
     for name, budget, maximum in (("chars", chars, _MAX_CHARS),
                                   ("items", items, _MAX_ITEMS),
@@ -105,7 +116,10 @@ def preview(value: Any, *, chars: int = 4000, items: int = 20, depth: int = 8,
             raise _StopPreview
         nodes += 1
         cls = skill_storage_type(type(item))
-        if _list_view is not None and cls is _list_view[0]:
+        search_receipt = any(cls is receipt_type for receipt_type in _search_dict_types)
+        if cls is InstallResult or search_receipt:
+            cls = dict
+        elif _list_view is not None and cls is _list_view[0]:
             cls = list
             if _list_view[1].__get__(item) is True:
                 incomplete_source = True
@@ -179,6 +193,8 @@ def preview(value: Any, *, chars: int = 4000, items: int = 20, depth: int = 8,
                     raise _StopPreview
                 if cls is dict:
                     key, child_value = child
+                    if search_receipt and _partial_search_field(key, child_value, _list_types):
+                        incomplete_source = True
                     walk(key, ancestors)
                     add(": ")
                     walk(child_value, ancestors)

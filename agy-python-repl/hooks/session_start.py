@@ -23,11 +23,11 @@ START_GUIDANCE = (
     "Resolve filesystem paths with the prebound Path in that cell. Reuse its results for follow-up. "
     "Check live state with repl.vars('name'), repl.preview(v), await repl.helpers('name'), await repl.size(v), or repl. "
     "For source reviews, follow any required SKILL.md read_file and search only the relevant files. "
-    "For a read-only count, ranking or comparison, use one measure per question in one cell. Once its output "
-    "answers the question, reply to the user immediately. Keep the per-item table, rankings and alternative "
-    "measures private unless requested. A second check needs missing, changed or contradictory source data "
-    "or an explicit request to verify. For follow-ups use the saved records. Display one value last, or end "
-    "at the last labeled print in the user's language. "
+    "For a count or ranking, answer each request with one cell over the complete input or saved records. "
+    "Treat stdout as the reply the user will read verbatim. Work backwards from the requested fields. "
+    "Use one suitable method, keep paths and intermediate rankings in variables, and print only the "
+    "requested positions (including actual ties) with labels in the user's language. Once they are visible, reply. "
+    "Use another cell for an error, a missing result, changed data or a requested cross-check. "
     "For tests check exitCode and show ok or the failing cases and errors."
 )
 

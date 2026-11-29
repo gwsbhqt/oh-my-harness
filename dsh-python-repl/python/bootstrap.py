@@ -287,15 +287,17 @@ class _Repl:
         return self._info.display_size(value) if budget is None else self._info.display_size(value, budget)
 
     async def preview(self, value, *, chars=4000, items=20, depth=8):
-        """Bounded, read-only builtin preview; not proof of source completeness."""
+        """Preview the stored fields of tool receipts and builtin values within the requested budgets."""
         import dsh_kernel as _bridge
         import preview as _preview
+        import repl_info
         from python_repl_core.recovery_copies import ReadCopyResult, SaveCopyResult
 
         return _bridge._PreviewResult(_preview.preview(
             value, chars=chars, items=items, depth=depth,
-            _list_view=(_bridge._GrepMatches, _bridge._GrepMatches._incomplete),
-            _list_types=(_bridge._NestedList,), _dict_types=(*_bridge._NESTED_DICT_TYPES, ReadCopyResult, SaveCopyResult),
+            _list_view=repl_info._GREP_LIST_VIEW, _list_types=repl_info._RESULT_LIST_TYPES,
+            _dict_types=(*repl_info._RESULT_DICT_TYPES, ReadCopyResult, SaveCopyResult),
+            _search_dict_types=(_bridge._GrepResult, _bridge._GlobResult),
         ))
 
     async def require_complete(self, result, stream="stdout", *, check_exit=True):
