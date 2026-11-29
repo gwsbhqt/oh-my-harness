@@ -65,8 +65,11 @@ def font(size, idx=0):
 def _wrap(dr, text, f, maxw):
     """按像素宽度逐字折行（中文没有空格，英文单词会被拆开，接受这一点）。"""
     line, lines = "", []
-    for ch in text:
-        if dr.textlength(line + ch, font=f) > maxw and line:
+    for ch in text.replace("\r\n", "\n"):
+        if ch in ("\r", "\n"):
+            lines.append(line)
+            line = ""
+        elif dr.textlength(line + ch, font=f) > maxw and line:
             lines.append(line)
             line = ch
         else:
@@ -140,7 +143,8 @@ def sheet(panels: list[tuple[str, str] | tuple[str, str, str]], out: str, *,
 
     panels: [(图片路径, 中文标题)] 或 [(图片路径, 中文标题, 灰色来源行)]，按行优先编号排版。
     out: 输出图片路径。title/subtitle 是标题；cols 是每行列数，必须为正整数。
-    notes: 可省；[(小标题, 正文)]，放进末行余白，末行满了就整行追加在网格下面。
+    notes: 可省；[(小标题, 正文)]，优先放进末行余白，放不下就整行追加在网格下面。
+    正文中的 LF、CRLF 或单个 CR 都换到下一行。连续换行保留空行，末尾换行也会留出一行。
     cell: 每格图片的宽、高像素，两个正整数；max_edge 是成品长边上限。
     upscale 为 True 时等比放大尺寸小于格子的图片，默认不放大。
     label_position 为 "above"（默认）时标题在图片上方，为 "below" 时标题移到图片下方；

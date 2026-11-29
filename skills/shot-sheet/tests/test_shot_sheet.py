@@ -6,7 +6,7 @@ import tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 import pytest
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageDraw
 import shot_sheet
 
 
@@ -39,6 +39,30 @@ def test_long_notes_fall_below_the_grid(tmp_path):
     band = im.crop((0, im.height * 3 // 4, im.width, im.height))
     colors = {c for _, c in band.getcolors(maxcolors=1 << 24)}
     assert shot_sheet.WHITE in colors
+
+
+@pytest.mark.parametrize(("cell_height", "card_origin"), [
+    pytest.param(300, (48 + 320 + 32, 48 + 72), id="last-column"),
+    pytest.param(260, (48, 48 + 72 + 260 + 16), id="below-grid"),
+])
+def test_sheet_renders_multiline_notes(tmp_path, cell_height, card_origin):
+    panel = _img(tmp_path / "gallery.png", (240, 100), "teal")
+    out = tmp_path / "review.png"
+    lines = ["展厅已开门。", "", "下一站是画室。", ""]
+    # 四行正文计入末尾空行后，300 像素高的空列放得下，260 像素高的放不下。
+    shot_sheet.sheet([(panel, "展厅")], out, cols=2, cell=(320, cell_height),
+                     notes=[("参观手记", "\r\n".join(lines))])
+
+    expected = Image.new("RGB", (240, 36 * len(lines)), shot_sheet.WHITE)
+    draw = ImageDraw.Draw(expected)
+    font = shot_sheet.font(24)
+    for row, line in enumerate(lines):
+        draw.text((0, row * 36), line, font=font, fill=(72, 80, 97))
+    x = card_origin[0] + 40
+    y = card_origin[1] + 40 + 42
+    with Image.open(out) as sheet:
+        body = sheet.crop((x, y, x + expected.width, y + expected.height))
+        assert ImageChops.difference(body, expected).getbbox() is None
 
 
 @pytest.mark.parametrize("encoding", ["RGBA", "palette", "RGB-key"])
@@ -138,12 +162,20 @@ def test_annotate_very_flat_image_keeps_one_pixel(tmp_path):
 
 def test_wrap_respects_pixel_width():
     im = Image.new("RGB", (100, 100))
-    from PIL import ImageDraw
     dr = ImageDraw.Draw(im)
     lines = shot_sheet._wrap(dr, "一二三四五六七八九十", shot_sheet.font(20), 100)
     assert len(lines) > 1
     for l in lines:
         assert dr.textlength(l, font=shot_sheet.font(20)) <= 100 or len(l) == 1
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"], ids=["LF", "CRLF", "CR"])
+def test_wrap_preserves_explicit_lines_and_wraps_each_to_width(newline):
+    draw = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+    font = shot_sheet.font(20)
+    width = draw.textlength("甲甲", font=font)
+    text = newline.join(["", "甲甲甲", "", "", "乙", ""])
+    assert shot_sheet._wrap(draw, text, font, width) == ["", "甲甲", "甲", "", "", "乙", ""]
 
 
 def test_linux_cjk_font_discovery(monkeypatch, tmp_path):
