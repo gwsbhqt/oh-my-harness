@@ -22,9 +22,11 @@ This independently maintained project primarily supports macOS. Each host has it
 
 Follow 48 turns of incident analysis, a multi-repository upgrade, and billing reconciliation. Each host has its own fixed standard-mode baseline. The run record pairs each measured revision with its answers, tool actions, reported usage, and graded deliveries.
 
-In the first run, DSH scored 2/48 in standard mode and 0/48 with the REPL. AGY scored 48/48 in both standard mode and the pinned REPL. These are complete-delivery scores from one seed. Time and usage are reported separately for each host.
+In the first run, DSH scored 2/48 in standard mode and 0/48 with the REPL. AGY scored 48/48 in both standard mode and the pinned REPL. All 94 failed DSH replies included prose outside the required answer. When the original grader checked the enclosed answers separately, 80 passed, 5 failed, 8 lacked the files needed for review, and 1 could not be parsed. The results cover one seed.
 
-[![Per-turn results for all three workflows in each DSH and AGY mode](benchmarks/python-repl/results/round-001/scores.png)](benchmarks/python-repl/results/round-001/README.md)
+[![Measured REPL versions and fixed standard baselines for delivery scores and elapsed time on DSH and AGY](benchmarks/python-repl/results/trends.png)](benchmarks/python-repl/results/README.md)
+
+[Download the offline dashboard](benchmarks/python-repl/results/dashboard.html?raw=1) · [Compare modes and review scoring failures](benchmarks/python-repl/results/README.md) · [First-run turn-by-turn scores](benchmarks/python-repl/results/round-001/scores.png)
 
 [Measurements and session transcripts](benchmarks/python-repl/results/README.md) · [Iteration history](benchmarks/python-repl/iterations/README.md) · [Task book and graders](benchmarks/python-repl/README.md)
 

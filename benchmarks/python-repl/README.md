@@ -59,10 +59,11 @@ python3 -m unittest discover -s .
 
 [工具调用统计](actions.py) 从宿主实际发出的工具请求复算次数。同回合、同工具、完整参数完全一致才算再次调用。若其中任一请求的参数看不到，公开原件的该轮重复次数为未知。AGY 同时发布从本机原始参数派生的[逐轮等价编号](results/round-001/agy-native-action-equivalence.json)。同一轮中相同的工具和参数得到同一个编号。读者可以用编号重算重复次数，编号的分配由本机精确原档核验。再次读取同一份材料的业务原因仍需查看当轮回执。
 
-可以在本仓离线重建看板和成绩图。输入记录按最早到最新排列，HTML 可直接用浏览器打开；同一宿主、题包、模型和设置下才计算与前次 REPL 的差值。
+把新批次的清单放入 `results/round-*/records.json` 后，以下前两条命令会按批次顺序重建全部版本的图表。它们只读取本地测量数据。交互看板可在浏览器离线打开，点击一个版本的实测点即可查看四种模式的完整对照。固定标准组在每张图中只作为一条参照线。指标缺测时曲线断开，模型、题包或设置改变时另建一组。
 
 ```sh
-python3 dashboard.py results/round-001/records.json --output results/dashboard.html
+python3 dashboard.py results --output results/dashboard.html
+uv run --script render.py --trends results results/trends.png
 uv run --script render.py results/round-001/records.json results/round-001/scores.png
 python3 records.py verify results/round-001/records.json
 python3 records.py plan --reference results/round-001/records.json --host dsh --commit "$(git rev-parse HEAD)"

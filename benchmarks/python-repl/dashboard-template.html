@@ -498,6 +498,373 @@ a[hidden],[hidden] {
     padding-left:14px;
   }
 }
+
+.overview-section {
+  scroll-margin-top:18px;
+  margin:28px 0 40px;
+}
+.section-nav {
+  display:flex;
+  gap:25px;
+  align-items:center;
+  flex-wrap:wrap;
+  border-bottom:1px solid var(--line);
+  padding:15px 0;
+  font-size:14px;
+  font-weight:620;
+}
+.section-nav a,.matrix button,.failure-list button {
+  color:var(--green);
+}
+.section-nav a {
+  text-decoration:none;
+}
+.section-nav a:hover,.matrix button:hover,.failure-list button:hover {
+  text-decoration:underline;
+}
+.overview-heading {
+  display:flex;
+  justify-content:space-between;
+  align-items:flex-end;
+  gap:18px;
+  margin:0 0 14px;
+}
+.overview-heading h2 {
+  font-size:clamp(23px,3vw,29px);
+  line-height:1.3;
+}
+.overview-heading p,.reading-note,.plot-note,.plot-dates {
+  color:var(--muted);
+  font-size:13px;
+  line-height:1.55;
+}
+.overview-heading p {
+  margin-top:6px;
+}
+.overview-controls {
+  display:flex;
+  gap:12px;
+  flex-shrink:0;
+}
+.overview-controls select {
+  width:auto;
+  max-width:240px;
+}
+.plot-grid {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:16px;
+}
+.plot-card {
+  --series:#08766b;
+  min-width:0;
+  border:1px solid var(--line);
+  border-radius:10px;
+  background:var(--paper);
+  padding:17px 18px 13px;
+}
+.plot-card[data-host=agy] {
+  --series:#514d9b;
+}
+.plot-top,.plot-controls {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  flex-wrap:wrap;
+}
+.plot-top h3 {
+  font-size:22px;
+  line-height:1.2;
+}
+.plot-top p {
+  font:12px var(--mono);
+  color:var(--muted);
+  overflow-wrap:anywhere;
+}
+.plot-legend {
+  display:flex;
+  gap:16px;
+  flex-wrap:wrap;
+  align-items:center;
+  margin:12px 0 3px;
+  font-size:13px;
+}
+.plot-legend span {
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+}
+.plot-legend strong {
+  font-variant-numeric:tabular-nums;
+}
+.plot-legend .dot-key::before {
+  content:'';
+  width:9px;
+  height:9px;
+  border-radius:50%;
+  background:var(--series);
+}
+.plot-legend .line-key::before {
+  content:'';
+  width:20px;
+  border-top:2px dashed #67787d;
+}
+.plot-scroll {
+  overflow:auto;
+  overscroll-behavior-inline:contain;
+}
+.plot-scroll svg {
+  display:block;
+  width:100%;
+  height:178px;
+  overflow:visible;
+}
+.axis-label {
+  font:11px var(--mono);
+  fill:var(--muted);
+}
+.grid-line {
+  stroke:#dce5e3;
+  stroke-width:1;
+}
+.baseline-line {
+  stroke:#66787f;
+  stroke-width:1.8;
+  stroke-dasharray:6 4;
+}
+.version-line {
+  stroke:var(--series);
+  stroke-width:2.7;
+  fill:none;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+}
+.marker {
+  fill:var(--series);
+  stroke:white;
+  stroke-width:1.7;
+}
+.selection-ring {
+  fill:none;
+  stroke:var(--series);
+  stroke-width:1.4;
+}
+.point-hit {
+  fill:transparent;
+  cursor:pointer;
+}
+.chart-point:focus {
+  outline:none;
+}
+.chart-point:focus-visible .marker,.chart-point:hover .marker {
+  stroke:#162f38;
+  stroke-width:2.5;
+}
+.missing-label {
+  font:12px sans-serif;
+  fill:var(--muted);
+}
+.plot-readout {
+  min-height:1.5em;
+  margin:5px 0 7px;
+  padding-left:9px;
+  border-left:3px solid var(--series);
+  color:var(--ink);
+  font:12px/1.5 var(--mono);
+  overflow-wrap:anywhere;
+}
+.plot-controls {
+  justify-content:flex-start;
+  align-items:flex-end;
+  margin-top:5px;
+}
+.plot-controls label {
+  min-width:0;
+  max-width:100%;
+  font-size:12px;
+}
+.plot-controls select {
+  height:32px;
+  margin:2px 0;
+  max-width:100%;
+}
+.plot-note {
+  margin:5px 0;
+}
+.plot-card details {
+  margin:8px 0 0;
+}
+.plot-data {
+  min-width:0;
+  width:100%;
+  font-size:12px;
+}
+.plot-data th,.plot-data td {
+  padding:5px 7px;
+}
+.matrix-scroll {
+  overflow-x:auto;
+  background:white;
+  border:1px solid var(--line);
+  border-radius:9px;
+}
+.matrix {
+  min-width:620px;
+  width:100%;
+  font-variant-numeric:tabular-nums;
+}
+.matrix th,.matrix td {
+  padding:9px 16px;
+  text-align:right;
+}
+.matrix th:first-child {
+  text-align:left;
+}
+.matrix thead th {
+  background:#e9f1ef;
+  font-size:14px;
+  color:var(--ink);
+}
+.matrix thead tr:first-child th:not(:first-child) {
+  text-align:center;
+}
+.matrix thead tr:first-child th:last-child {
+  background:#eeedf7;
+}
+.matrix .matrix-group th {
+  text-align:left;
+  padding:7px 16px;
+  background:#f1f5f4;
+  color:var(--muted);
+  font-size:12px;
+}
+.matrix th[scope=row] {
+  font-weight:500;
+}
+.matrix .metric-choice {
+  padding:0;
+  border:0;
+  background:transparent;
+  text-align:left;
+  color:var(--ink);
+  font:inherit;
+}
+.matrix .metric-choice[aria-pressed=true] {
+  color:var(--green);
+  font-weight:700;
+}
+.matrix .metric-choice:hover {
+  color:var(--green);
+}
+.matrix .delta-value {
+  display:block;
+  color:var(--muted);
+  font:11px var(--mono);
+}
+.matrix-subtitle {
+  display:block;
+  font:11px var(--mono);
+  color:var(--muted);
+  margin-top:3px;
+}
+.reading-note {
+  margin-top:9px;
+}
+.failure-summary {
+  margin:8px 0;
+  color:var(--ink);
+  font-weight:600;
+}
+.failure-list {
+  border-top:1px solid var(--line);
+}
+.reason-row {
+  display:grid;
+  grid-template-columns:minmax(165px,.65fr) minmax(220px,2fr) auto;
+  align-items:center;
+  gap:16px;
+  border-bottom:1px solid var(--line);
+  padding:12px 2px;
+}
+.reason-count {
+  font-variant-numeric:tabular-nums;
+  font-weight:650;
+}
+.failure-list p {
+  font-size:14px;
+  color:var(--muted);
+}
+.failure-list button {
+  padding:3px 0;
+  border:0;
+  background:none;
+  font:inherit;
+  font-size:13px;
+  text-align:left;
+}
+.round-diagnosis {
+  margin:12px 0;
+}
+.round-diagnosis a {
+  margin-left:8px;
+}
+.overview-section .filters {
+  padding-top:0;
+}
+@media(max-width:850px) {
+  .overview-heading {
+    align-items:flex-start;
+    flex-direction:column;
+  }
+  .overview-controls {
+    width:100%;
+  }
+  .overview-controls label {
+    flex:1;
+    min-width:0;
+  }
+  .overview-controls select {
+    width:100%;
+    max-width:100%;
+  }
+}
+@media(max-width:680px) {
+  .plot-grid {
+    grid-template-columns:minmax(0,1fr);
+  }
+  .plot-card {
+    padding:14px;
+  }
+  .section-nav {
+    gap:15px;
+  }
+  .reason-row {
+    grid-template-columns:1fr auto;
+    gap:5px 12px;
+  }
+  .reason-row p {
+    grid-row:2;
+    grid-column:1/-1;
+  }
+  .plot-scroll svg {
+    height:165px;
+  }
+  .overview-section {
+    margin:22px 0 30px;
+  }
+}
+@media print {
+  .section-nav,.overview-controls,.plot-controls {
+    display:none;
+  }
+  .plot-grid {
+    grid-template-columns:1fr 1fr;
+  }
+  .plot-card,.matrix tr,.reason-row {
+    break-inside:avoid;
+  }
+}
   </style>
  </head>
  <body>
@@ -508,7 +875,7 @@ a[hidden],[hidden] {
       Python REPL 长程测评
      </h1>
      <p>
-      一个工作流是一次测量，16 个回合前后相依。每个标准运行只计一次。
+      同题比较 DSH 和 AGY 的标准模式与 Python REPL。每项工作流连续 16 轮，第 9 轮结束后更换执行进程。
      </p>
     </div>
     <span class="mast-count" id="counts">
@@ -516,6 +883,27 @@ a[hidden],[hidden] {
    </div>
   </header>
   <main>
+   <nav class="section-nav" aria-label="看板目录">
+    <a href="#versions">版本趋势</a><a href="#modes">四种模式对照</a><a href="#failures">失分原因</a><a href="#rounds">逐轮原件</a>
+   </nav>
+   <section id="versions" class="overview-section" aria-labelledby="versions-title">
+    <div class="overview-heading"><div><h2 id="versions-title">版本趋势</h2><p>圆点是该版本的实测值，虚线是该宿主首次标准测评的结果。选择圆点可查看该版所有指标。</p></div>
+     <div class="overview-controls"><label>工作范围<select id="overview-scope"></select></label><label>折线指标<select id="overview-metric"></select></label></div>
+    </div>
+    <div class="plot-grid" id="version-plots"></div>
+   </section>
+   <section id="modes" class="overview-section" aria-labelledby="modes-title">
+    <div class="overview-heading"><div><h2 id="modes-title">四种模式对照</h2><p>每端各用自己的固定标准。点击指标名称，可在上方查看历次版本的变化。</p></div></div>
+    <div class="matrix-scroll" role="region" aria-label="四种模式逐项对照" tabindex="0"><table class="matrix" id="mode-matrix"></table></div>
+    <p class="reading-note">“用过持久 Python 工具”按每轮真实调用计数。重复调用只认同一工具和完全相同的参数。每个点对应一个种子。同一项工作流的 16 回合前后相依，要判断版本差异能否重复出现，需要多个独立种子。</p>
+    <p class="reading-note">DSH 的输入 token 包含缓存读取，AGY 的输入 token 只计新输入。缓存占比统一用缓存读取除以总输入。未披露的用量显示为“未知”。</p>
+   </section>
+   <section id="failures" class="overview-section" aria-labelledby="failures-title">
+    <div class="overview-heading"><div><h2 id="failures-title">为什么失分</h2><p>正式评分先检查整份最终答复是否符合题面格式，再检查业务答案和当轮要交的文件。工具过程中出现错误，最后仍可能交对。</p></div></div>
+    <p id="failure-summary" class="failure-summary"></p><div id="failure-list" class="failure-list"></div>
+   </section>
+   <section id="rounds" class="overview-section" aria-labelledby="rounds-title">
+    <div class="overview-heading"><div><h2 id="rounds-title">逐轮原件</h2><p>查看一道工作流的原判理由、工具调用和完整会话。</p></div></div>
    <div class="filters">
     <label>
      宿主
@@ -635,6 +1023,7 @@ a[hidden],[hidden] {
      </div>
     </section>
    </div>
+   </section>
    <noscript>
     <p>
      请启用浏览器的 JavaScript 来查看离线筛选和逐回合记录。
@@ -682,7 +1071,7 @@ function same(r) {
     return runs.filter(x => x.group === r.group);
 }
 function baseline(r) {
-    return same(r).find(x => x.mode === 'standard' && x.batch <= r.batch) || null;
+    return same(r).find(x => x.mode === 'standard' && x.official && x.complete && x.batch <= r.batch) || null;
 }
 function previous(r) {
     if (r.mode !== 'repl' || !r.commit)
@@ -832,6 +1221,15 @@ function turnDetail() {
         add(panel, 'p', 'hint', '这个回合尚无收件记录。');
         return;
     }
+    if (t.diagnosis && t.passed === false) {
+        const explanation = add(panel, 'div', 'round-diagnosis');
+        add(explanation, 'strong', '', t.diagnosis.label);
+        add(explanation, 'p', '', t.diagnosis.detail);
+        if (t.diagnosis.source) {
+            const a = add(explanation, 'a', 'anchor', '查看复核证据');
+            a.href = t.diagnosis.source; a.target = '_blank'; a.rel = 'noopener noreferrer';
+        }
+    }
     const facts = add(panel, 'dl', 'facts');
     for (const [k, [label, unit]] of Object.entries(metrics)) {
         if (k === 'passed')
@@ -916,5 +1314,6 @@ $('metric').onchange = render;
 $('run').onchange = () => selectRun(runs[Number($('run').value)]);
 chooseScope();
   </script>
+  <script>__OVERVIEW_JS__</script>
  </body>
 </html>
