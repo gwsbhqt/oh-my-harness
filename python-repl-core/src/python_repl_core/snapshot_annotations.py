@@ -21,7 +21,19 @@ def compiler_annotations(function):
     # producer along that chain, not an arbitrary callable supplied by the user.
     seen = set()
     while type(function) is FunctionType and function.__annotate__ is annotate and id(function) not in seen:
-        if annotate.__qualname__ == function.__code__.co_qualname + ".__annotate__":
+        body, producer = function.__code__, annotate.__code__
+        if annotate.__qualname__ == body.co_qualname + ".__annotate__":
+            return True
+        # Earlier 3.14 releases name the producer in the enclosing scope. Match
+        # its definition line to the body, including any preceding decorators.
+        scope, dot, _ = body.co_qualname.rpartition(".")
+        if (
+            annotate.__qualname__ == producer.co_qualname == scope + dot + "__annotate__"
+            and annotate.__globals__ is function.__globals__
+            and producer.co_filename == body.co_filename
+            and body.co_firstlineno <= producer.co_firstlineno
+            and any(line is not None and line >= producer.co_firstlineno for _, _, line in body.co_lines())
+        ):
             return True
         seen.add(id(function))
         function = vars(function).get("__wrapped__")

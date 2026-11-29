@@ -141,6 +141,26 @@ tracked.__annotate__ = custom
         self.assertEqual(fresh["original"](42), 42)
         self.assertIs(ns["tracked"].__annotate__, ns["custom"])
 
+    @unittest.skipUnless(sys.implementation.name == "cpython" and sys.version_info[:2] == (3, 14),
+                         "requires CPython 3.14 deferred annotations")
+    def test_enclosing_scope_annotation_name_survives_decorated_function(self):
+        ns = {"__name__": "__main__"}
+        exec("""\
+def identity(fn): return fn
+def build():
+    @identity
+    def count(rows: Missing): return len(rows)
+    return count
+count = build()
+""", ns)
+        producer = ns["count"].__annotate__
+        # Early 3.14 uses the enclosing scope for the producer's function name.
+        producer.__qualname__ = producer.__code__.co_qualname
+        saved, fresh = self.roundtrip({"count": ns["count"]})
+        self.assertFalse(saved["skipped"], saved)
+        self.assertEqual(fresh["count"]([1, 2]), 2)
+        self.assertEqual(fresh["count"].__annotate__.__qualname__, producer.__qualname__)
+
     def test_tool_error_uses_standard_pickle_outside_a_snapshot(self):
         error = ToolCallError("read", "fixture is unavailable")
         error._dsh_args = {"file_path": "fixture.txt"}
