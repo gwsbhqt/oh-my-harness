@@ -400,11 +400,11 @@ def display_size(value: Any, budget: int = DISPLAY_BUDGET_CHARS) -> dict[str, An
     Delegates to shared `python_repl_core.introspect.measure_size`. Only exact
     builtin values are inspected; custom hooks are never called.
     """
-    from dsh_kernel import _GrepMatches, _NestedList, _NestedResult
+    from dsh_kernel import _GrepMatches, _NestedList, _NESTED_DICT_TYPES
 
     return _measure_size(
         value, budget,
         list_view=(_GrepMatches, _GrepMatches._incomplete),
-        list_types=(_NestedList,), dict_types=(_NestedResult,),
+        list_types=(_NestedList,), dict_types=_NESTED_DICT_TYPES,
         _repr=globals().get("repr", repr),
     )

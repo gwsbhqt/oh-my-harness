@@ -32,7 +32,13 @@ try {
   if (phase === 'save') {
     assert.match(first, /could not be restored.*old/)
     await cell(`assert await repl.list_copies() == []
-assert {'save_copy', 'read_copy', 'list_copies'} <= {x['name'] for x in (await repl.describe('repl'))['methods']}
+repl_methods = {x['name']: x for x in (await repl.describe('repl'))['methods']}
+assert {'save_copy', 'read_copy', 'list_copies'} <= set(repl_methods)
+assert 'variable_names' in repl_methods['save_copy']['signature']
+assert 'cp.value' in (repl_methods['read_copy']['doc'] or '')
+trial_miss = await repl.save_copy('trial-checkpoint')
+assert trial_miss['copy_id'] is None and 'existing live variable' in trial_miss['skipped'][0]['reason']
+assert 'not in this kernel' in trial_miss['skipped'][0]['reason']
 assert counter == 7
 counter = 99
 new_value = 42
@@ -103,7 +109,7 @@ else:
     assert.ok((phase === 'missing' || phase === 'repaired') && copyId)
     const checkMeter = phase === 'repaired'
       ? "assert not recovered['failed'] and values['meter'].reading == 23\nassert old.reading == 42 and read_me == ['A'] and pin_me == ['B'] and untouched == ['C'] and rebound == ['D']"
-      : "assert 'meter' not in values and len(recovered['failed']) == 1\nassert recovered['failed'][0]['name'] == 'meter' and 'copy_meter' in recovered['failed'][0]['reason']"
+      : "assert 'meter' not in values and len(recovered['failed']) == 1\nassert recovered['failed'][0]['name'] == 'meter' and 'copy_meter' in recovered['failed'][0]['reason']\ntry:\n    recovered.value('meter')\nexcept KeyError as err:\n    assert 'failed' in str(err) and 'copy_meter' in str(err)\nelse:\n    raise AssertionError('expected KeyError for failed meter')"
     await cell(`assert counter == 7 and 'new_value' not in globals()
 visible_copies = await repl.list_copies()
 assert len(visible_copies) == 3 and ${JSON.stringify(copyId)} in visible_copies
@@ -119,6 +125,21 @@ _private_input = 100
 business_input = 200
 recovered = await repl.read_copy(${JSON.stringify(copyId)})
 values = recovered['values']
+assert list(recovered.keys()) == ['values', 'failed', 'skipped']
+assert 'counter' not in recovered and recovered.get('counter') is None
+assert recovered.value('counter') == 99 and recovered.value('add_inputs')(2) == 25
+try:
+    _ = recovered['counter']
+except KeyError as err:
+    assert "cp.value('counter')" in str(err) and "cp['values']['counter']" in str(err)
+else:
+    raise AssertionError('expected KeyError for recovered["counter"]')
+try:
+    recovered.value('old')
+except KeyError as err:
+    assert 'skipped' in str(err)
+else:
+    raise AssertionError('expected KeyError for skipped name')
 assert set(values) - {'meter'} == {'counter','new_value','_selected_value','add_inputs','shared','box','writer','closed_writer','local_receipt'}
 assert (values['counter'], values['new_value'], values['_selected_value']) == (99, 42, 5)
 assert counter == 7 and 'new_value' not in globals() and 'add_inputs' not in globals()
@@ -142,13 +163,27 @@ for invalid in ['../file.dill', '/', '', 'A' * 32]:
       const preview = await cell(`class CopyDisplayTrap:
     def __repr__(self): raise AssertionError('display rendered stored data')
 probe = CopyDisplayTrap()
-record = await repl.save_copy('probe', 'absent_fixture_name')
-assert record['saved'] == ['probe'] and callable(record.values)
+values = 'user-values'
+failed = 'user-failed'
+skipped = 'user-skipped'
+shared_items = ['dsh-one', 'dsh-two']
+record = await repl.save_copy('probe', 'values', 'failed', 'skipped', 'shared_items', 'absent_fixture_name')
+assert set(record['saved']) == {'probe', 'values', 'failed', 'skipped', 'shared_items'} and callable(record.values)
 found = await repl.read_copy(record['copy_id'])
-assert type(found['values']['probe']).__name__ == 'CopyDisplayTrap'
+assert list(found.keys()) == ['values', 'failed', 'skipped']
+assert 'shared_items' not in found and found.get('shared_items') is None
+assert type(found.value('probe')).__name__ == 'CopyDisplayTrap'
+assert found.value('values') == 'user-values' and found.value('failed') == 'user-failed' and found.value('skipped') == 'user-skipped'
+assert found.value('shared_items') == ['dsh-one', 'dsh-two']
+try:
+    _ = found['probe']
+except KeyError as err:
+    assert "cp.value('probe')" in str(err)
+else:
+    raise AssertionError('expected KeyError for found["probe"]')
 assert callable(found.values) and found.skipped[0]['name'] == 'absent_fixture_name'
 found`)
-      assert.match(preview, /read_copy · 1 values · 0 failed · 1 skipped/)
+      assert.match(preview, /read_copy · 5 values · 0 failed · 1 skipped/)
       assert.match(preview, /absent_fixture_name/)
     }
     console.log(JSON.stringify({ phase, protection: (await runtime.panelState(key)).snapshotProtected }))

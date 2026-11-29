@@ -27,7 +27,7 @@ from python_repl_core.preview import preview as _preview
 from python_repl_core.skills_runtime import _SkillsNamespace, install_skills_import_guard
 
 from agy_python_repl.builtin_tools import (
-    BUILTIN_TOOL_NAMES, _NestedList, _NestedResult, _ReadLine, _ReadLineList, _SearchList, _SearchMatch,
+    BUILTIN_TOOL_NAMES, _NESTED_DICT_TYPES, _NestedList, _ReadLineList, _SearchList,
     _ToolResult, create_builtin_tools, require_complete_stream,
 )
 
@@ -232,19 +232,19 @@ class _ReplHelper:
         return (
             "<repl: sync vars(query=''); sync/await preview(value); "
             "await helpers(query='') size(value, details=False) require_complete(receipt) "
-            "install(*specs) restore_binding(name) save_copy(*names) list_copies() read_copy(copy_id)>"
+            "install(*specs) restore_binding(name) save_copy(*variable_names) list_copies() read_copy(copy_id)>"
         )
 
-    async def save_copy(self, *names: str) -> dict:
-        """Save named live values in a separate copy for this kernel. Functions can include dependencies."""
-        return recovery_copies.save(self._copy_session, names)
+    async def save_copy(self, *variable_names: str) -> dict:
+        """Save named live variables in a separate copy. Pass existing variable names and read copy_id from the receipt."""
+        return recovery_copies.save(self._copy_session, variable_names)
 
     async def list_copies(self) -> list[str]:
         """List the IDs of completed copies for this kernel."""
         return recovery_copies.list_copies(self._copy_session)
 
     async def read_copy(self, copy_id: str) -> dict:
-        """Read selected values without replacing live names; also reports failed and skipped names."""
+        """Read a copy. cp.value(name) retrieves one saved variable. cp['values'], cp['failed'] and cp['skipped'] describe the full result."""
         return recovery_copies.read(self._copy_session, copy_id)
 
     def preview(self, value: Any, *, chars: int = 4000, items: int = 20, depth: int = 8) -> dict[str, Any]:
@@ -253,7 +253,7 @@ class _ReplHelper:
             value, chars=chars, items=items, depth=depth,
             _list_view=(_SearchList, _SearchList._incomplete),
             _list_types=(_ReadLineList, _NestedList, _VarList, _HelperList),
-            _dict_types=(_NestedResult, _ReadLine, _SearchMatch, _ReadCopyResult, _SaveCopyResult),
+            _dict_types=(*_NESTED_DICT_TYPES, _ReadCopyResult, _SaveCopyResult),
         )
         if chars <= _DEFAULT_PREVIEW_CHARS:
             return _bound_preview_bytes(raw)
@@ -301,7 +301,7 @@ class _ReplHelper:
                 budget,
                 list_view=(_SearchList, _SearchList._incomplete),
                 list_types=(_ReadLineList, _NestedList, _VarList, _HelperList),
-                dict_types=(_NestedResult, _ReadLine, _SearchMatch),
+                dict_types=_NESTED_DICT_TYPES,
             )
         cls = type(value)
         type_name = _safe_type_name(value)
@@ -310,7 +310,7 @@ class _ReplHelper:
             return f"{type_name}, len={list.__len__(value)}{suffix}"
         if cls is _ReadLineList or cls is _NestedList or cls is _VarList or cls is _HelperList:
             return f"{type_name}, len={list.__len__(value)}"
-        if cls is _NestedResult or cls is _ReadLine or cls is _SearchMatch or cls is _ReadCopyResult or cls is _SaveCopyResult:
+        if any(cls is candidate for candidate in _NESTED_DICT_TYPES) or cls is _ReadCopyResult or cls is _SaveCopyResult:
             return f"{type_name}, len={dict.__len__(value)}"
         if any(cls is candidate for candidate in _SAFE_SIZED_EXACT):
             return f"{type_name}, len={len(value)}"

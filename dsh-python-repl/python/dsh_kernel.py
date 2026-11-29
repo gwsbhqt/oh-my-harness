@@ -36,6 +36,7 @@ import weakref
 from typing import Any
 
 from preview import LINE_PREVIEW_CHARS as _LINE_SHOW, clip_line as _clip_line
+from python_repl_core.search_results import GlobPaths, GrepLocation, restore_search_list, upgrade_match_rows
 
 #: The kernel's OWN per-cell contextvar (``rlm.repl._current_cell``), bound at
 #: install time. It is the single source of truth for "which cell is running":
@@ -151,6 +152,13 @@ class _NestedResult(_ToolResult):
     __slots__ = ()
 
 
+class _GrepMatch(_NestedResult, GrepLocation):
+    __slots__ = ()
+
+
+_NESTED_DICT_TYPES = (_NestedResult, _GrepMatch)
+
+
 class _NestedList(list):
     """A nested list in a tool result; its dict elements are recursively wrapped."""
 
@@ -166,6 +174,9 @@ class _GrepMatches(_NestedList):
         super().__init__(rows)
         self._incomplete = incomplete
 
+    def __setstate__(self, state):
+        restore_search_list(self, state, _NestedResult, _GrepMatch)
+
     def __getitem__(self, index):
         value = super().__getitem__(index)
         if isinstance(index, slice):
@@ -173,10 +184,10 @@ class _GrepMatches(_NestedList):
         return value
 
 
-def _wrap_nested(value: Any) -> Any:
+def _wrap_nested(value: Any, dict_type: type[_NestedResult] = _NestedResult) -> Any:
     """Recursively wrap nested dict/list values without changing their JSON shape."""
     if type(value) is dict:
-        wrapped = _NestedResult()
+        wrapped = dict_type()
         for key, item in value.items():
             dict.__setitem__(wrapped, key, _wrap_nested(item))
         return wrapped
@@ -454,6 +465,12 @@ def _not_shown(hidden: int, total: int, key: str, shown: int) -> str:
 class _GrepResult(_ToolResult):
     __slots__ = ("_search_scope", "_literal")
 
+    def __setitem__(self, key, value):
+        # Earlier receipts stored matches in an ordinary list or _NestedList.
+        if key == "matches" and type(value) in (list, _NestedList):
+            upgrade_match_rows(value, _NestedResult, _GrepMatch)
+        super().__setitem__(key, value)
+
     def _line_preview(self, line: str) -> str:
         clipped_lines = self.get("clippedLines") is True
         marker = " (line truncated)"
@@ -505,7 +522,7 @@ class _GrepResult(_ToolResult):
         return "\n".join(out)
 
 
-class _GlobResult(_ToolResult):
+class _GlobResult(_ToolResult, GlobPaths):
     __slots__ = ("_pattern",)
 
     def _render(self) -> str:
@@ -613,7 +630,7 @@ def _with_view(tool: str, result: Any, args: Any = None) -> Any:
         if isinstance(shown, _GrepResult) and key == "matches" and type(value) is list:
             incomplete = bool(shown.get("outputCapped") or shown.get("clippedLines")
                               or shown.get("unreadable") or shown.get("unreadableIncomplete"))
-            wrapped = _GrepMatches((_wrap_nested(row) for row in value), incomplete)
+            wrapped = _GrepMatches((_wrap_nested(row, _GrepMatch) for row in value), incomplete)
         else:
             wrapped = _wrap_nested(value)
         dict.__setitem__(shown, key, wrapped)

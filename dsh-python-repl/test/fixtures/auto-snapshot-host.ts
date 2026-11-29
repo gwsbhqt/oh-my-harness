@@ -119,7 +119,7 @@ try {
     assert.equal(await cell('print(counter)'), '19')
     const refused = await session.panelControl('stop')
     assert.equal(refused.ok, false)
-    assert.match(refused.reason ?? '', /await repl\.save_copy\("变量名"\)/)
+    assert.match(refused.reason ?? '', /已有变量 rows.*await repl\.save_copy\("rows"\).*副本编号/)
     assert.deepEqual(files(), original)
   } else if (scenario === 'late-reply') {
     const release = Promise.withResolvers<void>()

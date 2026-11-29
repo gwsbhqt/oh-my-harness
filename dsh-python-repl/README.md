@@ -26,6 +26,7 @@
 - 直接使用顶层 `await`，显示表达式的结果。变量和函数可以跨代码格复用。
 - 把能保存的状态写成命名空间快照。Python 内核或 DSH 重启后可以恢复。文件、连接、进程和正在运行的任务不能恢复成原来的活资源；缺了什么会明确报告。
 - 通过 `tools` 调用 DSH 工具。`read`、`write`、`edit`、`bash`、`glob`、`grep` 也有固定的快捷入口。每次工具调用都使用当前代码格的 DSH 权限。
+- `files = await glob("*.py")` 返回的 `files.paths` 保留原始路径字符串。要取文件名可写 `[p.name for p in files.iter_paths()]`。这批 `Path` 沿用回执里的相对或绝对路径，打开相对路径时使用原工作目录。`grep` 的每条匹配 `m` 都可用 `m.location` 打印文件和行号，`m.lineNumber` 是数字行号，`m.line` 是匹配的正文。
 - 启动前发现可信技能，在第一个用户代码格执行前导入它们提供的 Python 函数。一个技能导入失败，不影响其他技能加载。缺少依赖时，可用 `await repl.install("包名")` 安装，再用内核面板显示的 `await skills.retry("模块名")` 重试。当前会话里的变量可以接着用。
 - 安装 Python 库时沿用个人的 `uv.toml`，也可用 `UV_CONFIG_FILE` 指定软件源配置。若选中的配置里有 `[pip].target`，请另选只指定软件源的配置，库、命令和数据都会装进内核环境。
 - 在内核标签页查看名字，明确控制当前会话的 Python 内核。输出显示有上限，但可以取回完整文本。需要后台执行的 Python 工作可用 `repl.background`。
@@ -157,9 +158,9 @@ receipt = await repl.save_copy("rows", "summary")
 print(receipt)
 ```
 
-回执列出已写入的名字、跳过的名字和副本编号。如果所有名字都被跳过，`copy_id` 为 `None`。副本的顶层条目来自选中的名字。函数或容器所引用的数据可能一起写入。按名称引用的模块和技能在读取时仍需可用。
+这里的 `rows` 和 `summary` 是当前内核里已有的变量名。系统生成副本编号。回执列出已写入的名字、跳过的名字和副本编号。如果所有名字都被跳过，`copy_id` 为 `None`。副本的顶层条目来自选中的名字。函数或容器所引用的数据可能一起写入。按名称引用的模块和技能在读取时仍需可用。
 
-重启后，在同一会话运行 `await repl.list_copies()` 找到副本编号。`await repl.read_copy(copy_id)` 在 `values` 字典里返回成功读回的值，`failed` 和 `skipped` 分别列出读取失败和保存时已跳过的名字。可以从字典中取用恢复值，同时保留当前内核里的同名变量。直接显示回执会列出编号、变量名、数量和问题样例。用 `copy = await repl.read_copy(copy_id)` 读取后，可以通过 `copy.source_copy_id` 取得这次实际读取的编号。
+在同一会话运行 `copy = await repl.read_copy(receipt["copy_id"])`，再用 `copy.value("rows")` 取回当时的值。`copy["values"]` 包含所有读回的变量。即使变量本身叫 `values`，也能用 `copy.value("values")` 取回。回执上的 `failed` 和 `skipped` 分别记录读取失败与保存时跳过的名字。重启后可用 `await repl.list_copies()` 找到以前的编号，`copy.source_copy_id` 则标明这次实际读取的编号。
 
 旧快照如果无法确认某个副本函数引用哪份数据，恢复提示会列出函数名。请先核对它当前使用的数据，再调用函数。如果还留着对应的保存回执，可用 `await repl.read_copy(receipt["copy_id"])` 读回当时写入的原件，再补上此后的修改。
 

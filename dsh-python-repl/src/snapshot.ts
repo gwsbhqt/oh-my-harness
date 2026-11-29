@@ -271,7 +271,7 @@ export interface RestoreSummary {
   archiveAfter: number
 }
 
-export const INCOMPLETE_RESTORE_NOTICE = 'Saving is paused after an incomplete restore. New or changed values, including pinned names, are in memory only. Before closing or restarting the host, use await repl.save_copy("name") for values you need. After restarting, use await repl.list_copies() and await repl.read_copy(copy_id).'
+export const INCOMPLETE_RESTORE_NOTICE = 'Saving is paused after an incomplete restore. New or changed values, including pinned names, are in memory only. Before closing or restarting, pass existing variable names to save_copy, e.g. await repl.save_copy("rows") if rows is in this kernel. Keep the returned copy ID or find it with await repl.list_copies(). Read cp = await repl.read_copy(copy_id), then cp.value("rows").'
 const LIST_LIMIT = 10
 const MODULE_LIMIT = 5
 const LOST_LIMIT = 50

@@ -43,7 +43,7 @@ _BUILTIN_SKILLS_DIR = Path(__file__).resolve().parents[2] / "skills"
 _SNAPSHOT_PROTECTION_MESSAGE = (
     "Saving is paused because the previous snapshot could not be fully restored. "
     "Retry restore once its dependencies are available, or reset to discard that snapshot. "
-    'Use await repl.save_copy("name") to keep selected live variables.'
+    'Pass existing variable names to save_copy, e.g. await repl.save_copy("rows") if rows is in this kernel. The receipt gives the copy ID.'
 )
 
 

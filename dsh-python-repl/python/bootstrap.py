@@ -295,7 +295,7 @@ class _Repl:
         return _bridge._PreviewResult(_preview.preview(
             value, chars=chars, items=items, depth=depth,
             _list_view=(_bridge._GrepMatches, _bridge._GrepMatches._incomplete),
-            _list_types=(_bridge._NestedList,), _dict_types=(_bridge._NestedResult, ReadCopyResult, SaveCopyResult),
+            _list_types=(_bridge._NestedList,), _dict_types=(*_bridge._NESTED_DICT_TYPES, ReadCopyResult, SaveCopyResult),
         ))
 
     async def require_complete(self, result, stream="stdout", *, check_exit=True):
@@ -331,11 +331,11 @@ class _Repl:
         """Bring archived names back now (a cell that names one directly does this by itself)."""
         return _lifecycle_ops("unarchive", names)
 
-    async def save_copy(self, *names):
-        """Save named live user values separately. Function dependencies can travel with them."""
+    async def save_copy(self, *variable_names):
+        """Save named live user variables in a separate copy. Pass existing variable names and read copy_id from the receipt."""
         import recovery_copies
 
-        return recovery_copies.save(names)
+        return recovery_copies.save(variable_names)
 
     async def list_copies(self):
         """List the IDs of explicitly saved copies in this session."""
@@ -344,7 +344,7 @@ class _Repl:
         return recovery_copies.list_copies()
 
     async def read_copy(self, copy_id):
-        """Read a session copy into a values dictionary, with failed and skipped names."""
+        """Read a copy. cp.value(name) retrieves one saved variable. cp['values'], cp['failed'] and cp['skipped'] describe the full result."""
         import recovery_copies
 
         return recovery_copies.read(copy_id)

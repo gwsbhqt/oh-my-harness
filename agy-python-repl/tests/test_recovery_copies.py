@@ -271,3 +271,78 @@ class RecoveryCopies(unittest.IsolatedAsyncioTestCase):
         self.assertIn("skipped=missing", fallback)
         self.assertNotIn("长内容", fallback)
         self.assertNotIn(long_name, fallback)
+
+    async def test_save_copy_missing_name_hint_and_read_copy_value_entry_and_collision(self):
+        sig_and_help = await self.cell(
+            "import inspect\n"
+            "assert 'save_copy(*variable_names)' in repr(repl)\n"
+            "params = list(inspect.signature(repl.save_copy).parameters)\n"
+            "assert params == ['variable_names']\n"
+            "assert 'variable names' in (inspect.getdoc(repl.save_copy) or '')\n"
+            "assert 'cp.value' in (inspect.getdoc(repl.read_copy) or '')\n"
+            "miss = await repl.save_copy('trial-checkpoint')\n"
+            "assert miss['copy_id'] is None\n"
+            "miss"
+        )
+        self.assertIn("No copy saved.", sig_and_help["result"])
+        self.assertIn("not in this kernel", sig_and_help["result"])
+        self.assertIn("existing live variable", sig_and_help["result"])
+        self.assertIn("copy_id", sig_and_help["result"])
+
+        await self.cell(
+            "class ValueTrap:\n"
+            "    def __repr__(self): raise AssertionError('repr called')\n"
+            "    __str__ = __repr__\n"
+            "shared_items = ['alpha', 'beta']\n"
+            "values = 'user-values'\n"
+            "failed = 'user-failed'\n"
+            "skipped = 'user-skipped'\n"
+            "trap = ValueTrap()\n"
+            "saved = await repl.save_copy('shared_items', 'values', 'failed', 'skipped', 'trap', 'trial-checkpoint')\n"
+            "assert saved['copy_id'] is not None\n"
+            "assert set(saved['saved']) == {'shared_items', 'values', 'failed', 'skipped', 'trap'}\n"
+            "assert 'not in this kernel' in saved['skipped'][0]['reason']\n"
+            "cp = await repl.read_copy(saved['copy_id'])\n"
+            "shared_items.append('gamma')\n"
+            "values = 'changed-live'"
+        )
+        await self.manager.shutdown_all()
+        self.start_manager()
+
+        checked = await self.cell(
+            "import json\n"
+            "assert isinstance(cp, dict) and list(cp.keys()) == ['values', 'failed', 'skipped']\n"
+            "assert 'shared_items' not in cp and cp.get('shared_items') is None\n"
+            "assert cp.value('shared_items') == ['alpha', 'beta']\n"
+            "assert cp['values']['shared_items'] == ['alpha', 'beta']\n"
+            "assert cp.value('values') == 'user-values'\n"
+            "assert cp.value('failed') == 'user-failed'\n"
+            "assert cp.value('skipped') == 'user-skipped'\n"
+            "assert type(cp.value('trap')).__name__ == 'ValueTrap'\n"
+            "assert shared_items == ['alpha', 'beta', 'gamma'] and values == 'changed-live'\n"
+            "for target in ('shared_items', 'trap'):\n"
+            "    try:\n"
+            "        _ = cp[target]\n"
+            "    except KeyError as err:\n"
+            "        assert f'cp.value({target!r})' in str(err)\n"
+            "        assert f\"cp['values'][{target!r}]\" in str(err)\n"
+            "    else:\n"
+            "        raise AssertionError(f'expected KeyError for {target}')\n"
+            "try:\n"
+            "    cp.value('trial-checkpoint')\n"
+            "except KeyError as err:\n"
+            "    assert 'skipped' in str(err)\n"
+            "else:\n"
+            "    raise AssertionError('expected KeyError for skipped variable')\n"
+            "try:\n"
+            "    await repl.read_copy('2' * 32)\n"
+            "except FileNotFoundError:\n"
+            "    pass\n"
+            "else:\n"
+            "    raise AssertionError('expected FileNotFoundError for unknown copy_id')\n"
+            "re_read = await repl.read_copy(saved['copy_id'])\n"
+            "json_copy = json.dumps({'values': {k: v for k, v in re_read['values'].items() if k != 'trap'}, 'failed': re_read['failed'], 'skipped': re_read['skipped']})\n"
+            "assert 'user-values' in json_copy\n"
+            "'ok'"
+        )
+        self.assertEqual(checked["result"], "'ok'")

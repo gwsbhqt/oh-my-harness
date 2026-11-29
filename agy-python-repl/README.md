@@ -14,9 +14,9 @@ Package installation reads your user-level `uv.toml` or the file selected by `UV
 
 ## Keep selected variables after a partial restore
 
-To keep new work while the previous snapshot is protected, run `saved = await repl.save_copy("rows", "summary")` in the active kernel. Check `saved["saved"]` and `saved["skipped"]`. A successful copy has a `copy_id`.
+To keep new work while the previous snapshot is protected, pass the names of variables already in the active kernel. For example, `saved = await repl.save_copy("rows", "summary")` saves `rows` and `summary`. The workbench assigns the copy its ID. Check `saved["saved"]` and `saved["skipped"]`. A successful copy has a `copy_id`.
 
-When you return to the same conversation and kernel, `await repl.list_copies()` lists its copies. Read one with `copy = await repl.read_copy(copy_id)`. Its `values` dictionary holds the objects you can use. Read `copy.source_copy_id` to get the ID used by that read. Older receipts may have no recorded ID. The `failed` and `skipped` lists explain which names could not be restored or saved.
+When you return to the same conversation and kernel, `await repl.list_copies()` lists its copies. Use the ID from `saved["copy_id"]` or select an ID from that list. Read `copy = await repl.read_copy(copy_id)`, then `copy.value("rows")` for the saved object. `copy["values"]` holds all the saved objects, including variables named `values`, `failed` or `skipped`. Read `copy.source_copy_id` to get the ID used by that read. Older receipts may have no recorded ID. The `failed` and `skipped` lists explain which names could not be restored or saved.
 
 After a kernel restart, functions in a recovery copy keep using that copy’s data, including edits made in memory. A warning on an older snapshot names functions whose saved inputs could not be linked. They use the current kernel’s globals. Verify their inputs before calling them. If you retained the matching save receipt, `await repl.read_copy(receipt["copy_id"])` reads the original on-disk values. Reapply any later edits separately.
 
@@ -50,7 +50,7 @@ agy plugin list --json
 
 Open a new desktop conversation and set `samples = [3, 5, 8]` in one cell. In the next cell enter `sum(samples)`. The assignment produces no Python output and the sum displays `16`. The MCP also returns structured execution data for programmatic callers. Errors, incomplete output and recovery notices appear alongside the relevant cell.
 
-The first cell binds `read`, `write`, `edit`, `bash`, `glob` and `grep`. For a long project test, set `timeout_seconds` on the `run_code` call to cover the whole cell. Set `repo = Path("sample-project").resolve()` once so that saved paths still identify the same files after a working directory change. `await glob("src/**/*.py", repo)` searches its source tree. Search previews show paths relative to the search directory. When the search root is absolute, each match keeps its absolute `path` so later cells can read the file even after changing directory. Keep the result, then use `result.paths[0]` or `result.matches[0].path` with `read` in a later cell.
+The first cell binds `read`, `write`, `edit`, `bash`, `glob` and `grep`. For a long project test, set `timeout_seconds` on the `run_code` call to cover the whole cell. Set `repo = Path("sample-project").resolve()` once so that saved paths still identify the same files after a working directory change. `await glob("src/**/*.py", repo)` searches its source tree. Search previews show paths relative to the search directory. When the search root is absolute, each match keeps its absolute `path` so later cells can read the file even after changing directory. `glob` returns the original strings in `result.paths`. Use `[p.name for p in result.iter_paths()]` for filenames. These `Path` objects retain the relative or absolute paths returned by the search. A `grep` hit `m` has a printable `m.location`, a numeric `m.lineNumber`, and the matched source text in `m.line`. `m.path` can be passed to `read` in a later cell.
 
 `await skills.list()` displays names and import failures first. Index its rows for full descriptions and paths.
 

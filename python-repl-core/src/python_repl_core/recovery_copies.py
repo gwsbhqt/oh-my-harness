@@ -79,6 +79,35 @@ class ReadCopyResult(_CopyResult):
         """The ID actually read. Earlier read receipts did not retain it."""
         return getattr(self, "_source_copy_id", None)
 
+    def value(self, name: str):
+        """Return one restored variable from this copy by name without mutating the live kernel."""
+        values = self.get("values")
+        if not isinstance(values, dict):
+            raise KeyError("read_copy receipt has no 'values' dict")
+        if type(name) is not str:
+            raise TypeError("cp.value() expects a variable name as a string")
+        if name in values:
+            return values[name]
+        label = compact_text(name, 48)
+        for section, verb in (("failed", "failed to restore from"), ("skipped", "was skipped when saving")):
+            items = self.get(section)
+            if type(items) is not list:
+                continue
+            for item in items:
+                if type(item) is dict and type(item.get("name")) is str and item.get("name") == name:
+                    reason = compact_text(item.get("reason", ""), self._MAX_REASON_CHARS)
+                    suffix = f": {reason}" if reason else ""
+                    raise KeyError(f"{label!r} {verb} this copy (see cp[{section!r}]){suffix}")
+        raise KeyError(f"{label!r} is not in this copy's values (see cp['values'])")
+
+    def __missing__(self, key):
+        values = self.get("values")
+        if type(key) is str and isinstance(values, dict) and key in values:
+            label = compact_text(key, 48)
+            argument = repr(key) if label == key else "name"
+            raise KeyError(f"{label!r} is a copied variable. Use cp.value({argument}) or cp['values'][{argument}]")
+        raise KeyError(key)
+
     def __repr__(self):
         values, failed, skipped = self.get("values"), self.get("failed"), self.get("skipped")
         if type(values) is not dict or type(failed) is not list or type(skipped) is not list:
@@ -93,7 +122,7 @@ class ReadCopyResult(_CopyResult):
                     fields.append(f"{name}={compact_text(actual, 48)}(invalid)")
             return f"── read_copy · unavailable view ({', '.join(fields)}) ──"
         lines = [f"── read_copy · {len(values)} values · {len(failed)} failed · {len(skipped)} skipped (view of a dict) ──",
-                 f'values ({len(values)}): {self._names(values)}  [access via c["values"][name]]' if values else "values (0): (none)"]
+                 f'values ({len(values)}): {self._names(values)}  [access via c.value(name) or c["values"][name]]' if values else "values (0): (none)"]
         copy_id = self.source_copy_id
         if type(copy_id) is str and _ID.fullmatch(copy_id):
             lines.append(f"Copy ID: {copy_id}")
@@ -159,7 +188,10 @@ def save(location: str | Path | None, names: tuple[str, ...], *, archived=(), pr
     import rlm.repl as prime
 
     if not names or any(type(name) is not str or not name for name in names):
-        raise TypeError("repl.save_copy() needs one or more user variable names as strings")
+        raise TypeError(
+            "repl.save_copy(*variable_names) needs one or more existing live variable names as strings "
+            "(copy_id is returned automatically)"
+        )
     root = _root(location)
     namespace = sys.modules["__main__"].__dict__
     selected = {}
@@ -175,9 +207,9 @@ def save(location: str | Path | None, names: tuple[str, ...], *, archived=(), pr
         elif name in archived:
             reason = "archived; explicitly unarchive it before saving a copy"
         elif protected:
-            reason = "not in this kernel; check the failed names in the restore notice"
+            reason = "not in this kernel; check the failed names in the restore notice or pass an existing live variable name"
         else:
-            reason = "not in this kernel"
+            reason = "not in this kernel; pass an existing live variable name. The receipt supplies copy_id."
         skipped.append({"name": name, "reason": reason})
     receipt = SaveCopyResult(copy_id=None, saved=[], skipped=skipped)
     if not selected:

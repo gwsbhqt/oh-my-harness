@@ -229,6 +229,12 @@ for root in (p, Path('archive') / '..' / p):
     single = await grep('due', root / 'one.txt', include='*.txt')
     names = [str(root / name) for name in ('one.txt', 'two.txt')]
     assert sorted(files.paths) == sorted(hits.paths) == names
+    assert list(files.iter_paths()) == [Path(path) for path in files.paths]
+    assert all(not path.is_absolute() for path in files.iter_paths())
+    assert all(m.location == f'{m.path}:1' for m in hits.matches[:])
+    match = hits.matches[0]
+    assert not repl.preview(match)['unsupported']
+    assert (await repl.size(match, details=True))['length'] == len(match)
     assert sorted(m.path for m in hits.matches) == names
     assert json.loads(json.dumps(single.paths)) == [names[0]]
     assert (await read(Path(single.matches[0].path))).text == 'due'
@@ -357,6 +363,33 @@ assert changed.path == path
         self.assertIn(str(repo / "invoice.txt"), mixed)
         self.assertIn("'source': 'sample'", mixed)
 
+    async def test_search_projections_keep_returned_data_after_the_directory_is_gone(self) -> None:
+        tools = create_builtin_tools()
+        line = "needle " + "字" * 900
+        with tempfile.TemporaryDirectory(dir=self.workspace) as directory:
+            root = Path(directory)
+            target = root / "a:b sample.txt"
+            target.write_text(f"header\nneedle due\n{line}\nneedle last", encoding="utf-8")
+            (root / "other.txt").touch()
+            files = await tools["glob"]("*.txt", root, limit=1)
+            hits = await tools["grep"]("needle", root, scope="all", limit=2)
+        with patch("python_repl_core.search_results.Path", wraps=Path) as make_path:
+            paths = files.iter_paths()
+            make_path.assert_not_called()
+            self.assertEqual(next(paths), Path(files.paths[0]))
+            make_path.assert_called_once_with(files.paths[0])
+        self.assertEqual(list(files.iter_paths()), list(map(Path, files.paths)))
+        self.assertTrue(all(type(p) is str for p in files.paths))
+        self.assertTrue(files.truncated and hits.outputCapped)
+        self.assertEqual(hits.scope, "all")
+        for match, number, text in zip(hits.matches[::-1], (3, 2), (line, "needle due"), strict=True):
+            self.assertEqual(match.location, f"{target}:{number}")
+            self.assertEqual((match.path, match.lineNumber, match.line), (str(target), number, text))
+            self.assertEqual(json.loads(json.dumps(match)), {"path": str(target), "lineNumber": number, "line": text})
+            with self.assertRaises(AttributeError):
+                match.location = "changed"
+        self.assertTrue(hits.matches[:0]._incomplete)
+
     async def test_search_list_samples_distinguish_limited_display_from_partial_search(self) -> None:
         catalog = self.make_search_catalog()
         tools = create_builtin_tools()
@@ -390,12 +423,16 @@ rows = hits.matches
 sliced = rows[:2]
 unique = hits.paths[:2]
 # Earlier snapshots used plain lists of paths and _NestedList match rows without a grep root.
-from agy_python_repl.builtin_tools import _NestedList
+from agy_python_repl.builtin_tools import _NestedList, _NestedResult
 legacy_files = dict.__new__(type(files))
 dict.update(legacy_files, dict(files, paths=list(file_list)))
 legacy_hits = dict.__new__(type(hits))
 dict.update(legacy_hits, {k: v for k, v in hits.items() if k not in ('root', 'searchPath')})
-dict.__setitem__(legacy_hits, 'matches', _NestedList(rows))
+old_row = _NestedResult(rows[0])
+old_slice = rows[:1]
+list.__setitem__(old_slice, 0, old_row)
+detached = _NestedResult(old_row)
+dict.__setitem__(legacy_hits, 'matches', _NestedList([old_row, *rows[1:]]))
 assert type(dict.__getitem__(legacy_files, 'paths')) is list
 assert type(dict.__getitem__(legacy_hits, 'matches')) is _NestedList
 os.getpid()
@@ -405,6 +442,10 @@ os.getpid()
         await manager.shutdown_all()
         restored = await self.new_manager().run_code("""
 assert file_list is files.paths and rows is hits.matches
+assert old_row.location == f'{old_row.path}:{old_row.lineNumber}'
+assert old_row is old_slice[0] is legacy_hits.matches[0]
+assert not hasattr(detached, 'location') and dict(detached) == dict(old_row)
+assert list(legacy_files.iter_paths()) == [Path(path) for path in files.paths]
 assert legacy_files.paths == files.paths and legacy_hits.paths == hits.paths
 assert sliced == hits.matches[:2] and unique == hits.paths[:2]
 assert all(type(p) is str and Path(p).is_absolute() for p in unique)
@@ -970,7 +1011,7 @@ short_ok = await repl.require_complete(await bash("printf ok"))
         (catalog / "a.json").write_text(long_a + "\n", encoding="utf-8")
         (catalog / "b.json").write_text(long_b + "\nshort ok 中文异常_BOOM_1\n", encoding="utf-8")
 
-        from agy_python_repl.builtin_tools import _LINE_SHOW, _NestedResult, _SearchMatch
+        from agy_python_repl.builtin_tools import _GrepMatch, _LINE_SHOW, _SearchMatch
 
         edges = self.workspace / "edges"
         edges.mkdir()
@@ -992,7 +1033,8 @@ short_ok = await repl.require_complete(await bash("printf ok"))
                 short_rows = [r for r in rx_res.matches if Path(r.path).name == "b.json" and r.lineNumber == 2]
                 long_a_rows = [r for r in rx_res.matches if Path(r.path).name == "a.json"]
                 self.assertEqual(len(short_rows), 1)
-                self.assertIs(type(short_rows[0]), _NestedResult)  # short lines stay lightweight
+                self.assertIs(type(short_rows[0]), _GrepMatch)
+                self.assertFalse(hasattr(short_rows[0], "_match_span"))
                 self.assertEqual(len(long_a_rows), 1)
                 self.assertIs(type(long_a_rows[0]), _SearchMatch)
                 self.assertIsNotNone(long_a_rows[0]._match_span)
@@ -1007,7 +1049,7 @@ short_ok = await repl.require_complete(await bash("printf ok"))
                 self.assertIsNone(head_res.matches[0]._match_span)  # head matches within _LINE_SHOW need no span
 
                 short_edge = await grep("合法中文_BOOM_1", edges / "short.txt")
-                self.assertIs(type(short_edge.matches[0]), _NestedResult)
+                self.assertIs(type(short_edge.matches[0]), _GrepMatch)
                 self.assertEqual(set(dict(short_edge.matches[0])), {"path", "lineNumber", "line"})
 
                 crlf_res = await grep("CRLF_中文异常_BOOM_1", edges / "crlf.txt")

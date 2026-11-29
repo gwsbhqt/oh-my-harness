@@ -492,6 +492,70 @@ class ToolResultViews(unittest.IsolatedAsyncioTestCase):
         self.assertIn("0 matches", text)
         self.assertIn("selected search scope", text)
 
+    async def test_glob_iter_paths_is_lazy_and_uses_retained_spellings(self) -> None:
+        from unittest.mock import patch
+
+        raw = ["./orders/a b.txt", "/archive/other.txt", "orders/../last.txt", "./orders/a b.txt"]
+        source = {"root": "/another/root", "paths": raw}
+        result = await self.call("glob", source)
+        with patch("python_repl_core.search_results.Path", wraps=Path) as make_path:
+            paths = result.iter_paths()
+            self.assertIs(iter(paths), paths)
+            make_path.assert_not_called()
+            self.assertEqual(next(paths), Path(raw[0]))
+            make_path.assert_called_once_with(raw[0])
+            self.assertEqual(list(paths), list(map(Path, raw[1:])))
+        self.assertEqual(list(result.iter_paths()), list(map(Path, raw)))
+        self.assertTrue(all(type(path) is str for path in result.paths))
+        self.assertEqual(json.loads(json.dumps(result)), source)
+        empty = await self.call("glob", {"root": ".", "paths": []})
+        self.assertEqual(list(empty.iter_paths()), [])
+
+    async def test_grep_location_is_only_on_match_rows_and_keeps_full_text(self) -> None:
+        import repl_info
+
+        text = "needle " + "字" * 900
+        other = {"path": "other.txt", "lineNumber": 3, "line": "metadata"}
+        row = {"path": "./orders/a:b.txt", "lineNumber": 19, "line": text, "detail": other}
+        source = {"matches": [row], "metadata": other, "outputCapped": True}
+        hits = await self.call("grep", source, {"scope": "all"})
+        match = hits.matches[::-1][0]
+        self.assertIs(match, hits["matches"][0])
+        self.assertEqual((match.location, match.path, match.lineNumber, match.line),
+                         ("./orders/a:b.txt:19", row["path"], 19, text))
+        with self.assertRaises(AttributeError):
+            match.location = "changed"
+        self.assertNotIn("location", match)
+        self.assertFalse(hasattr(hits.metadata, "location"))
+        self.assertFalse(hasattr(match.detail, "location"))
+        self.assertIn("scope=all", repr(hits))
+        self.assertTrue(hits.matches[:1]._incomplete)
+        self.assertEqual(repl_info.display_size(match)["length"], len(match))
+        self.assertEqual(json.loads(json.dumps(hits)), source)
+
+    def test_restored_grep_lists_upgrade_old_rows_and_their_aliases(self) -> None:
+        import pickle
+
+        item = {"path": "retained/a.txt", "lineNumber": 7, "line": "saved text"}
+        for list_type in (lambda rows: dsh_kernel._GrepMatches(rows, True), dsh_kernel._NestedList, list):
+            row = dsh_kernel._NestedResult(item)
+            rows = list_type([row])
+            old = dict.__new__(dsh_kernel._GrepResult)
+            dict.update(old, matches=rows, outputCapped=True)
+            detached = dsh_kernel._NestedResult(item)
+            alias, selected, hits, stored_rows, other = pickle.loads(pickle.dumps((row, rows[:], old, rows, detached)))
+            self.assertIs(alias, selected[0])
+            self.assertIs(alias, hits.matches[0])
+            self.assertIs(stored_rows, hits.matches)
+            self.assertEqual(alias.location, "retained/a.txt:7")
+            self.assertFalse(hasattr(other, "location"))
+            self.assertEqual(other.line, alias.line)
+            self.assertEqual(json.loads(json.dumps(hits)), {"matches": [item], "outputCapped": True})
+        saved_slice = dsh_kernel._GrepMatches([dsh_kernel._NestedResult(item)], True)[:]
+        restored = pickle.loads(pickle.dumps(saved_slice))
+        self.assertEqual(restored[0].location, "retained/a.txt:7")
+        self.assertTrue(restored[:0]._incomplete)
+
     async def test_grep_view_lists_path_line_text(self) -> None:
         value = {"matches": [{"path": "a.fish", "lineNumber": 3, "line": "set -gx X"}]}
         self.assertIn("a.fish:3: set -gx X", repr(await self.call("grep", value)))

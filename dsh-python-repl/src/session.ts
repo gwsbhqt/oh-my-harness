@@ -114,6 +114,7 @@ export type SkillReport = PanelSkillReport
 
 /** Prime's cap on output no cell owns, carried to the next user cell. */
 const BACKGROUND_OUTPUT_CHARS = 64 * 1024
+const SAVE_VARIABLE_HINT = '关闭前可按当前变量名另存。比如已有变量 rows 时，运行 await repl.save_copy("rows")，回执会给出副本编号。'
 
 /** What the kernel reported at the end of a cell. */
 interface CellTeardown {
@@ -347,7 +348,7 @@ export class ReplSession {
     this.#controlPending = work
     try {
       const result = await work
-      const reason = result.ok && this.#restoreIncomplete ? '保存已暂停。此操作仅在当前内核生效，关闭前可运行 await repl.save_copy("变量名") 另存需要的值。' : result.reason
+      const reason = result.ok && this.#restoreIncomplete ? `保存已暂停。此操作仅在当前内核生效。${SAVE_VARIABLE_HINT}` : result.reason
       return { action, name, ok: result.ok, ...(reason === undefined ? {} : { reason }) }
     } catch (error) {
       return refuse(errorMessage(error))
@@ -373,7 +374,7 @@ export class ReplSession {
     const kernel = this.#kernel
     if (action === 'start') {
       if (kernel?.ready !== true) await this.#ensureStarted(new Map())
-      if (this.#restoreIncomplete) return done('上次快照仅部分恢复，保存已暂停。新改的变量只在内存中，关闭前可运行 await repl.save_copy("变量名") 另存需要的值。')
+      if (this.#restoreIncomplete) return done(`上次快照仅部分恢复，保存已暂停。新改的变量只在内存中。${SAVE_VARIABLE_HINT}`)
       return done(kernel?.ready === true ? '内核已经在运行' : undefined)
     }
     if (action === 'stop' || action === 'restart') {
@@ -1081,7 +1082,7 @@ export class ReplSession {
     if (this.#snapshotUnavailable !== undefined) return { status: 'failed', reason: this.#snapshotUnavailable }
     if (this.#restoreIncomplete) return {
       status: 'failed', reason: 'the previous restore was incomplete and the existing snapshot is protected',
-      panelReason: '上次恢复时有数据未能读回，保存已暂停，原快照已保留。关闭宿主前可运行 await repl.save_copy("变量名") 另存新增或修改的值。',
+      panelReason: `上次恢复时有数据未能读回，保存已暂停，原快照已保留。${SAVE_VARIABLE_HINT}`,
     }
     if (!kernel.ready) return { status: 'failed', reason: 'the kernel is no longer running' }
     this.#dirty = true

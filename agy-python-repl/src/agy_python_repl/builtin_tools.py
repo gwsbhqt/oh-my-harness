@@ -24,6 +24,7 @@ from reprlib import recursive_repr
 from typing import Any, BinaryIO
 
 from python_repl_core.preview import LINE_PREVIEW_CHARS as _LINE_SHOW, clip_line as _clip_line
+from python_repl_core.search_results import GlobPaths, GrepLocation, restore_search_list, upgrade_match_rows
 
 _IGNORED_DIRS = frozenset({".git", "node_modules", ".venv", "site-packages", "__pycache__",
                            ".mypy_cache", ".pytest_cache", ".ruff_cache", ".tox"})
@@ -141,7 +142,11 @@ def _clip_match_item(item: Any) -> Any:
     return item
 
 
-class _SearchMatch(_NestedResult):
+class _GrepMatch(_NestedResult, GrepLocation):
+    __slots__ = ()
+
+
+class _SearchMatch(_GrepMatch):
     """Single grep match dict that previews long lines around the matched span."""
 
     __slots__ = ("_match_span",)
@@ -172,6 +177,9 @@ class _ReadLine(_NestedResult):
     @recursive_repr("{...}")
     def _render(self) -> str:
         return dict.__repr__(_clip_read_line(self))
+
+
+_NESTED_DICT_TYPES = (_NestedResult, _ReadLine, _GrepMatch, _SearchMatch)
 
 
 class _ReadLineList(_NestedList):
@@ -357,6 +365,9 @@ class _SearchList(_NestedList):
         self._incomplete = incomplete
         self._search_path = search_path
 
+    def __setstate__(self, state):
+        restore_search_list(self, state, _NestedResult, _GrepMatch)
+
     def _with_items(self, values):
         return _SearchList(values, self._root, self._incomplete, getattr(self, "_search_path", None))
 
@@ -437,6 +448,11 @@ class _GrepResult(_SearchResult):
     __slots__ = ()
     _list_field = "matches"
 
+    def __setitem__(self, key, value):
+        if key == "matches" and type(value) in (list, _NestedList):
+            upgrade_match_rows(value, _NestedResult, _GrepMatch)
+        super().__setitem__(key, value)
+
     @property
     def paths(self) -> _SearchList:
         """Files among the retained matches, once each in first-match order."""
@@ -472,7 +488,7 @@ class _GrepResult(_SearchResult):
         return "\n".join(out)
 
 
-class _GlobResult(_SearchResult):
+class _GlobResult(_SearchResult, GlobPaths):
     __slots__ = ()
     _list_field = "paths"
 
@@ -1134,7 +1150,7 @@ async def _grep_impl(payload: dict[str, Any]) -> _GrepResult:
             kept_span = span if span is not None and span[1] > _LINE_SHOW else None
             matches.append(_SearchMatch(entry, span=kept_span))
         else:
-            matches.append(_NestedResult(entry))
+            matches.append(_GrepMatch(entry))
         return True
 
     def python_search() -> bool:

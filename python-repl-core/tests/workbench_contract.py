@@ -63,8 +63,9 @@ async def check_before_restart(workbench, *, plain_legacy_receipt):
     detail = await workbench.size(result, details=True)
     assert detail["length"] == len(result) and detail["chars"] == len(repr(result))
     values = result["values"]
-    copied_rows = values["contract_basket"]
-    copied_count = values["contract_total"]
+    copied_rows = result.value("contract_basket")
+    copied_count = result.value("contract_total")
+    assert copied_rows is values["contract_basket"] and copied_count is values["contract_total"]
     contract_basket.append("live")
     copied_rows.extend(["second", "third"])
     assert copied_count() == 3 and contract_total() == 2
@@ -90,5 +91,5 @@ async def check_after_restart(workbench, copy_id, copied_count, copied_rows):
     assert copied_count.__globals__["contract_basket"] is copied_rows
     copied_rows.append("fourth")
     assert copied_count() == 4 and contract_total() == 2
-    original = (await workbench.read_copy(copy_id))["values"]
-    assert original["contract_basket"] == ["saved"] and original["contract_total"]() == 1
+    original = await workbench.read_copy(copy_id)
+    assert original.value("contract_basket") == ["saved"] and original.value("contract_total")() == 1

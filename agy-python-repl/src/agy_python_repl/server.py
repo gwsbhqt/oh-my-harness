@@ -58,8 +58,9 @@ def _reply(receipt: dict[str, Any], text: str) -> CallToolResult:
     title="Run Python Code",
     description=(
         "Run Python in this persistent kernel. Reuse existing variables, functions and prebound tools. "
-        "Assignments are silent. A final expression displays a single value. For several named results, "
-        "finish checks inside the cell, then print each on its own labeled line in the user's language. "
+        "Assignments are silent. Compute the requested answer once. Display one value or end at the last "
+        "labeled print in the user's language. Once those fields are complete, reply immediately. Keep the "
+        "backing rows in the kernel for follow-up. "
         "For a test or build that needs more than 60 seconds, set `timeout_seconds` on this call."
     ),
 )
