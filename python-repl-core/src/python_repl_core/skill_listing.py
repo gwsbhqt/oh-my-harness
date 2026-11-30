@@ -68,10 +68,26 @@ class SkillPage(dict):
         return "\n".join(lines)
 
 
+class SkillDoc(dict):
+    """Skill documentation dict that renders Markdown cleanly when displayed."""
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        name = self.get("name")
+        doc_path = self.get("doc_path")
+        body = self.get("documentation")
+        if type(name) is str and type(doc_path) is str and type(body) is str:
+            return f"── skill {compact_text(name, 80)} ({compact_text(doc_path, 200)}) ──\n{body}"
+        return dict.__repr__(self)
+
+    __str__ = __repr__
+
+
 def storage_type(cls: type) -> type:
     """Expose the built-in data of our catalog views to safe object inspectors."""
     if cls is SkillList:
         return list
-    if cls is SkillPage:
+    if cls is SkillPage or cls is SkillDoc:
         return dict
     return cls

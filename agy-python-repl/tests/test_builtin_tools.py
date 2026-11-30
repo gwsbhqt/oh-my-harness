@@ -1117,3 +1117,58 @@ short_ok = await repl.require_complete(await bash("printf ok"))
             check["result"],
             f"(True, True, True, True, True, '_SearchMatch, len=3', False, True, True, {len(long_a)})",
         )
+
+    async def test_glob_respects_gitignore_and_skips_build_egg_info(self) -> None:
+        tools = create_builtin_tools()
+        proj = self.workspace / "proj"
+        for rel in (
+            ".gitignore",
+            "src/app.py",
+            ".private/secret.py",
+            "ignored.py",
+            "build/out.py",
+            "demo.egg-info/PKG-INFO",
+        ):
+            p = proj / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("ignored.py\n" if rel == ".gitignore" else "x = 1\n", encoding="utf-8")
+
+        normal = await tools["glob"]("**/*.py", proj)
+        self.assertEqual(
+            sorted(Path(p).relative_to(proj).as_posix() for p in normal.paths),
+            [".private/secret.py", "src/app.py"],
+        )
+        all_files = await tools["glob"]("**/*.py", proj, scope="all")
+        self.assertIn("ignored.py", [Path(p).relative_to(proj).as_posix() for p in all_files.paths])
+
+        egg = await tools["glob"]("**/*", proj)
+        self.assertFalse(any("egg-info" in p for p in egg.paths))
+
+    async def test_read_large_file_fast_path_and_edit_diff(self) -> None:
+        tools = create_builtin_tools()
+        big = self.workspace / "large.log"
+        # > 1 MiB file with CRLF and trailing line without newline
+        line = "log-entry-0123456789abcdef0123456789abcdef\r\n"
+        count = 30_000
+        big.write_bytes((line * count).encode("utf-8") + b"tail-no-nl")
+
+        page = await tools["read"](str(big), offset=2, limit=3)
+        self.assertEqual(page.totalLines, count + 1)
+        self.assertEqual([r.number for r in page.lines], [2, 3, 4])
+        self.assertEqual(page.lines[0].text, "log-entry-0123456789abcdef0123456789abcdef")
+
+        with self.assertRaises(ToolCallError) as ctx:
+            await tools["read"](str(big), offset=count + 5)
+        self.assertIn("out of range", str(ctx.exception))
+
+        target = self.workspace / "sample.py"
+        target.write_text("a = 1\nb = 2\nc = 3\n", encoding="utf-8")
+        edited = await tools["edit"](
+            str(target),
+            edits=[{"old_string": "a = 1", "new_string": "a = 10"}, {"old_string": "c = 3", "new_string": "c = 30"}],
+        )
+        self.assertIn("-a = 1", edited.diff)
+        self.assertIn("+a = 10", edited.diff)
+        self.assertIn("-c = 3", edited.diff)
+        self.assertIn("+c = 30", edited.diff)
+        self.assertEqual(edited["diff"], edited.diff)

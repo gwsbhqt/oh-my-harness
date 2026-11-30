@@ -2,8 +2,15 @@
 
 from __future__ import annotations
 
+from collections import Counter, OrderedDict, defaultdict, deque
+from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal
+from pathlib import PosixPath, PurePosixPath, PureWindowsPath, WindowsPath
+import re
+import sys
 from types import MemberDescriptorType
 from typing import Any
+from uuid import UUID
 
 from .packages import InstallResult
 from .skill_listing import storage_type as skill_storage_type
@@ -15,6 +22,34 @@ _MAX_NODES = 1_024
 _MAX_SCALAR_CHARS = 50_000
 _MAX_INT_BITS = 4_096
 _NAME_CHARS = 128
+
+
+_PATH_TYPES = (PosixPath, WindowsPath, PurePosixPath, PureWindowsPath)
+_ORDERED_MAP_TYPES = (Counter, defaultdict, OrderedDict)
+_SAFE_STDLIB_REPR_TYPES = (datetime, date, time, timedelta, timezone, Decimal, UUID)
+_RE_PATTERN_TYPE = re.Pattern
+
+
+def _optional_scientific_summary(cls: type, item: Any, add) -> bool:
+    np_mod = sys.modules.get("numpy")
+    if np_mod is not None and cls is getattr(np_mod, "ndarray", None):
+        shape = cls.shape.__get__(item)
+        dtype = cls.dtype.__get__(item)
+        add(f"<ndarray shape={shape} dtype={dtype}>")
+        return True
+    pd_mod = sys.modules.get("pandas")
+    if pd_mod is not None:
+        if cls is getattr(pd_mod, "DataFrame", None):
+            shape = item.shape
+            cols = [repr(c) for c in list(item.columns)[:8]]
+            if len(item.columns) > 8:
+                cols.append("…")
+            add(f"<DataFrame shape={shape} columns=[{', '.join(cols)}]>")
+            return True
+        if cls is getattr(pd_mod, "Series", None):
+            add(f"<Series len={len(item)} dtype={item.dtype} name={item.name!r}>")
+            return True
+    return False
 
 
 LINE_PREVIEW_CHARS = 300
@@ -155,30 +190,61 @@ def preview(value: Any, *, chars: int = 4000, items: int = 20, depth: int = 8,
                 add(text)
         elif cls is float or cls is complex or cls is bool or cls is type(None):
             add(repr(item))
-        elif cls is list or cls is tuple or cls is dict or cls is set or cls is frozenset:
+        elif any(cls is t for t in _PATH_TYPES):
+            raw_path = cls.__str__(item)
+            work_left = _MAX_SCALAR_CHARS - scalar_chars
+            take = min(len(raw_path), max(0, chars - used), work_left)
+            scalar_chars += take
+            add(f"{cls.__name__}({repr(raw_path[:take])})")
+            if take < len(raw_path):
+                mark("work_limit" if take == work_left else "chars_limit")
+                add("…")
+        elif any(cls is t for t in _SAFE_STDLIB_REPR_TYPES):
+            add(cls.__repr__(item))
+        elif cls is _RE_PATTERN_TYPE:
+            pat = item.pattern
+            work_left = _MAX_SCALAR_CHARS - scalar_chars
+            take = min(len(pat), max(0, chars - used), work_left)
+            scalar_chars += take
+            add(f"re.compile({repr(pat[:take])})")
+            if take < len(pat):
+                mark("work_limit" if take == work_left else "chars_limit")
+                add("…")
+        elif _optional_scientific_summary(cls, item, add):
+            return
+        elif cls is list or cls is tuple or cls is dict or cls is set or cls is frozenset or cls is deque or any(cls is t for t in _ORDERED_MAP_TYPES):
             identity = id(item)
             if identity in ancestors:
                 mark("cycle")
                 add(f"<cycle {_type_name(item)}>")
                 return
-            size = cls.__len__(item)
+            is_mapping = cls is dict or any(cls is t for t in _ORDERED_MAP_TYPES)
+            size = dict.__len__(item) if is_mapping else cls.__len__(item)
             if size and len(ancestors) >= depth:
                 mark("depth_limit")
                 add(f"<depth {_type_name(item)}>")
                 return
             if cls is list:
                 opening, closing = "[", "]"
+            elif cls is deque:
+                opening, closing = ("deque([", "])") if size else ("deque(", ")")
             elif cls is tuple:
                 opening, closing = "(", ")"
             elif cls is frozenset:
                 opening, closing = ("frozenset({", "})") if size else ("frozenset(", ")")
             elif cls is set and not size:
                 opening, closing = "set(", ")"
+            elif cls is Counter:
+                opening, closing = ("Counter({", "})") if size else ("Counter(", ")")
+            elif cls is defaultdict:
+                opening, closing = ("defaultdict({", "})") if size else ("defaultdict(", ")")
+            elif cls is OrderedDict:
+                opening, closing = ("OrderedDict({", "})") if size else ("OrderedDict(", ")")
             else:
                 opening, closing = "{", "}"
             add(opening)
             ancestors = (*ancestors, identity)
-            iterator = iter(dict.items(item)) if cls is dict else cls.__iter__(item)
+            iterator = iter(dict.items(item)) if is_mapping else cls.__iter__(item)
             count = min(size, items)
             for index in range(count):
                 if used == chars:
@@ -191,7 +257,7 @@ def preview(value: Any, *, chars: int = 4000, items: int = 20, depth: int = 8,
                 except StopIteration:
                     mark("concurrent_mutation")
                     raise _StopPreview
-                if cls is dict:
+                if is_mapping:
                     key, child_value = child
                     if search_receipt and _partial_search_field(key, child_value, _list_types):
                         incomplete_source = True

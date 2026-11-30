@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import copyreg
+import difflib
 import fcntl
 import fnmatch
 import hashlib
@@ -27,7 +28,8 @@ from python_repl_core.preview import LINE_PREVIEW_CHARS as _LINE_SHOW, clip_line
 from python_repl_core.search_results import GlobPaths, GrepLocation, restore_search_list, upgrade_match_rows
 
 _IGNORED_DIRS = frozenset({".git", "node_modules", ".venv", "site-packages", "__pycache__",
-                           ".mypy_cache", ".pytest_cache", ".ruff_cache", ".tox"})
+                           ".mypy_cache", ".pytest_cache", ".ruff_cache", ".tox",
+                           "build", "dist", "target", ".next", ".nuxt"})
 _GREP_IGNORE_MARKERS = frozenset({".git", ".gitignore", ".ignore", ".rgignore"})
 _GREP_NEEDS_RG = "Applying ignore files requires ripgrep (rg); use scope='all' to include ignored files"
 _GREP_SHOW = 250
@@ -35,6 +37,7 @@ _GREP_MAX_BYTES = 10 * 1024 * 1024
 _GLOB_SHOW = 100
 _READ_LINE_SHOW = 250
 _MAX_READ_LIMIT = 2000
+_READ_FAST_PATH_BYTES = 1024 * 1024
 _EDIT_MAX_BYTES = 4 * 1024 * 1024
 _BASH_MAX_BYTES = 4 * 1024 * 1024
 
@@ -52,7 +55,7 @@ _OPTIONS = {
     "write": set(),
     "edit": {"replace_all", "edits"},
     "bash": {"workdir", "stdin", "timeoutMs", "env", "run_in_background"},
-    "glob": {"limit"},
+    "glob": {"limit", "scope"},
     "grep": {"scope", "include", "case_sensitive", "fixed_strings", "limit"},
 }
 
@@ -274,6 +277,22 @@ class _WriteResult(_ToolResult):
 
 class _EditResult(_ToolResult):
     __slots__ = ()
+
+    @property
+    def diff(self) -> str:
+        """Unified diff from the initial file text to the final edited text."""
+        results = self["results"]
+        if not results:
+            return ""
+        before = results[0]["before"].splitlines(keepends=True)
+        after = results[-1]["after"].splitlines(keepends=True)
+        path = results[0]["path"]
+        return "".join(difflib.unified_diff(before, after, fromfile=f"a/{path}", tofile=f"b/{path}", n=3))
+
+    def __missing__(self, key: Any) -> Any:
+        if key == "diff":
+            return self.diff
+        return super().__missing__(key)
 
     def _render(self) -> str:
         results = self["results"]
@@ -583,13 +602,44 @@ async def _read_impl(payload: dict[str, Any]) -> _ReadResult:
         lines = []
         total = 0
         try:
-            with target.open(encoding="utf-8", newline="\n") as source:
-                for total, line in enumerate(source, 1):
-                    if "\x00" in line:
+            file_size = target.stat().st_size
+            if file_size <= _READ_FAST_PATH_BYTES:
+                with target.open(encoding="utf-8", newline="\n") as source:
+                    for total, line in enumerate(source, 1):
+                        if "\x00" in line:
+                            raise ToolCallError("read", f"Cannot read binary file: {target}")
+                        if offset <= total < offset + limit:
+                            text = line.removesuffix("\n").removesuffix("\r") if line.endswith("\n") else line
+                            lines.append({"number": total, "text": text})
+            else:
+                with target.open("rb") as source:
+                    if b"\x00" in source.read(8192):
                         raise ToolCallError("read", f"Cannot read binary file: {target}")
-                    if offset <= total < offset + limit:
-                        text = line.removesuffix("\n").removesuffix("\r") if line.endswith("\n") else line
-                        lines.append({"number": total, "text": text})
+                    source.seek(0)
+                    window_end = offset + limit
+                    last_ended_nl = False
+                    for raw_line in source:
+                        total += 1
+                        if b"\x00" in raw_line:
+                            raise ToolCallError("read", f"Cannot read binary file: {target}")
+                        last_ended_nl = raw_line.endswith(b"\n")
+                        if offset <= total < window_end:
+                            decoded = raw_line.decode("utf-8")
+                            text = decoded.removesuffix("\n").removesuffix("\r") if decoded.endswith("\n") else decoded
+                            lines.append({"number": total, "text": text})
+                        if total >= window_end - 1:
+                            break
+                    if total >= window_end - 1 and last_ended_nl:
+                        trailing_nonempty = False
+                        last_chunk_nl = True
+                        while chunk := source.read(_READ_FAST_PATH_BYTES):
+                            if b"\x00" in chunk:
+                                raise ToolCallError("read", f"Cannot read binary file: {target}")
+                            total += chunk.count(b"\n")
+                            last_chunk_nl = chunk.endswith(b"\n")
+                            trailing_nonempty = True
+                        if trailing_nonempty and not last_chunk_nl:
+                            total += 1
         except (OSError, UnicodeError) as exc:
             raise ToolCallError("read", f"Failed to read {target} as UTF-8: {exc}") from None
         if offset > max(total, 1):
@@ -989,6 +1039,18 @@ def _skipped_dirs(target: Path, pattern: str) -> set[str]:
     return {".git"} | (_IGNORED_DIRS - named)
 
 
+def _skip_egg_info(target: Path, pattern: str) -> bool:
+    return not any(part.endswith(".egg-info") for part in (*target.parts, *Path(pattern).parts))
+
+
+def _has_ignore_markers(root: Path) -> bool:
+    resolved = root.resolve()
+    for directory in (resolved, *resolved.parents):
+        if any((directory / marker).exists() for marker in _GREP_IGNORE_MARKERS):
+            return True
+    return False
+
+
 def _path_matches(path: Path, pattern: str) -> bool:
     if "/" not in pattern:
         return fnmatch.fnmatchcase(path.name, pattern)
@@ -1006,14 +1068,20 @@ def _path_matches(path: Path, pattern: str) -> bool:
     return match(0, 0)
 
 
-def _walk_files(root: Path, skipped: set[str], errors: list[dict], *, normal_fallback: bool = False):
+def _walk_files(root: Path, skipped: set[str], errors: list[dict], *, normal_fallback: bool = False,
+                skip_egg_info: bool = True):
     def record(exc: OSError) -> None:
         errors.append({"path": exc.filename or str(root), "error": str(exc)})
 
     for directory, subdirs, names in os.walk(root, onerror=record):
         if normal_fallback and (_GREP_IGNORE_MARKERS.intersection(names) or ".git" in subdirs):
             raise ToolCallError("grep", _GREP_NEEDS_RG)
-        subdirs[:] = sorted(d for d in subdirs if d not in skipped and not (normal_fallback and d.startswith(".")))
+        subdirs[:] = sorted(
+            d for d in subdirs
+            if d not in skipped
+            and not (skip_egg_info and d.endswith(".egg-info"))
+            and not (normal_fallback and d.startswith("."))
+        )
         for name in sorted(names):
             if not (normal_fallback and name.startswith(".")):
                 yield Path(directory) / name
@@ -1026,14 +1094,20 @@ async def _glob_impl(payload: dict[str, Any]) -> _GlobResult:
     root = _resolve_path(payload.get("path") if payload.get("path") is not None else ".", "glob", absolute=False)
     if not root.is_dir():
         raise ToolCallError("glob", f"path is not a directory: {root}")
+    scope = payload.get("scope", "normal")
+    if scope not in ("normal", "all"):
+        raise ToolCallError("glob", "scope must be 'normal' or 'all'")
     limit = payload.get("limit", 1000)
     if type(limit) is not int or limit < 1:
         raise ToolCallError("glob", "limit must be a positive integer")
+    skipped = _skipped_dirs(root, pattern)
+    skip_egg = _skip_egg_info(root, pattern)
+    explicit_ignored = bool(_IGNORED_DIRS.intersection((*root.parts, *Path(pattern).parts))) or not skip_egg
 
-    def _scan() -> _GlobResult:
+    def _scan_walk() -> _GlobResult:
         matches = []
         errors = []
-        for path in _walk_files(root, _skipped_dirs(root, pattern), errors):
+        for path in _walk_files(root, skipped, errors, skip_egg_info=skip_egg):
             if not _path_matches(path.relative_to(root), pattern):
                 continue
             try:
@@ -1048,7 +1122,57 @@ async def _glob_impl(payload: dict[str, Any]) -> _GlobResult:
                            paths=[p for _, p in matches[:limit]], total=len(matches),
                            truncated=len(matches) > limit, unreadable=_wrap_nested(errors))
 
-    return await asyncio.to_thread(_scan)
+    rg = shutil.which("rg") if (scope == "normal" and not explicit_ignored) else None
+    if rg and await asyncio.to_thread(_has_ignore_markers, root):
+        cmd = [rg, "--no-config", "--no-require-git", "--files", "--hidden", "--null"]
+        for directory in sorted(skipped):
+            cmd.extend(["--glob", f"!**/{directory}"])
+        if skip_egg:
+            cmd.extend(["--glob", "!**/*.egg-info"])
+        operand = "./-" if str(root) == "-" else str(root)
+        cmd.extend(["--", operand])
+        errors: list[dict] = []
+        candidates: list[Path] = []
+        resolved_root: Path | None = None
+        async with _rg_output(cmd, errors) as names:
+            while True:
+                try:
+                    entry = await names.readuntil(b"\0")
+                except asyncio.IncompleteReadError as exc:
+                    if exc.partial:
+                        raise ToolCallError("glob", "ripgrep returned an incomplete file name") from exc
+                    break
+                raw_path = Path(os.fsdecode(entry[:-1]))
+                if root == Path("."):
+                    rel = raw_path
+                else:
+                    try:
+                        rel = raw_path.relative_to(root)
+                    except ValueError:
+                        if resolved_root is None:
+                            resolved_root = root.resolve()
+                        rel = raw_path.resolve().relative_to(resolved_root)
+                if _path_matches(rel, pattern):
+                    candidates.append(root / rel)
+
+        def _stat_candidates() -> _GlobResult:
+            matches = []
+            for path in candidates:
+                try:
+                    info = path.stat()
+                except OSError as exc:
+                    errors.append({"path": str(path), "error": str(exc)})
+                    continue
+                if stat.S_ISREG(info.st_mode):
+                    matches.append((-info.st_mtime_ns, str(path)))
+            matches.sort()
+            return _GlobResult(root=str(root.absolute()), searchPath=str(root), pattern=pattern,
+                               paths=[p for _, p in matches[:limit]], total=len(matches),
+                               truncated=len(matches) > limit, unreadable=_wrap_nested(errors))
+
+        return await asyncio.to_thread(_stat_candidates)
+
+    return await asyncio.to_thread(_scan_walk)
 
 
 def _rg_text(field: dict, *, path: bool = False) -> str:
@@ -1312,8 +1436,8 @@ def create_builtin_tools(*, capture_dir: Path | None = None) -> dict[str, Any]:
         "bash": BuiltinTool("bash", "await bash(command, description=None, *, workdir=None, stdin=None, "
                                     "timeoutMs=None, env=None) -> foreground result; a timeout stops the local "
                                     "process group (cwd and timeout_ms are aliases)", capture_dir=capture_dir),
-        "glob": BuiltinTool("glob", "await glob(pattern, path=None, *, limit=1000) -> files, newest first; patterns with / "
-                                    "start at path (default: cwd), other patterns match basenames"),
+        "glob": BuiltinTool("glob", "await glob(pattern, path=None, *, scope='normal', limit=1000) -> files, newest first; patterns with / "
+                                    "start at path (default: cwd), other patterns match basenames; scope='all' includes ignored files"),
         "grep": BuiltinTool("grep", "await grep(pattern, path=None, *, include=None, scope='normal', case_sensitive=True, "
                                     "fixed_strings=False, limit=250) -> matches and search completeness; include filters eligible "
                                     "files by basename or, with /, relative to the search directory; .paths lists files "

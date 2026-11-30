@@ -10,6 +10,7 @@ from python_repl_core.output_budget import bound_text
 
 
 SUMMARY_BYTES = 4 * 1024
+OVERFLOW_TEXT_BYTES = 5600
 
 
 def _join(parts: list[str], *, blank_line: bool = False) -> str:
@@ -206,17 +207,17 @@ def render_run_code(receipt: dict[str, Any]) -> str:
         skipped = receipt["snapshot_skipped_count"]
         names = receipt.get("snapshot_skipped_names", [])
         notice = f"Variables skipped in snapshot: {skipped}"
-        parts.append(f"{notice} ({', '.join(names)})" if names else notice)
+        if names:
+            notice += f" ({', '.join(names)})"
+        if manifest := receipt.get("snapshot_manifest"):
+            notice += f" · Snapshot manifest: {manifest}"
+        parts.append(notice)
         example = receipt.get("snapshot_skipped_example")
         if example:
             parts.append(f"Skipped: {example['name']} ({example['reason']})")
             if example["reason"].startswith("NameError: "):
-                parts.append("To keep this value, define or import the missing name in this kernel. "
-                             "If its import is under TYPE_CHECKING, run that import in a cell. "
-                             "Before restarting the kernel or service, use kernel_state(action='snapshot') "
-                             "to check that the variable was saved.")
-        if manifest := receipt.get("snapshot_manifest"):
-            parts.append(f"Snapshot manifest: {manifest}")
+                parts.append("Define/import the missing name. If its import is under TYPE_CHECKING, run it in a cell. "
+                             "Before restarting the kernel or service, check kernel_state(action='snapshot').")
 
     stdout = receipt.get("stdout")
     stderr = receipt.get("stderr")

@@ -169,15 +169,27 @@ def _routes(data_dir: Path) -> Iterator[sqlite3.Connection]:
     try:
         with closing(sqlite3.connect(root / "conversation.sqlite3", timeout=4)) as db, db:
             db.row_factory = sqlite3.Row
-            db.execute("BEGIN IMMEDIATE")
-            db.execute("""CREATE TABLE IF NOT EXISTS calls (
-                token TEXT PRIMARY KEY, signature TEXT NOT NULL, conversation TEXT NOT NULL,
-                call_id TEXT NOT NULL, kernel TEXT NOT NULL, requested_cwd TEXT, work_dir TEXT,
-                plain INTEGER NOT NULL, ambiguous_id INTEGER NOT NULL, claimed INTEGER NOT NULL DEFAULT 0)""")
-            db.execute("CREATE INDEX IF NOT EXISTS call_signature ON calls(signature)")
-            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS plain_call ON calls(signature) WHERE plain = 1")
-            db.execute("CREATE INDEX IF NOT EXISTS conversation_calls ON calls(conversation, call_id)")
-            db.execute("CREATE TABLE IF NOT EXISTS retired (signature TEXT PRIMARY KEY)")
+            db.execute("PRAGMA busy_timeout = 4000")
+            if db.execute("PRAGMA user_version").fetchone()[0] < 1:
+                try:
+                    db.execute("PRAGMA journal_mode=WAL")
+                except sqlite3.OperationalError:
+                    pass
+                db.execute("PRAGMA synchronous=NORMAL")
+                db.execute("BEGIN IMMEDIATE")
+                if db.execute("PRAGMA user_version").fetchone()[0] < 1:
+                    db.execute("""CREATE TABLE IF NOT EXISTS calls (
+                        token TEXT PRIMARY KEY, signature TEXT NOT NULL, conversation TEXT NOT NULL,
+                        call_id TEXT NOT NULL, kernel TEXT NOT NULL, requested_cwd TEXT, work_dir TEXT,
+                        plain INTEGER NOT NULL, ambiguous_id INTEGER NOT NULL, claimed INTEGER NOT NULL DEFAULT 0)""")
+                    db.execute("CREATE INDEX IF NOT EXISTS call_signature ON calls(signature)")
+                    db.execute("CREATE UNIQUE INDEX IF NOT EXISTS plain_call ON calls(signature) WHERE plain = 1")
+                    db.execute("CREATE INDEX IF NOT EXISTS conversation_calls ON calls(conversation, call_id)")
+                    db.execute("CREATE TABLE IF NOT EXISTS retired (signature TEXT PRIMARY KEY)")
+                    db.execute("PRAGMA user_version = 1")
+            else:
+                db.execute("PRAGMA synchronous=NORMAL")
+                db.execute("BEGIN IMMEDIATE")
             yield db
     except sqlite3.Error as exc:
         raise SessionRoutingError("The Python REPL could not access its conversation routes. Retry this call.") from exc

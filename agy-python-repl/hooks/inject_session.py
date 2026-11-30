@@ -7,19 +7,39 @@ import json
 import sys
 from pathlib import Path
 
-sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+_SERVERS = ("agy-python-repl_conversation", "agy-python-repl_agy-python-repl")
+_SCOPED_TOOLS = ("run_code", "kernel_state")
+_DIRECT_NAMES = frozenset(f"mcp_{s}_{t}" for s in _SERVERS for t in _SCOPED_TOOLS)
 
-from agy_python_repl.session_routing import (  # noqa: E402
-    SessionRoutingError, data_dir_from_env, discard_conversation_calls, extract_repl_call,
-    finish_call, register_call, require_conversation_id, resolve_workspace,
-)
+
+def _might_be_repl_call(payload: dict) -> bool:
+    call = payload.get("toolCall")
+    if not isinstance(call, dict):
+        return False
+    name = call.get("name")
+    if name in _DIRECT_NAMES:
+        return True
+    if name == "call_mcp_tool":
+        args = call.get("args")
+        return isinstance(args, dict) and args.get("ServerName") in _SERVERS and args.get("ToolName") in _SCOPED_TOOLS
+    return False
 
 
 def handle(payload: dict, event: str) -> dict:
+    if event == "--sweep-conversation" and payload.get("fullyIdle") is not True:
+        return {}
+    if event != "--sweep-conversation" and not _might_be_repl_call(payload):
+        return {"decision": "allow"} if not event else {}
+
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    from agy_python_repl.session_routing import (
+        data_dir_from_env, discard_conversation_calls, extract_repl_call,
+        finish_call, register_call, require_conversation_id, resolve_workspace,
+    )
+
     if event == "--sweep-conversation":
-        if payload.get("fullyIdle") is True:
-            discard_conversation_calls(data_dir_from_env(), require_conversation_id(payload.get("conversationId")))
+        discard_conversation_calls(data_dir_from_env(), require_conversation_id(payload.get("conversationId")))
         return {}
     extracted = extract_repl_call(payload)
     if extracted is None:
@@ -45,10 +65,13 @@ def main() -> None:
         if not isinstance(payload, dict):
             raise ValueError("Missing tool invocation")
         result = handle(payload, event)
-    except SessionRoutingError as exc:
-        result = {} if event else {"decision": "deny", "reason": str(exc)}
-    except (OSError, ValueError, TypeError, OverflowError, KeyError):
-        result = {} if event else {"decision": "deny", "reason": "Check the Python REPL arguments and plugin data directory, then retry."}
+    except Exception as exc:
+        if type(exc).__name__ == "SessionRoutingError":
+            result = {} if event else {"decision": "deny", "reason": str(exc)}
+        elif isinstance(exc, (OSError, ValueError, TypeError, OverflowError, KeyError)):
+            result = {} if event else {"decision": "deny", "reason": "Check the Python REPL arguments and plugin data directory, then retry."}
+        else:
+            raise
     print(json.dumps(result))
 
 

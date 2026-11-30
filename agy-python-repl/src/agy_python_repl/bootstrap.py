@@ -4,32 +4,47 @@ from __future__ import annotations
 
 import ast
 import asyncio
+from collections import Counter, OrderedDict, defaultdict, deque
+from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal
 import inspect
 import json
 import os
+import re
 import sys
 import types
-from pathlib import Path
+from pathlib import Path, PosixPath, PurePosixPath, PureWindowsPath, WindowsPath
 from typing import Any
+from uuid import UUID
 
 from python_repl_core import prelude, recovery_copies
 # Saved AGY objects can still refer to these original module names.
 from python_repl_core.recovery_copies import ReadCopyResult as _ReadCopyResult, SaveCopyResult as _SaveCopyResult
 from python_repl_core.introspect import (
-    DISPLAY_BUDGET_CHARS,
     SAFE_SCALAR_EXACT as _SAFE_SCALAR_EXACT,
     SAFE_SIZED_EXACT as _SAFE_SIZED_EXACT,
+    _RE_PATTERN_TYPE,
+    _SAFE_MAP_EXACT,
+    _SAFE_PATH_EXACT,
+    _SAFE_STDLIB_EXACT,
     format_signature as _format_signature,
     measure_size as _measure_size,
     safe_type_name as _safe_type_name,
 )
 from python_repl_core.preview import preview as _preview
 from python_repl_core.skill_dependencies import prepare_skill_dependencies
+from python_repl_core.skill_listing import SkillDoc as _SkillDoc
 from python_repl_core.skills_runtime import _SkillsNamespace, install_skills_import_guard
 
 from agy_python_repl.builtin_tools import (
     BUILTIN_TOOL_NAMES, _NestedList, _RESULT_DICT_TYPES, _ReadLineList, _SEARCH_DICT_TYPES,
     _SearchList, _ToolResult, create_builtin_tools, require_complete_stream,
+)
+from agy_python_repl.inspect_tools import (
+    INSPECT_RESULT_DICT_TYPES,
+    outline as _outline_impl,
+    profile as _profile_impl,
+    read_many as _read_many_impl,
 )
 
 SKILL_RETRY_MIME = "application/vnd.agy-python-repl.skill-retry+json"
@@ -40,6 +55,7 @@ _ORIGINAL_BINDINGS: dict[str, Any] = {}
 
 _DEFAULT_PREVIEW_CHARS = 4000
 _DEFAULT_PREVIEW_MAX_BYTES = 8 * 1024 - 512
+_AGY_DISPLAY_BUDGET_CHARS = 7_500
 
 
 def _reused_path(code: str, namespace: dict[str, Any], reported: set[str]) -> str | None:
@@ -160,9 +176,15 @@ def _bound_preview_bytes(raw: dict[str, Any], *, max_bytes: int = _DEFAULT_PREVI
 
 
 class _HelperList(list[dict[str, str]]):
+    def __await__(self):
+        async def _identity() -> _HelperList:
+            return self
+
+        return _identity().__await__()
+
     def __repr__(self) -> str:
         if not self:
-            return "User helper list (0) — use await repl.helpers('_') for _private helpers or define functions with def."
+            return "User helper list (0) — use repl.helpers('_') for _private helpers or define functions with def."
         lines = [f"User helper list ({len(self)})"]
         for item in self[:20]:
             line = item["signature"]
@@ -170,7 +192,7 @@ class _HelperList(list[dict[str, str]]):
                 line += f"  {item['doc']}"
             lines.append(line if len(line) <= 240 else line[:239] + "…")
         if len(self) > 20:
-            lines.append(f"{len(self) - 20} more. Filter with await repl.helpers('name') (prefix '_' for private).")
+            lines.append(f"{len(self) - 20} more. Filter with repl.helpers('name') (prefix '_' for private).")
         return "\n".join(lines)
 
 
@@ -181,6 +203,12 @@ class _VarList(list[str]):
     _MAX_ITEMS = 20
     _MAX_NAME_CHARS = 80
     _MAX_DISPLAY_BYTES = 1536
+
+    def __await__(self):
+        async def _identity() -> _VarList:
+            return self
+
+        return _identity().__await__()
 
     def __repr__(self) -> str:
         total = list.__len__(self)
@@ -216,9 +244,84 @@ class _VarList(list[str]):
         return f"[{', '.join(shown)}, … ({'; '.join(notes)})]"
 
 
+class _SizeStr(str):
+    """Size summary string supporting both sync return and `await repl.size(x)`."""
+
+    __slots__ = ()
+
+    def __await__(self):
+        async def _identity() -> _SizeStr:
+            return self
+
+        return _identity().__await__()
+
+
+class _SizeDict(dict):
+    """Size details dict supporting both sync return and `await repl.size(x, details=True)`."""
+
+    __slots__ = ()
+
+    def __await__(self):
+        async def _identity() -> _SizeDict:
+            return self
+
+        return _identity().__await__()
+
+
 _LIST_TYPES: tuple[type[list], ...] = (_ReadLineList, _NestedList, _VarList, _HelperList)
-_TOOL_DICT_TYPES: tuple[type[dict], ...] = (*_RESULT_DICT_TYPES, _PreviewResult)
-_PREVIEW_DICT_TYPES: tuple[type[dict], ...] = (*_TOOL_DICT_TYPES, _ReadCopyResult, _SaveCopyResult)
+_TOOL_DICT_TYPES: tuple[type[dict], ...] = (*_RESULT_DICT_TYPES, *INSPECT_RESULT_DICT_TYPES, _PreviewResult)
+_PREVIEW_DICT_TYPES: tuple[type[dict], ...] = (*_TOOL_DICT_TYPES, _ReadCopyResult, _SaveCopyResult, _SizeDict, _SkillDoc)
+
+
+class _HelpText(str):
+    """Help string supporting both sync display and `await repl.help(...)`."""
+
+    __slots__ = ()
+
+    def __await__(self):
+        async def _identity() -> _HelpText:
+            return self
+
+        return _identity().__await__()
+
+
+_HELP_TOPICS: dict[str, str] = {
+    "tools": (
+        "Prebound async tools:\n"
+        "  await read(path, offset=1, limit=2000) -> .lines, .text, .totalLines\n"
+        "  await write(path, content) -> .path, .operation, .bytes, .lines\n"
+        "  await edit(path, old, new, replace_all=False) or edits=[...] -> .diff, .results\n"
+        "  await bash(cmd, description=None, *, workdir=None, timeoutMs=None, env=None) -> .exitCode, .stdout.text, .stderr.text\n"
+        "  await glob(pattern, path=None, *, scope='normal', limit=1000) -> .paths, .iter_paths()\n"
+        "  await grep(pattern, path=None, *, include=None, scope='normal', limit=250) -> .matches, .paths"
+    ),
+    "inspect": (
+        "Inspection & high-density primitives:\n"
+        "  repl.vars(query='') / repl.helpers(query='') / repl.preview(v) / repl.size(v, details=False)\n"
+        "  await repl.outline(target, include_private=False, max_files=100) -> AST/symbol/heading/key outline\n"
+        "  await repl.read_many(paths, offset=1, limit=200, concurrency=16) -> concurrent multi-file read\n"
+        "  repl.profile(value, max_cols=30, top_k=5) -> schema, nulls, min/median/max, top values"
+    ),
+    "recovery": (
+        "Snapshot & recovery:\n"
+        "  kernel_state actions: list, vars, history, snapshot, restore, restart, reset\n"
+        "  Partial restore protects the prior snapshot; pass live names to await repl.save_copy('x', 'y'),\n"
+        "  then await repl.list_copies() and await repl.read_copy(copy_id) (cp.value('x')).\n"
+        "  Restore shadowed built-ins with await repl.restore_binding('name')."
+    ),
+    "skills": (
+        "Python skills:\n"
+        "  await skills.list() -> discovered skills and status\n"
+        "  await skills.describe('name') -> skill documentation\n"
+        "  await skills.ensure('name') / await skills.retry('name') -> recheck dependencies and bind\n"
+        "  If ensure reports restart_required, call kernel_state(action='restart')."
+    ),
+    "install": (
+        "Packages & bash verification:\n"
+        "  await repl.install('pkg1', 'pkg2') -> install into plugin venv (restart kernel if stale=True)\n"
+        "  await repl.require_complete(bash_res, stream='stdout', check_exit=True) -> verified complete stream"
+    ),
+}
 
 
 def _launcher_environment() -> tuple[Path | None, str | None]:
@@ -243,9 +346,8 @@ def _restart_step(kernel: str | None = None) -> dict[str, Any]:
 class _ReplHelper:
     """Kernel inspection, helper listing, package installation and recovery copies.
 
-    Sync (no await): vars.
-    Sync or await: preview.
-    Async (use await): helpers, size, require_complete, install, restore_binding,
+    Sync or await: vars, preview, helpers, size, help, profile.
+    Async (use await): read_many, outline, require_complete, install, restore_binding,
     save_copy, list_copies, read_copy.
     """
 
@@ -255,8 +357,8 @@ class _ReplHelper:
 
     def __repr__(self) -> str:
         return (
-            "<repl: sync vars(query=''); sync/await preview(value); "
-            "await helpers(query='') size(value, details=False) require_complete(receipt) "
+            "<repl: sync/await vars(query='') preview(value) helpers(query='') size(value, details=False) "
+            "help(topic='') profile(value); await read_many(paths) outline(target) require_complete(receipt) "
             "install(*specs) restore_binding(name) save_copy(*variable_names) list_copies() read_copy(copy_id)>"
         )
 
@@ -289,8 +391,8 @@ class _ReplHelper:
         """Return verified complete output for a bash receipt stream, reading verified spill captures when truncated."""
         return await require_complete_stream(receipt, stream, check_exit=check_exit)
 
-    async def helpers(self, query: str = "") -> list[dict[str, str]]:
-        """Async (await): list user functions and classes in __main__ by name. Start query with '_' to include private helpers."""
+    def helpers(self, query: str = "") -> list[dict[str, str]]:
+        """Sync or await: list user functions and classes in __main__ by name. Start query with '_' to include private helpers."""
         ns = sys.modules["__main__"].__dict__
         items = _HelperList()
         needle = query.lower()
@@ -309,43 +411,65 @@ class _ReplHelper:
             items.append({"name": name, "signature": signature, "doc": doc})
         return items
 
-    async def size(
+    def size(
         self,
         value: Any,
         *,
-        budget: int = DISPLAY_BUDGET_CHARS,
+        budget: int = _AGY_DISPLAY_BUDGET_CHARS,
         details: bool = False,
     ) -> str | dict[str, Any]:
-        """Async (await): describe type and container length in O(1) without running hooks.
+        """Sync or await: describe type and container length in O(1) without running hooks.
 
         Pass `details=True` for bounded display character count and budget status
         (`type`, `length`, `chars`, `over_budget`, `budget`, `status`, `advice`).
         """
         if details:
-            return _measure_size(
+            return _SizeDict(_measure_size(
                 value,
                 budget,
                 list_view=(_SearchList, _SearchList._incomplete),
                 list_types=_LIST_TYPES,
                 dict_types=_TOOL_DICT_TYPES,
-            )
+            ))
         cls = type(value)
         type_name = _safe_type_name(value)
         if cls is _SearchList:
             suffix = " (retained items, incomplete search)" if value._incomplete is True else ""
-            return f"{type_name}, len={list.__len__(value)}{suffix}"
+            return _SizeStr(f"{type_name}, len={list.__len__(value)}{suffix}")
         if any(cls is candidate for candidate in _LIST_TYPES):
-            return f"{type_name}, len={list.__len__(value)}"
+            return _SizeStr(f"{type_name}, len={list.__len__(value)}")
         if any(cls is candidate for candidate in _PREVIEW_DICT_TYPES):
-            return f"{type_name}, len={dict.__len__(value)}"
+            return _SizeStr(f"{type_name}, len={dict.__len__(value)}")
+        if any(cls is candidate for candidate in _SAFE_MAP_EXACT):
+            return _SizeStr(f"{type_name}, len={dict.__len__(value)}")
+        if cls is deque:
+            return _SizeStr(f"{type_name}, len={deque.__len__(value)}")
         if any(cls is candidate for candidate in _SAFE_SIZED_EXACT):
-            return f"{type_name}, len={len(value)}"
+            return _SizeStr(f"{type_name}, len={len(value)}")
         if any(cls is candidate for candidate in _SAFE_SCALAR_EXACT):
             if cls is int and value.bit_length() > 4096:
-                return f"{type_name} (size unknown)"
+                return _SizeStr(f"{type_name} (size unknown)")
             rendered = repr(value)
-            return f"{type_name}={rendered}" if len(rendered) <= 80 else f"{type_name} ({len(rendered)} chars)"
-        return type_name
+            return _SizeStr(f"{type_name}={rendered}" if len(rendered) <= 80 else f"{type_name} ({len(rendered)} chars)")
+        if any(cls is candidate for candidate in _SAFE_PATH_EXACT):
+            rendered = cls.__repr__(value)
+            return _SizeStr(rendered if len(rendered) <= 80 else f"{type_name} ({len(cls.__str__(value))} chars)")
+        if any(cls is candidate for candidate in _SAFE_STDLIB_EXACT):
+            rendered = cls.__repr__(value)
+            return _SizeStr(rendered if len(rendered) <= 80 else f"{type_name} ({len(rendered)} chars)")
+        if cls is _RE_PATTERN_TYPE:
+            rendered = cls.__repr__(value)
+            return _SizeStr(rendered if len(rendered) <= 80 else f"{type_name} ({len(value.pattern)} chars)")
+        np_mod = sys.modules.get("numpy")
+        if np_mod is not None and cls is getattr(np_mod, "ndarray", None):
+            return _SizeStr(f"ndarray, shape={cls.shape.__get__(value)}, dtype={cls.dtype.__get__(value)}")
+        pd_mod = sys.modules.get("pandas")
+        if pd_mod is not None:
+            if cls is getattr(pd_mod, "DataFrame", None):
+                return _SizeStr(f"DataFrame, shape={value.shape}")
+            if cls is getattr(pd_mod, "Series", None):
+                return _SizeStr(f"Series, len={len(value)}, dtype={value.dtype}")
+        return _SizeStr(type_name)
 
     async def restore_binding(self, name: str) -> dict[str, Any]:
         """Restore a shadowed built-in helper or capability namespace."""
@@ -367,10 +491,53 @@ class _ReplHelper:
         return result
 
     def vars(self, query: str = "") -> list[str]:
-        """Synchronous (no await): find user-defined names containing query without displaying values."""
+        """Synchronous (no await): find user-defined names containing query without displaying values (await also works)."""
         from rlm import repl as prime
 
         return _VarList(name for name in prime._list_names(vars(sys.modules["__main__"])) if query in name)
+
+    async def read_many(
+        self,
+        paths: Any,
+        *,
+        offset: int = 1,
+        limit: int = 200,
+        concurrency: int = 16,
+    ) -> dict[str, Any]:
+        """Async (await): read multiple files concurrently from paths or a glob/grep result."""
+        return await _read_many_impl(paths, offset=offset, limit=limit, concurrency=concurrency)
+
+    async def outline(
+        self,
+        target: Any,
+        *,
+        include_private: bool = False,
+        max_files: int = 100,
+    ) -> dict[str, Any]:
+        """Async (await): extract compact AST/symbol/heading/key outlines for a file, directory, or glob/grep result."""
+        return await _outline_impl(target, include_private=include_private, max_files=max_files)
+
+    def profile(
+        self,
+        value: Any,
+        *,
+        max_cols: int = 30,
+        top_k: int = 5,
+    ) -> dict[str, Any]:
+        """Sync or await: summarize schema, nulls, types, numeric range, and top values."""
+        return _profile_impl(value, max_cols=max_cols, top_k=top_k)
+
+    def help(self, topic: str = "") -> _HelpText:
+        """Sync or await: show concise usage notes for topics ('tools', 'inspect', 'recovery', 'skills', 'install')."""
+        key = topic.strip().lower()
+        if not key:
+            return _HelpText(
+                "repl.help(topic) topics: tools, inspect, recovery, skills, install.\n"
+                + "\n\n".join(_HELP_TOPICS[name] for name in ("tools", "inspect"))
+            )
+        if key not in _HELP_TOPICS:
+            raise KeyError(f"Unknown help topic {topic!r}; choose from {', '.join(_HELP_TOPICS)}")
+        return _HelpText(_HELP_TOPICS[key])
 
 
 def _report_skill_retry(name: str, error: str | None) -> None:

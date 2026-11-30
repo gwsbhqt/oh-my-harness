@@ -11,7 +11,7 @@ import re
 import sys
 import tempfile
 import time
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, suppress
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -21,10 +21,12 @@ from python_repl_core.kernel_client import CellResult, KernelClient, KernelProto
 from python_repl_core.output_budget import bound_text
 from python_repl_core.skill_dependencies import PREPARE_TIMEOUT_SECONDS
 from python_repl_core.skill_discovery import SkillEntry, discover_python_skills
-from python_repl_core.snapshot_store import SnapshotPair, read_manifest, reset_snapshot, try_publish_prepared_snapshot
+from python_repl_core.snapshot_store import (
+    SnapshotPair, compact_snapshot, read_manifest, reset_snapshot, resolve_snapshot, try_publish_prepared_snapshot,
+)
 
 from .bootstrap import REUSE_HINT_MIME, SKILL_RETRY_MIME, SNAPSHOT_BUILTINS
-from .display import SUMMARY_BYTES, render_run_code, summarize_restored_names
+from .display import OVERFLOW_TEXT_BYTES, SUMMARY_BYTES, render_run_code, summarize_restored_names
 from .snapshot_paths import NAMED_DIR, flat_names, has_snapshot, kernel_identity, named_storage, snapshot_paths
 
 
@@ -42,6 +44,7 @@ def _name_warning(name: str, storage: Path) -> dict[str, str]:
 
 _CONTROL_TIMEOUT_SECONDS = 30.0
 _BOOTSTRAP_REPORT_MIME = "application/vnd.agy-python-repl.bootstrap+json"
+_IDLE_BLOCKERS_MIME = "application/vnd.agy-python-repl.idle-blockers+json"
 _BUILTIN_SKILLS_DIR = Path(__file__).resolve().parents[2] / "skills"
 _SNAPSHOT_PROTECTION_MESSAGE = (
     "Saving is paused because the previous snapshot could not be fully restored. "
@@ -56,18 +59,21 @@ _HISTORY_CAPACITY = 100
 _OVERVIEW_HISTORY_LIMIT = 20
 
 
-def _json_text(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, indent=2)
+def _json_text(value: Any, *, indent: int | None = None) -> str:
+    if indent is None:
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    return json.dumps(value, ensure_ascii=False, indent=indent)
 
 
 def _json_bytes(value: Any) -> int:
     return len(_json_text(value).encode("utf-8", errors="replace"))
 
 
-def _fits_output(receipt: dict[str, Any], budget: int) -> bool:
+def _fits_output(receipt: dict[str, Any], text_budget: int, json_budget: int | None = None) -> bool:
+    j_budget = text_budget if json_budget is None else json_budget
     return (
-        _json_bytes(receipt) <= budget
-        and len(render_run_code(receipt).encode("utf-8", errors="replace")) <= budget
+        _json_bytes(receipt) <= j_budget
+        and len(render_run_code(receipt).encode("utf-8", errors="replace")) <= text_budget
     )
 
 
@@ -97,17 +103,19 @@ def _output_receipt(
     limits = {"stdout": max_chars, "stderr": max(4000, max_chars // 2), "result": max_chars}
     raw = metadata | channels
     large_output = sum(map(len, channels.values())) > _HOST_TEXT_BYTES
-    over_budget = large_output or not _fits_output(raw, _HOST_TEXT_BYTES)
+    large_metadata = _json_bytes(metadata) > SUMMARY_BYTES
+    over_budget = large_output or large_metadata or not _fits_output(raw, _HOST_TEXT_BYTES)
     if over_budget and (summary := _summarize_clean_restore(metadata.get("restored"))) is not None:
         metadata = {**metadata, "restored": summary}
         raw = metadata | channels
-        over_budget = large_output or not _fits_output(raw, _HOST_TEXT_BYTES)
+        large_metadata = _json_bytes(metadata) > SUMMARY_BYTES
+        over_budget = large_output or large_metadata or not _fits_output(raw, _HOST_TEXT_BYTES)
     if not over_budget and not any(0 < limits[name] < len(text) for name, text in channels.items()):
         return raw
 
-    captures: list[tuple[str, str, str]] = []
+    captures: dict[str, tuple[str, str]] = {}
     if _json_bytes(metadata) > SUMMARY_BYTES // 2:
-        captures.append(("details", "json", _json_text(metadata)))
+        captures["details"] = ("json", _json_text(metadata, indent=2))
         metadata = metadata.copy()
         for key, value in metadata.items():
             if key in {"snapshot_skipped_example", "snapshot_manifest"}:
@@ -127,30 +135,41 @@ def _output_receipt(
 
     saved: dict[str, str] = {}
     errors: dict[str, str] = {}
-    cap = SUMMARY_BYTES
-    while True:
-        previews = {}
+
+    def _capture_path(name: str, extension: str) -> Path:
+        return directory / f"{res.cell_id}_{name}.{extension}"
+
+    def _spill(name: str, extension: str, text: str) -> None:
+        if name in saved or name in errors:
+            return
+        path = _capture_path(name, extension)
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            errors[name] = bound_text(str(exc), max_chars=320).text
+        else:
+            saved[name] = str(path)
+
+    for name, (extension, text) in captures.items():
+        _spill(name, extension, text)
+
+    def _build_receipt(cap_val: int, *, simulate: bool) -> tuple[dict[str, Any], list[tuple[str, str]]]:
+        previews: dict[str, str] = {}
+        needed_spills: list[tuple[str, str]] = []
+        sim_files: list[str] = list(saved.values())
         for name, text in channels.items():
-            limit = min(cap, limits[name]) if limits[name] > 0 else cap
+            limit = min(cap_val, limits[name]) if limits[name] > 0 else cap_val
             preview = bound_text(text, max_chars=limit)
             previews[name] = preview.text
-            if preview.truncated and name not in saved and name not in errors:
-                captures.append((name, "txt", text))
-
-        for name, extension, text in captures:
-            path = directory / f"{res.cell_id}_{name}.{extension}"
-            try:
-                directory.mkdir(parents=True, exist_ok=True)
-                path.write_text(text, encoding="utf-8")
-            except (OSError, UnicodeError) as exc:
-                errors[name] = bound_text(str(exc), max_chars=320).text
-            else:
-                saved[name] = str(path)
-        captures.clear()
+            if preview.truncated:
+                needed_spills.append((name, text))
+                if simulate and name not in saved and name not in errors:
+                    sim_files.append(str(_capture_path(name, "txt")))
 
         header: dict[str, Any] = {}
-        if saved:
-            files = list(saved.values())
+        files = sim_files if simulate else list(saved.values())
+        if files:
             if _json_bytes(files) <= SUMMARY_BYTES - 1024:
                 header["overflow_files"] = files
             else:
@@ -160,13 +179,40 @@ def _output_receipt(
         header.update(metadata)
         header["truncated"] = True
         if metadata.get("details_truncated"):
-            header["output_truncated"] = any(name in saved or name in errors for name in channels)
-        if "result" in saved:
+            header["output_truncated"] = bool(needed_spills)
+        if any(name == "result" for name, _ in needed_spills) and (simulate or "result" in saved):
             header["output_note"] = "The captured result contains the kernel's display text, which may itself be truncated."
-        receipt = header | previews
-        if _fits_output(receipt, SUMMARY_BYTES) or cap == 1:
+        return header | previews, needed_spills
+
+    def _fits_overflow(candidate: dict[str, Any]) -> bool:
+        return _fits_output(candidate, OVERFLOW_TEXT_BYTES)
+
+    def _find_cap(high: int) -> int:
+        lo, hi = 1, max(1, high)
+        best = 1
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            candidate, _ = _build_receipt(mid, simulate=True)
+            if _fits_overflow(candidate):
+                best = mid
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        return best
+
+    cap = _find_cap(OVERFLOW_TEXT_BYTES)
+    while True:
+        receipt, needed_spills = _build_receipt(cap, simulate=False)
+        newly_spilled = False
+        for name, text in needed_spills:
+            if name not in saved and name not in errors:
+                _spill(name, "txt", text)
+                newly_spilled = True
+        if newly_spilled:
+            receipt, needed_spills = _build_receipt(cap, simulate=False)
+        if _fits_overflow(receipt) or cap <= 1:
             return receipt
-        cap //= 2
+        cap = _find_cap(cap - 1)
 
 
 async def _control_cell(client: KernelClient, code: str, operation: str, *, timeout_s: float | None = None) -> CellResult:
@@ -179,9 +225,12 @@ async def _control_cell(client: KernelClient, code: str, operation: str, *, time
     return result
 
 
+def _display_value(result: CellResult, mime: str) -> Any:
+    return next((frame[mime] for frame in reversed(result.displays) if mime in frame), None)
+
+
 def _bootstrap_value(result: CellResult) -> Any:
-    return next((frame[_BOOTSTRAP_REPORT_MIME] for frame in reversed(result.displays)
-                 if _BOOTSTRAP_REPORT_MIME in frame), None)
+    return _display_value(result, _BOOTSTRAP_REPORT_MIME)
 
 
 async def _user_names(client: KernelClient) -> list[str]:
@@ -262,6 +311,10 @@ class ManagedKernel:
     snapshot_protected: bool = False
     last_skipped_digest: bytes | None = None
     reported_skip_reasons: set[str] = field(default_factory=set)
+    last_snapshot_bytes: int = 0
+    last_snapshot_ms: float = 0.0
+    snapshot_dirty: bool = False
+    debounce_task: asyncio.Task[None] | None = None
 
     def auto_save_notice(self, skipped: list[dict[str, str]], manifest: Path) -> dict[str, Any]:
         digest = None
@@ -326,8 +379,16 @@ class KernelManager:
         python_exe: str | None = None,
         skill_roots: list[Path] | None = None,
         project_skill_roots: list[Path] | None = None,
-        max_output_chars: int = 24_000,
+        max_output_chars: int = _HOST_TEXT_BYTES,
         auto_snapshot: bool = True,
+        heavy_snapshot_bytes: int = 2 * 1024 * 1024,
+        heavy_snapshot_ms: float = 50.0,
+        auto_snapshot_debounce_s: float = 5.0,
+        idle_timeout_s: float | None = 1800.0,
+        snapshot_ttl_days: float = 14.0,
+        max_snapshot_disk_bytes: int = 512 * 1024 * 1024,
+        overflow_ttl_days: float = 3.0,
+        max_overflow_disk_bytes: int = 64 * 1024 * 1024,
     ) -> None:
         self.data_dir = (data_dir or _default_data_dir()).absolute()
         self.vendor_dir = vendor_dir or _default_vendor_dir()
@@ -341,11 +402,20 @@ class KernelManager:
         ]
         self.max_output_chars = max_output_chars
         self.auto_snapshot = auto_snapshot
+        self.heavy_snapshot_bytes = heavy_snapshot_bytes
+        self.heavy_snapshot_ms = heavy_snapshot_ms
+        self.auto_snapshot_debounce_s = auto_snapshot_debounce_s
+        self.idle_timeout_s = idle_timeout_s
+        self.snapshot_ttl_days = snapshot_ttl_days
+        self.max_snapshot_disk_bytes = max_snapshot_disk_bytes
+        self.overflow_ttl_days = overflow_ttl_days
+        self.max_overflow_disk_bytes = max_overflow_disk_bytes
 
         self._kernels: dict[str, ManagedKernel] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._history: list[CellHistoryEntry] = []
         self._recorded_kernels: set[str] = set()
+        self._maintenance_task: asyncio.Task[None] | None = None
 
     def _kernel_identity(self, kernel: str) -> tuple[str, Path]:
         name = kernel or "default"
@@ -491,12 +561,18 @@ class KernelManager:
                 raise KernelProtocolError("Kernel bootstrap returned an invalid skill report")
 
             restored = None
+            initial_bytes = 0
             if self.auto_snapshot or restore_from is not None:
                 source = restore_from or SnapshotPair(snapshot, manifest)
                 restored = await client.restore_if_present(source.payload, source.manifest)
                 if restored is not None:
                     restored.update(_name_warning(key, storage))
                     restored.update(await _restored_binding_details(client, restored["restored_names"]))
+                    if restored.get("restored"):
+                        try:
+                            initial_bytes = source.payload.stat().st_size
+                        except OSError:
+                            pass
         except BaseException:
             if replacing is None:
                 await client.shutdown()
@@ -514,6 +590,7 @@ class KernelManager:
             skill_report=report,
             pending_restore_notice=restored,
             snapshot_protected=restored is not None and not restored["restored"],
+            last_snapshot_bytes=initial_bytes,
         )
         client.on_display = managed.apply_skill_retry
         return managed
@@ -558,16 +635,29 @@ class KernelManager:
             if managed.snapshot_protected:
                 out["snapshot_warning"] = _SNAPSHOT_PROTECTION_MESSAGE
             elif self.auto_snapshot and not res.timed_out:
-                snapshot, manifest = snapshot_paths(self.data_dir, storage)
-                try:
-                    saved = await self._save_snapshot(managed, snapshot, manifest)
-                except Exception as exc:
-                    out["snapshot_error"] = f"{type(exc).__name__}: {exc}"
-                else:
-                    if saved.get("status") != "ok":
-                        out["snapshot_error"] = saved.get("reason") or "Kernel could not save the snapshot"
+                self._cancel_debounce(managed)
+                heavy = (
+                    managed.last_snapshot_bytes >= self.heavy_snapshot_bytes
+                    or managed.last_snapshot_ms >= self.heavy_snapshot_ms
+                )
+                if not heavy:
+                    snapshot, manifest = snapshot_paths(self.data_dir, storage)
+                    snap_started = time.monotonic()
+                    try:
+                        saved = await self._save_snapshot(managed, snapshot, manifest)
+                    except Exception as exc:
+                        out["snapshot_error"] = f"{type(exc).__name__}: {exc}"
                     else:
-                        out.update(managed.auto_save_notice(saved.get("skipped", []), manifest))
+                        managed.last_snapshot_ms = (time.monotonic() - snap_started) * 1000.0
+                        if saved.get("status") != "ok":
+                            out["snapshot_error"] = saved.get("reason") or "Kernel could not save the snapshot"
+                        else:
+                            managed.last_snapshot_bytes = int(saved.get("bytes", 0))
+                            managed.snapshot_dirty = False
+                            out.update(managed.auto_save_notice(saved.get("skipped", []), manifest))
+                else:
+                    managed.snapshot_dirty = True
+                    self._schedule_debounce(key, managed)
             if managed.pending_restore_notice is not None:
                 out["restored"] = managed.pending_restore_notice
                 managed.pending_restore_notice = None
@@ -620,6 +710,46 @@ class KernelManager:
                 finally:
                     Path(temp.name).unlink(missing_ok=True)
 
+    @staticmethod
+    def _cancel_debounce(managed: ManagedKernel) -> None:
+        task = managed.debounce_task
+        managed.debounce_task = None
+        if task is not None and not task.done():
+            task.cancel()
+
+    def _schedule_debounce(self, key: str, managed: ManagedKernel) -> None:
+        self._cancel_debounce(managed)
+
+        async def _flush() -> None:
+            try:
+                await asyncio.sleep(self.auto_snapshot_debounce_s)
+                async with self._locks.setdefault(key, asyncio.Lock()):
+                    if (
+                        self._kernels.get(key) is not managed
+                        or not managed.client.alive
+                        or not managed.snapshot_dirty
+                        or managed.snapshot_protected
+                        or not self.auto_snapshot
+                    ):
+                        return
+                    snapshot, manifest = snapshot_paths(self.data_dir, managed.storage)
+                    snap_started = time.monotonic()
+                    try:
+                        saved = await self._save_snapshot(managed, snapshot, manifest)
+                    except Exception:
+                        return
+                    managed.last_snapshot_ms = (time.monotonic() - snap_started) * 1000.0
+                    if saved.get("status") == "ok":
+                        managed.last_snapshot_bytes = int(saved.get("bytes", 0))
+                        managed.snapshot_dirty = False
+            except asyncio.CancelledError:
+                return
+            finally:
+                if managed.debounce_task is asyncio.current_task():
+                    managed.debounce_task = None
+
+        managed.debounce_task = asyncio.create_task(_flush())
+
     async def _save_snapshot(self, managed: ManagedKernel, snapshot: Path, manifest: Path) -> dict[str, Any]:
         self._record_snapshot_name(managed, snapshot)
         return await managed.client.snapshot(snapshot, manifest)
@@ -630,6 +760,7 @@ class KernelManager:
             if original is None or not original.client.alive:
                 return {"kernel": key, "status": "error", "original_kept": False,
                         "error": "This service has no active process for this kernel. Open it in its owning session."}
+            self._cancel_debounce(original)
             refusal = {"kernel": key, "status": "error", "original_kept": True}
             if original.snapshot_protected:
                 return {**refusal, "error": _SNAPSHOT_PROTECTION_MESSAGE}
@@ -753,6 +884,7 @@ class KernelManager:
             if action == "reset":
                 existing = self._kernels.get(key)
                 if existing:
+                    self._cancel_debounce(existing)
                     await existing.client.shutdown()
                     del self._kernels[key]
                     ownership = existing.ownership
@@ -776,12 +908,19 @@ class KernelManager:
 
             snap_path, manifest_path = snapshot_paths(self.data_dir, storage)
             if action == "snapshot":
+                self._cancel_debounce(managed)
                 if managed.snapshot_protected:
                     return {"kernel": key, "status": "error", "error": _SNAPSHOT_PROTECTION_MESSAGE}
+                snap_started = time.monotonic()
                 done = await self._save_snapshot(managed, snap_path, manifest_path)
+                managed.last_snapshot_ms = (time.monotonic() - snap_started) * 1000.0
+                if done.get("status") == "ok":
+                    managed.last_snapshot_bytes = int(done.get("bytes", 0))
+                    managed.snapshot_dirty = False
                 return {"kernel": key, "snapshot_path": str(snap_path), **done}
 
             if action == "restore":
+                self._cancel_debounce(managed)
                 was_protected = managed.snapshot_protected
                 managed.snapshot_protected = True
                 done = await managed.client.restore(snap_path)
@@ -795,6 +934,9 @@ class KernelManager:
                 else:
                     status = "ok"
                     managed.snapshot_protected = False
+                    managed.snapshot_dirty = False
+                    managed.last_snapshot_bytes = 0
+                    managed.last_snapshot_ms = 0.0
                 managed.pending_restore_notice = None
                 manifest = done.pop("snapshot_manifest", {})
                 done.pop("snapshot_skipped", None)
@@ -846,12 +988,267 @@ class KernelManager:
             overview["history_filter_recorded"] = selected in self._recorded_kernels
         return overview
 
+    async def reclaim_idle(self) -> list[str]:
+        """Shut down idle kernels that have no live background tasks, threads, or child processes."""
+        if self.idle_timeout_s is None:
+            return []
+        now = time.time()
+        reclaimed: list[str] = []
+        for key, managed in list(self._kernels.items()):
+            if now - managed.last_used_at < self.idle_timeout_s:
+                continue
+            lock = self._locks.setdefault(key, asyncio.Lock())
+            if lock.locked():
+                continue
+            async with lock:
+                current = self._kernels.get(key)
+                if current is not managed or not managed.client.alive:
+                    continue
+                if time.time() - managed.last_used_at < self.idle_timeout_s:
+                    continue
+                self._cancel_debounce(managed)
+                try:
+                    probe = await _control_cell(
+                        managed.client,
+                        "__import__('rlm.repl', fromlist=['emit']).emit({"
+                        f"{_IDLE_BLOCKERS_MIME!r}: "
+                        "__import__('python_repl_core.idle', fromlist=['blockers']).blockers()"
+                        "})",
+                        "Checking idle kernel blockers",
+                        timeout_s=5.0,
+                    )
+                except Exception:
+                    continue
+                if _display_value(probe, _IDLE_BLOCKERS_MIME) != []:
+                    continue
+                snapshot, manifest = snapshot_paths(self.data_dir, managed.storage)
+                if self.auto_snapshot and not managed.snapshot_protected and (
+                    managed.snapshot_dirty or not has_snapshot(snapshot, manifest)
+                ):
+                    try:
+                        saved = await self._save_snapshot(managed, snapshot, manifest)
+                    except Exception:
+                        continue
+                    if saved.get("status") != "ok":
+                        continue
+                    managed.snapshot_dirty = False
+                await managed.client.shutdown()
+                if self.auto_snapshot:
+                    compact_snapshot(snapshot, manifest)
+                managed.ownership.close()
+                del self._kernels[key]
+                reclaimed.append(key)
+        return reclaimed
+
+    def _try_lock_storage(self, storage: Path) -> BinaryIO | None:
+        lock_path = self.data_dir / "locks" / storage.with_suffix(".lock")
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        handle = lock_path.open("a+b")
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            handle.close()
+            return None
+        except BaseException:
+            handle.close()
+            raise
+        return handle
+
+    @staticmethod
+    def _snapshot_disk_usage(snap_path: Path, man_path: Path) -> tuple[int, float]:
+        total = 0
+        newest = 0.0
+        for p in (snap_path, man_path, snap_path.with_suffix(".name")):
+            try:
+                info = p.lstat()
+            except OSError:
+                continue
+            if not os.path.islink(p):
+                total += info.st_size
+            newest = max(newest, info.st_mtime)
+        store = snap_path.parent / (".snapshot-" + hashlib.sha256(snap_path.name.encode("utf-8")).hexdigest())
+        if store.is_dir():
+            for child in store.rglob("*"):
+                try:
+                    info = child.lstat()
+                except OSError:
+                    continue
+                if not os.path.islink(child) and child.is_file():
+                    total += info.st_size
+                newest = max(newest, info.st_mtime)
+        return total, newest
+
+    @staticmethod
+    def _delete_snapshot_files(storage: Path, snap_path: Path, man_path: Path) -> None:
+        reset_snapshot(snap_path, man_path)
+        if storage.parent != Path("."):
+            snap_path.with_suffix(".name").unlink(missing_ok=True)
+
+    def gc_storage(self) -> dict[str, int]:
+        """Compact and evict expired/excess unlocked snapshots, overflow captures, and stale routing receipts."""
+        now = time.time()
+        snapshots_deleted = 0
+        overflow_deleted = 0
+        routing_deleted = 0
+        active_storages = {k.storage for k in self._kernels.values()}
+
+        snapshots_dir = self.data_dir / "snapshots"
+        candidates: list[Path] = []
+        seen: set[Path] = set()
+        if snapshots_dir.is_dir():
+            for base, prefix in ((snapshots_dir, Path(".")), (snapshots_dir / NAMED_DIR, Path(NAMED_DIR))):
+                if not base.is_dir():
+                    continue
+                for entry in base.iterdir():
+                    name = entry.name
+                    if name.endswith(".dill"):
+                        stem = name.removesuffix(".dill")
+                    elif name.endswith(".manifest.json"):
+                        stem = name.removesuffix(".manifest.json")
+                    else:
+                        continue
+                    storage = stem if prefix == Path(".") else prefix / stem
+                    storage_path = Path(storage)
+                    if storage_path not in seen:
+                        seen.add(storage_path)
+                        candidates.append(storage_path)
+
+        survivors: list[tuple[float, int, Path, Path, Path]] = []
+        ttl_s = max(0.0, self.snapshot_ttl_days) * 86400.0
+        for storage in candidates:
+            if storage in active_storages:
+                continue
+            lock_handle = self._try_lock_storage(storage)
+            if lock_handle is None:
+                continue
+            try:
+                snap_path, man_path = snapshot_paths(self.data_dir, storage)
+                compact_snapshot(snap_path, man_path)
+                size_bytes, mtime = self._snapshot_disk_usage(snap_path, man_path)
+                if size_bytes == 0 and not snap_path.exists() and not man_path.exists():
+                    continue
+                if mtime and (now - mtime) > ttl_s:
+                    self._delete_snapshot_files(storage, snap_path, man_path)
+                    snapshots_deleted += 1
+                else:
+                    survivors.append((mtime, size_bytes, storage, snap_path, man_path))
+            finally:
+                lock_handle.close()
+
+        survivors.sort(key=lambda row: row[0])
+        total_snap_bytes = sum(row[1] for row in survivors)
+        for _mtime, size_bytes, storage, snap_path, man_path in survivors:
+            if total_snap_bytes <= self.max_snapshot_disk_bytes:
+                break
+            if storage in active_storages:
+                continue
+            lock_handle = self._try_lock_storage(storage)
+            if lock_handle is None:
+                continue
+            try:
+                self._delete_snapshot_files(storage, snap_path, man_path)
+                snapshots_deleted += 1
+                total_snap_bytes -= size_bytes
+            finally:
+                lock_handle.close()
+
+        overflow_dir = self.data_dir / "overflow"
+        if overflow_dir.is_dir():
+            ov_ttl = max(0.0, self.overflow_ttl_days) * 86400.0
+            ov_files: list[tuple[float, int, Path]] = []
+            for p in overflow_dir.rglob("*"):
+                if p.is_file() and not p.is_symlink():
+                    try:
+                        info = p.stat()
+                    except OSError:
+                        continue
+                    if (now - info.st_mtime) > ov_ttl:
+                        with suppress(OSError):
+                            p.unlink()
+                            overflow_deleted += 1
+                    else:
+                        ov_files.append((info.st_mtime, info.st_size, p))
+            ov_files.sort(key=lambda row: row[0])
+            total_ov_bytes = sum(row[1] for row in ov_files)
+            for _mt, sz, p in ov_files:
+                if total_ov_bytes <= self.max_overflow_disk_bytes:
+                    break
+                with suppress(OSError):
+                    p.unlink()
+                    overflow_deleted += 1
+                    total_ov_bytes -= sz
+            for d in sorted((p for p in overflow_dir.rglob("*") if p.is_dir()), reverse=True):
+                with suppress(OSError):
+                    d.rmdir()
+
+        stale_routing_s = 30.0 * 86400.0
+        for folder in (self.data_dir / "routing-guidance", self.data_dir / "session-routing" / "workspaces"):
+            if not folder.is_dir():
+                continue
+            for p in folder.iterdir():
+                if p.is_file():
+                    try:
+                        if (now - p.stat().st_mtime) > stale_routing_s:
+                            p.unlink()
+                            routing_deleted += 1
+                    except OSError:
+                        continue
+
+        return {
+            "snapshots_deleted": snapshots_deleted,
+            "overflow_deleted": overflow_deleted,
+            "routing_deleted": routing_deleted,
+        }
+
+    def start_maintenance(self, *, idle_interval_s: float = 60.0, gc_interval_s: float = 3600.0) -> None:
+        if self._maintenance_task is not None and not self._maintenance_task.done():
+            return
+
+        async def _loop() -> None:
+            last_gc = 0.0
+            try:
+                while True:
+                    now = time.monotonic()
+                    if now - last_gc >= gc_interval_s:
+                        with suppress(Exception):
+                            await asyncio.to_thread(self.gc_storage)
+                        last_gc = time.monotonic()
+                    await asyncio.sleep(idle_interval_s)
+                    with suppress(Exception):
+                        await self.reclaim_idle()
+            except asyncio.CancelledError:
+                return
+
+        self._maintenance_task = asyncio.create_task(_loop())
+
     async def shutdown_all(self) -> None:
+        if self._maintenance_task is not None and not self._maintenance_task.done():
+            self._maintenance_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await self._maintenance_task
+            self._maintenance_task = None
         # Include in-flight starts and serialize each close with its final execution/save.
         for key, lock in list(self._locks.items()):
+            managed = self._kernels.get(key)
+            if managed:
+                self._cancel_debounce(managed)
             async with lock:
                 managed = self._kernels.get(key)
                 if managed:
+                    self._cancel_debounce(managed)
+                    if (
+                        self.auto_snapshot
+                        and managed.snapshot_dirty
+                        and not managed.snapshot_protected
+                        and managed.client.alive
+                    ):
+                        snapshot, manifest = snapshot_paths(self.data_dir, managed.storage)
+                        with suppress(Exception):
+                            await self._save_snapshot(managed, snapshot, manifest)
+                            managed.snapshot_dirty = False
                     await managed.client.shutdown()
+                    if self.auto_snapshot:
+                        snapshot, manifest = snapshot_paths(self.data_dir, managed.storage)
+                        compact_snapshot(snapshot, manifest)
                     managed.ownership.close()
                     del self._kernels[key]

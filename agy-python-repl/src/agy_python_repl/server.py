@@ -41,6 +41,7 @@ _conversation_service = False
 async def _lifespan(_app: FastMCP):
     if _conversation_service:
         mark_conversation_service(_manager.data_dir)
+    _manager.start_maintenance()
     try:
         yield
     finally:
@@ -57,17 +58,13 @@ def _reply(receipt: dict[str, Any], text: str) -> CallToolResult:
 @mcp.tool(
     title="Run Python Code",
     description=(
-        "Run Python in this persistent kernel. Reuse saved variables and prebound tools. For counts and "
-        "rankings, compute and display the requested answer in one cell per question. Once visible, "
-        "return that answer to the user. "
-        "For a test or build that needs more than 60 seconds, set `timeout_seconds` on this call."
+        "Run Python in this persistent kernel with prebound tools and saved state. "
+        "Pass `timeout_seconds` when a cell needs more than 60s."
     ),
 )
 async def run_code(
     code: Annotated[str, Field(description=(
-        "Persistent Python. Every print and the final expression are user-visible. Bind working data "
-        "silently. Label the requested fields and ranks in the user's language, including actual ties. Keep candidate "
-        "slices, alternate calculations and confidence checks out of the output unless requested."
+        "Persistent Python with top-level await. Assign working data silently; stdout and a trailing expression display to the user."
     ))],
     timeout_seconds: Annotated[
         float | SkipJsonSchema[None],

@@ -336,6 +336,24 @@ def try_publish_prepared_snapshot(pair: SnapshotPair, prepared: SnapshotPair) ->
     return True
 
 
+def compact_snapshot(payload: Path, manifest: Path) -> bool:
+    """Prune non-current unlocked generations for `payload` without disturbing active readers."""
+    pair = _paths(payload, manifest)
+    store = _store(pair)
+    if not stat.S_ISDIR(_mode(store)):
+        return False
+    try:
+        with _locked_dir(store, fcntl.LOCK_EX | fcntl.LOCK_NB) as fd:
+            if not stat.S_ISDIR(_mode(store)) or not os.path.samestat(os.fstat(fd), store.lstat()):
+                return False
+            current = _selected(store)
+            if current is not None:
+                _collect(store, {current})
+            return True
+    except (BlockingIOError, FileNotFoundError, NotADirectoryError, OSError, SnapshotStoreError):
+        return False
+
+
 def reset_snapshot(payload: Path, manifest: Path) -> None:
     """Forget this snapshot, waiting for its readers; leave sibling archives and explicit copies alone."""
     pair = _paths(payload, manifest)

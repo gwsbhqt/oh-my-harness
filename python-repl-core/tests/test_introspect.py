@@ -180,6 +180,44 @@ class IntrospectTests(unittest.TestCase):
         self.assertEqual(s_view["status"], "unknown")
         self.assertEqual(s_view["budget"], DISPLAY_BUDGET_CHARS)
 
+    def test_stdlib_exact_types_preview_and_size_without_running_subclass_hooks(self) -> None:
+        from collections import Counter, OrderedDict, defaultdict, deque
+        from datetime import timedelta
+        from decimal import Decimal
+        import re
+        from uuid import UUID
+
+        samples = [
+            Path("folder/file.py"),
+            Counter({"a": 2}),
+            defaultdict(int, {"x": 1}),
+            OrderedDict([("k", "v")]),
+            deque([1, 2, 3]),
+            timedelta(seconds=9),
+            Decimal("3.14"),
+            UUID("12345678-1234-5678-1234-567812345678"),
+            re.compile("pat.*"),
+        ]
+        for val in samples:
+            pv = preview(val)
+            sz = measure_size(val)
+            self.assertFalse(pv["unsupported"], (val, pv))
+            self.assertEqual(sz["status"], "exact", (val, sz))
+
+        calls = []
+        def trap(*args, **kwargs):
+            calls.append("hook")
+            raise AssertionError("subclass hook executed")
+
+        for base in (Path, Counter, defaultdict, deque, timedelta, Decimal):
+            sub = type(f"Bad{base.__name__}", (base,), {
+                "__repr__": trap, "__str__": trap, "__len__": trap, "__iter__": trap, "items": trap,
+            })
+            inst = sub("x") if base is Path else sub()
+            self.assertTrue(preview(inst)["unsupported"])
+            self.assertEqual(measure_size(inst)["status"], "unknown")
+        self.assertEqual(calls, [])
+
 
 if __name__ == "__main__":
     unittest.main()

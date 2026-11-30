@@ -191,6 +191,11 @@ class SkillsImportGuardTests(unittest.TestCase):
     def test_known_name_returns_instructions_and_duplicate_keeps_its_own_error(self) -> None:
         result = asyncio.run(self.skills_ns.describe("fixture-reader"))
         self.assertEqual(result["documentation"], "# fixture-reader\n")
+        self.assertIn("── skill fixture-reader", repr(result))
+        self.assertIn("# fixture-reader", repr(result))
+        self.assertEqual(measure_size(result)["length"], len(result))
+        self.assertFalse(preview(result)["unsupported"])
+        self.assertIn("1 loaded (fixture_reader)", repr(self.skills_ns))
 
         first = self.skills_ns._entries["fixture_reader"]
         other = self.root / "another-location" / "fixture-reader"

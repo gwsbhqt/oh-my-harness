@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .skill_dependencies import prepare_skill_dependencies
-from .skill_listing import SkillList
+from .skill_listing import SkillDoc, SkillList
 
 
 _SKILL_LOOKUP_HINT = (
@@ -140,6 +140,16 @@ class _SkillsNamespace:
     def __dir__(self) -> list[str]:
         return sorted((self._loaded.keys() - self._failed.keys()) | {"list", "describe", "ensure", "retry"})
 
+    def __repr__(self) -> str:
+        loaded = sorted(self._loaded)
+        shown = ", ".join(loaded[:8])
+        if len(loaded) > 8:
+            shown += f", +{len(loaded) - 8} more"
+        parts = [f"{len(loaded)} loaded" + (f" ({shown})" if shown else "")]
+        if self._failed:
+            parts.append(f"{len(self._failed)} failed")
+        return f"<skills: {', '.join(parts)}; await skills.list() / skills.describe(name) / skills.ensure(name)>"
+
     async def list(self) -> list[dict[str, Any]]:
         records = list(self._entries.items())
         for name, candidates in self._conflicts.items():
@@ -199,13 +209,13 @@ class _SkillsNamespace:
             doc = document.read_text(encoding="utf-8-sig")
         except (OSError, UnicodeError) as exc:
             raise RuntimeError(f"Cannot read skill instructions at {document}: {exc}") from exc
-        return {
+        return SkillDoc({
             "import_name": entry["import_name"],
             "name": entry["name"],
             "directory": entry["directory"],
             "doc_path": entry["doc_path"],
             "documentation": doc,
-        }
+        })
 
 
 def install_skills_import_guard(ns: dict[str, Any], skills_ns: _SkillsNamespace) -> None:

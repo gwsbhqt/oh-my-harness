@@ -344,11 +344,11 @@ class KernelPreludeTests(unittest.IsolatedAsyncioTestCase):
             cwd=self.workspace,
         )
         self.assertEqual(setup["status"], "ok", setup)
-        self.assertIn("sync vars(query=''); sync/await preview(value); await helpers(query='') size(value, details=False)", setup["result"])
+        self.assertIn("sync/await vars(query='') preview(value) helpers(query='') size(value, details=False)", setup["result"])
         self.assertIn("+18 more; filter with repl.vars('name')", setup["result"])
         self.assertNotIn("item_34", setup["result"])
         self.assertNotIn("XXXX", setup["result"])
-        self.assertIn("await repl.helpers('_')", setup["result"])
+        self.assertIn("repl.helpers('_')", setup["result"])
         self.assertIn("_priv_fn(x)", setup["result"])
         self.assertIn("_VarList, len=38", setup["result"])
         self.assertIn("_HelperList, len=1", setup["result"])
@@ -445,8 +445,8 @@ class KernelPreludeTests(unittest.IsolatedAsyncioTestCase):
             "h_long = (await repl.helpers('long_txt_fn'))[0]['signature']\n"
             "(p_sync == p_async, set(p_async.keys()) == {'text', 'truncated', 'unsupported', 'reasons', 'type', 'budget', 'scope', 'upstream_completeness', 'note'}, "
             "p_gen['unsupported'], p_cjk['truncated'], 'bytes_limit' in p_cjk['reasons'], next(gen), "
-            "calls, type(s_list) is str, s_list, "
-            "s_list_info == {'type': 'list', 'length': 3, 'chars': 9, 'over_budget': False, 'budget': 50000, 'status': 'exact', 'advice': s_list_info['advice']}, "
+            "calls, isinstance(s_list, str), s_list, "
+            "s_list_info == {'type': 'list', 'length': 3, 'chars': 9, 'over_budget': False, 'budget': 7500, 'status': 'exact', 'advice': s_list_info['advice']}, "
             "s_huge, s_huge_info['status'], s_huge_info['length'], s_huge_info['chars'], "
             "s_over, s_over_info['length'], s_over_info['over_budget'], s_over_info['status'], "
             "s_gen, s_hostile, s_wrapped, s_wrapped_info['length'], s_wrapped_info['status'], h_long, next(gen))",
@@ -560,3 +560,51 @@ class KernelPreludeTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(reloaded["status"], "ok", reloaded)
         self.assertEqual(reloaded["result"], "'reloaded-ok'")
+
+    async def test_sync_await_unification_and_stdlib_preview_size_safety(self) -> None:
+        manager = self.new_manager()
+        res = await manager.run_code(
+            "from collections import OrderedDict, deque\n"
+            "from datetime import datetime, timezone\n"
+            "from decimal import Decimal\n"
+            "from uuid import UUID\n"
+            "def fn_demo(x): return x\n"
+            "assert repl.vars('fn') == await repl.vars('fn')\n"
+            "assert repl.helpers('fn') == await repl.helpers('fn')\n"
+            "assert repl.size([1, 2]) == await repl.size([1, 2])\n"
+            "assert repl.size([1, 2], details=True) == await repl.size([1, 2], details=True)\n"
+            "assert repl.help('tools') == await repl.help('tools')\n"
+            "samples = [\n"
+            "    Path('sub/file.txt'),\n"
+            "    Counter({'a': 2, 'b': 1}),\n"
+            "    defaultdict(int, {'k': 3}),\n"
+            "    OrderedDict([('x', 1)]),\n"
+            "    deque([10, 20]),\n"
+            "    timedelta(seconds=5),\n"
+            "    datetime(2026, 1, 2, tzinfo=timezone.utc),\n"
+            "    Decimal('12.34'),\n"
+            "    UUID('12345678-1234-5678-1234-567812345678'),\n"
+            "    re.compile('abc+'),\n"
+            "]\n"
+            "for item in samples:\n"
+            "    pv = repl.preview(item)\n"
+            "    sz = repl.size(item)\n"
+            "    det = repl.size(item, details=True)\n"
+            "    assert not pv['unsupported'], (type(item), pv)\n"
+            "    assert det['status'] == 'exact', (type(item), det)\n"
+            "    assert isinstance(sz, str) and sz\n"
+            "calls = []\n"
+            "def trap(*args, **kwargs): calls.append('hook'); raise AssertionError('hook ran')\n"
+            "for base in (Path, Counter, defaultdict, OrderedDict, deque, timedelta, Decimal):\n"
+            "    sub = type(f'Evil{base.__name__}', (base,), {\n"
+            "        '__repr__': trap, '__str__': trap, '__len__': trap, '__iter__': trap, 'items': trap,\n"
+            "    })\n"
+            "    inst = sub('a') if base is Path else sub()\n"
+            "    assert repl.preview(inst)['unsupported']\n"
+            "    assert repl.size(inst, details=True)['status'] == 'unknown'\n"
+            "assert calls == []\n"
+            "'unified-ok'",
+            cwd=self.workspace,
+        )
+        self.assertEqual(res["status"], "ok", res)
+        self.assertEqual(res["result"], "'unified-ok'")

@@ -291,7 +291,7 @@ class AgyPythonReplTests(unittest.IsolatedAsyncioTestCase):
         msg = fresh["injectSteps"][0]["systemMessage"]["systemMessage"]
         self.assertIn("run_code", msg)
         self.assertIn("call_mcp_tool", msg)
-        self.assertIn("repl.vars('name'), repl.preview(v), await repl.helpers('name'), await repl.size(v)", msg)
+        self.assertIn("repl.vars('name'), repl.preview(v), repl.helpers('name'), repl.size(v)", msg)
         self.assertNotIn("snapshot", msg.lower())
 
         snap_dir = self.tmp_dir / "hook_data" / "snapshots"

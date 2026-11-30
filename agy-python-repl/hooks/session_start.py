@@ -10,25 +10,15 @@ import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-
-from agy_python_repl.session_routing import SERVER_NAME
+SERVER_NAME = "agy-python-repl_conversation"
 
 
 START_GUIDANCE = (
-    f"Start ordinary Python work in mcp_{SERVER_NAME}_run_code, including the first path or package lookup. "
-    f"Use mcp_{SERVER_NAME}_kernel_state for recovery. "
-    f"For deferred tools, call_mcp_tool with ServerName={SERVER_NAME} and the requested ToolName. "
-    "Resolve filesystem paths with the prebound Path in that cell. Reuse its results for follow-up. "
-    "Check live state with repl.vars('name'), repl.preview(v), await repl.helpers('name'), await repl.size(v), or repl. "
-    "For source reviews, follow any required SKILL.md read_file and search only the relevant files. "
-    "For a count or ranking, answer each request with one cell over the complete input or saved records. "
-    "Treat stdout as the reply the user will read verbatim. Work backwards from the requested fields. "
-    "Use one suitable method, keep paths and intermediate rankings in variables, and print only the "
-    "requested positions (including actual ties) with labels in the user's language. Once they are visible, reply. "
-    "Use another cell for an error, a missing result, changed data or a requested cross-check. "
-    "For tests check exitCode and show ok or the failing cases and errors."
+    f"Start Python, path, and package work in mcp_{SERVER_NAME}_run_code (first path or package lookup included); "
+    f"use mcp_{SERVER_NAME}_kernel_state for recovery, or call_mcp_tool(ServerName={SERVER_NAME}, ToolName=...). "
+    "Reuse saved variables for follow-up. Check state with repl.vars('name'), repl.preview(v), repl.helpers('name'), "
+    "repl.size(v), or repl.help(). For source reviews, follow any required SKILL.md read_file."
 )
 
 
@@ -82,6 +72,33 @@ def _snapshot_hint(data: Path, conversation: str) -> str:
     return msg
 
 
+def _fast_workspace(payload: dict) -> str | None:
+    paths = payload.get("workspacePaths")
+    if isinstance(paths, list) and paths and isinstance(paths[0], str) and paths[0]:
+        return paths[0]
+    cwd = payload.get("cwd")
+    return cwd if isinstance(cwd, str) and cwd else None
+
+
+def _guidance_key(conversation: str) -> str:
+    return hashlib.sha256((conversation + "\0" + START_GUIDANCE).encode()).hexdigest()
+
+
+def _pre_invocation_noop(data: Path, conversation: str, work_dir: str | None) -> bool:
+    try:
+        if not (data / "routing-guidance" / _guidance_key(conversation)).is_file():
+            return False
+        if not work_dir:
+            return True
+        ws_file = data / "session-routing" / "workspaces" / f"{hashlib.sha256(conversation.encode('utf-8')).hexdigest()}.json"
+        if not ws_file.is_file():
+            return False
+        existing = json.loads(ws_file.read_text(encoding="utf-8"))
+        return isinstance(existing, dict) and (existing.get("conversation_id"), existing.get("cwd")) == (conversation, work_dir)
+    except (OSError, ValueError):
+        return False
+
+
 def main() -> None:
     try:
         payload = json.load(sys.stdin)
@@ -92,10 +109,15 @@ def main() -> None:
         print("{}")
         return
 
-    from agy_python_repl.session_routing import record_workspace, resolve_workspace
-
     starting = "--pre-invocation" not in sys.argv[1:]
     data = _data_dir()
+    if not starting and _pre_invocation_noop(data, conv_id, _fast_workspace(payload)):
+        print("{}")
+        return
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    from agy_python_repl.session_routing import record_workspace, resolve_workspace
+
     try:
         record_workspace(data, conv_id, resolve_workspace(payload))
     except OSError:

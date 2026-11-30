@@ -590,3 +590,12 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
                 (await self.cell(client, "(len(r.lines[0].text), await repl.size(r.lines), await repl.size(r.lines[0]))"))[1],
                 "(9005, '_ReadLineList, len=300', '_ReadLine, len=2')",
             )
+
+    async def test_truncated_ascii_output_preserves_generous_inline_preview(self) -> None:
+        async with self.server() as (root, client):
+            payload, text = await self.cell(client, "print('A' * 10000)")
+            self.assertTrue(payload["truncated"])
+            self.assertEqual(len(payload["overflow_files"]), 1)
+            self.assertLess(len(_PRELOADED_HEADER + text.encode("utf-8")), 6 * 1024)
+            self.assertGreaterEqual(len(payload["stdout"]), 4000)
+            self.assertEqual(Path(payload["overflow_files"][0]).read_text(encoding="utf-8"), "A" * 10000 + "\n")
