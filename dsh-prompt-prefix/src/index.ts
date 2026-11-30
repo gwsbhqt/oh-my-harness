@@ -18,9 +18,9 @@ export const name = 'dsh-prompt-prefix'
 
 interface TextBlock { type?: string, text?: string }
 interface Message { id?: string, role?: string, content?: TextBlock[] | string, source?: Record<string, unknown> }
-interface Section { name: string, text: string, interpolate?: boolean }
+interface Section { name: string, order: number, text: string, interpolate?: boolean, complete?: boolean }
 interface Assembly { sections: Section[] }
-interface SessionEvent { seq?: number, type?: string, data?: Message }
+interface SessionEvent { seq?: number, type?: string, data?: Message & { message?: Message } }
 interface Session {
   id: unknown
   header?: { cwd?: string, origin?: string }
@@ -41,11 +41,15 @@ interface LooseContext {
   logger(name: string): { info(...args: unknown[]): void, warn(...args: unknown[]): void }
 }
 
+interface Catalog { text: string, digest: string }
+
 export interface Pin {
   v: 1
   createdAt: number
   instructions?: string
-  catalog?: { text: string, digest: string }
+  catalog?: Catalog
+  /** Original catalog for forks before the first replacement; older pins only have catalog. */
+  initialCatalog?: Catalog | null
   profile?: string
 }
 
@@ -70,16 +74,22 @@ export function textOf(message: Message): string {
   return (content ?? []).map((block) => (typeof block?.text === 'string' ? block.text : '')).join('')
 }
 
+function injectionText(message: Message): string | undefined {
+  const content = message.content
+  if (typeof content === 'string') return content || undefined
+  const block = content?.length === 1 ? content[0] : undefined
+  return block?.type === 'text' && block.text ? block.text : undefined
+}
+
 export function stripListing(text: string): string {
   return text.replace(/\n?<available-memories>[\s\S]*?<\/available-memories>/g, '')
 }
 
-
-export function renderSections(pin: Pin): Section[] {
+export function renderSections(pin: Pin, withdrawCatalog = false): Section[] {
   const out: Section[] = []
-  if (pin.instructions) out.push({ name: 'prefix:instructions', text: `# Workspace instructions\n\n${pin.instructions}`, interpolate: false })
-  if (pin.catalog) out.push({ name: 'prefix:skills', text: `# Skill catalog\n\n${pin.catalog.text}`, interpolate: false })
-  if (pin.profile) out.push({ name: 'prefix:memory', text: `# Memory profile\n\n${pin.profile}`, interpolate: false })
+  if (pin.instructions) out.push({ name: 'prefix:instructions', order: Number.MAX_SAFE_INTEGER - 2, text: `# Workspace instructions\n\n${pin.instructions}`, interpolate: false })
+  if (pin.catalog || withdrawCatalog) out.push({ name: 'prefix:skills', order: Number.MAX_SAFE_INTEGER - 1, text: pin.catalog ? `# Skill catalog\n\n${pin.catalog.text}` : '', interpolate: false })
+  if (pin.profile) out.push({ name: 'prefix:memory', order: Number.MAX_SAFE_INTEGER, text: `# Memory profile\n\n${pin.profile}`, interpolate: false })
   return out
 }
 
@@ -110,7 +120,6 @@ export class PinStore {
     } catch { return undefined }
   }
   set(sessionId: string, pin: Pin) {
-    this.cache.set(sessionId, pin)
     mkdirSync(this.dir, { recursive: true })
     // An interrupted in-place write leaves truncated JSON, which reads as "no pin" and drops the session's fixed prefix.
     const file = this.path(pinKey(sessionId))
@@ -118,6 +127,7 @@ export class PinStore {
     try {
       writeFileSync(temp, JSON.stringify(pin))
       renameSync(temp, file)
+      this.cache.set(sessionId, pin)
     } catch (error) {
       rmSync(temp, { force: true })
       throw error
@@ -155,63 +165,139 @@ export function isMemoryProfile(source: Record<string, unknown> | undefined): bo
   return `${kind} ${String(source['plugin'] ?? '')}`.includes('openviking')
 }
 
-/** Parent pin key carried by a pointer the session inherited (a fork's seed history). */
-export function inheritedKey(session: Session, own: string): string | undefined {
-  // Only the fork-inherited prefix can carry a parent's pointer.
-  const inherited = typeof session.snapshotEvents === 'function'
-    ? (session.inheritedEventCount ? session.snapshotEvents(0, session.inheritedEventCount) : [])
-    : session.events ?? []
-  for (const event of inherited) {
-    if (event?.type !== 'user/message' || !event.data) continue
-    const match = POINTER_KEY.exec(textOf(event.data))
-    if (match?.[1] && match[1] !== own) return match[1]
+function inheritedEvents(session: Session): readonly SessionEvent[] {
+  if (typeof session.snapshotEvents !== 'function') return session.events ?? []
+  return session.inheritedEventCount ? session.snapshotEvents(0, session.inheritedEventCount) : []
+}
+
+function baselinePointer(message: Message): string | undefined {
+  if (message.source?.['kind'] !== 'agent-instructions' || message.source['baseline'] !== true) return undefined
+  const text = injectionText(message)
+  const key = text && POINTER_KEY.exec(text)?.[1]
+  return key && text === pointer(key) ? key : undefined
+}
+
+/** Parent pin key carried by a workspace pointer in the fork's inherited history. */
+export function inheritedKey(session: Session, own: string, events = inheritedEvents(session)): string | undefined {
+  for (const event of events) {
+    const key = event.type === 'user/message' && event.data && baselinePointer(event.data)
+    if (key && key !== own) return key
   }
   return undefined
 }
 
-/** Returns the rewritten batch and whether the pin gained content. */
-export function rewrite(messages: Message[], pin: Pin, env: RewriteEnv): { messages: Message[], changed: boolean } {
-  const out: Message[] = []
-  let changed = false
-  for (const m of messages) {
-    const source = m?.source
-    const kind = source?.['kind']
-    const text = textOf(m)
-    if (kind === 'agent-instructions' && source?.['baseline'] === true) {
-      const single = Array.isArray(m.content) ? m.content.length === 1 : true
-      if (env.capturing && pin.instructions === undefined && single && text) { pin.instructions = text; changed = true }
-      if (pin.instructions !== undefined && text === pin.instructions) {
-        const replaced = { ...m, content: [{ type: 'text', text: pointer(env.key) }] }
-        PINNED_ORIGINALS.set(replaced, m)
-        out.push(replaced)
-        continue
-      }
-      out.push(m)
-      continue
-    }
-    if (kind === 'agent-instructions' && source && isGlobalDuplicate(source, env)) continue
-    if (kind === 'skill-catalog' && text) {
-      const d = digest(text)
-      if (pin.catalog === undefined && env.capturing) {
-        pin.catalog = { text, digest: d }
-        changed = true
-        continue
-      }
-      if (pin.catalog?.digest === d) continue
-      pin.catalog = { text, digest: d }
-      changed = true
-      out.push(m)
-      continue
-    }
-    if (isMemoryProfile(source)) {
-      if (env.capturing && pin.profile === undefined && text) { pin.profile = stripListing(text); changed = true }
-      if (pin.profile !== undefined) continue
-      out.push(m)
-      continue
-    }
-    out.push(m)
+function freshPin(): Pin { return { v: 1, createdAt: Date.now() } }
+
+function setCatalog(pin: Pin, text: string, capturing: boolean): void {
+  if (pin.initialCatalog === undefined && (pin.catalog || !capturing)) pin.initialCatalog = pin.catalog ?? null
+  pin.catalog = { text, digest: digest(text) }
+}
+
+function captureMessage(pin: Pin, message: Message, captureBaseline: boolean): boolean {
+  const text = injectionText(message)
+  if (!text) return false
+  const source = message.source
+  if (source?.['kind'] === 'skill-catalog' && pin.catalog?.text !== text) {
+    setCatalog(pin, text, captureBaseline)
+    return true
   }
-  return { messages: out, changed }
+  if (!captureBaseline) return false
+  if (source?.['kind'] === 'agent-instructions' && source['baseline'] === true && !pin.instructions && !baselinePointer(message)) {
+    pin.instructions = text
+    return true
+  }
+  if (!pin.profile && isMemoryProfile(source)) {
+    const profile = stripListing(text)
+    if (profile) { pin.profile = profile; return true }
+  }
+  return false
+}
+
+function isCatalogRecord(message: Message): boolean {
+  const entries = message.source?.['entries']
+  return message.source?.['kind'] === 'skill-catalog' && Array.isArray(entries)
+    && entries.every(entry => typeof entry?.name === 'string' && entry.name !== '' && typeof entry.description === 'string')
+    && injectionText(message) !== undefined
+}
+
+/** Older pin files kept only the latest catalog. The first rc.5 system message contains the catalog at capture. */
+function restoreLegacyForkCatalog(pin: Pin, events: readonly SessionEvent[]): void {
+  if (!pin.instructions || !pin.catalog) return
+  const instructions = `# Workspace instructions\n\n${pin.instructions}`
+  const heading = '\n\n# Skill catalog\n\n'
+  for (const event of events) {
+    const message = event.type === 'system/message' ? event.data?.message : undefined
+    if (message?.source?.['kind'] !== 'system-prompt' || message.source['sections'] !== undefined) continue
+    const text = injectionText(message) ?? ''
+    const index = text.lastIndexOf(instructions)
+    if (index < 0) continue
+    const tail = text.slice(index + instructions.length)
+    if (tail.startsWith(heading)) {
+      const body = tail.slice(heading.length)
+      if (body === pin.catalog.text || body.startsWith(`${pin.catalog.text}\n\n`)) return
+      const catalog = /^<system-reminder>\n[\s\S]*?<\/system-reminder>/.exec(body)?.[0]
+      if (catalog?.includes('\n<available_skills>\n') && catalog.includes('\n</available_skills>')) {
+        pin.catalog = { text: catalog, digest: digest(catalog) }
+        return
+      }
+    }
+    delete pin.catalog
+    return
+  }
+}
+
+function inheritedPin(session: Session, store: PinStore, own: string): Pin | undefined {
+  const events = inheritedEvents(session)
+  if (events.length === 0) return undefined
+  const key = inheritedKey(session, own, events)
+  const parent = key ? store.byKey(key) : undefined
+  const pin = { ...parent, ...freshPin() }
+  if (parent?.initialCatalog === null) delete pin.catalog
+  else if (parent?.initialCatalog) pin.catalog = parent.initialCatalog
+  else if (parent) restoreLegacyForkCatalog(pin, events)
+  const visible = session.surface && new Set(session.surface.nodes)
+  for (const event of events) {
+    if (event.type !== 'user/message' || !event.data) continue
+    // A section-admitting host keeps the first baseline in full, so a fork can have no pointer at all.
+    if (event.data.source?.['kind'] === 'skill-catalog' && (!isCatalogRecord(event.data)
+      || (visible && (event.seq === undefined || !visible.has(event.seq))))) continue
+    captureMessage(pin, event.data, true)
+  }
+  delete pin.initialCatalog
+  return pin.instructions || pin.catalog || pin.profile ? pin : undefined
+}
+
+function deduplicate(message: Message, pin: Pin, env: RewriteEnv): Message[] {
+  const source = message.source
+  const text = injectionText(message)
+  if (!text || !source) return [message]
+  if (source['kind'] === 'agent-instructions') {
+    if (source['baseline'] === true) {
+      if (text !== pin.instructions) return [message]
+      const replaced = { ...message, content: [{ type: 'text', text: pointer(env.key) }] }
+      PINNED_ORIGINALS.set(replaced, message)
+      return [replaced]
+    }
+    if (pin.instructions && isGlobalDuplicate(source, env)) return []
+  }
+  if (source['kind'] === 'skill-catalog' && text === pin.catalog?.text) return []
+  if (isMemoryProfile(source) && stripListing(text) === pin.profile) return []
+  return [message]
+}
+
+/** On hosts that render after pre-step, a newly captured pin can cover this same batch. */
+export function rewrite(messages: Message[], pin: Pin, env: RewriteEnv): { messages: Message[], changed: boolean } {
+  let changed = false
+  const rewritten = messages.flatMap(message => {
+    const previousCatalog = pin.catalog
+    if (captureMessage(pin, message, env.capturing)) {
+      changed = true
+      // Keep a catalog replacement in visible history for the official skill plugin and replay.
+      if (pin.catalog !== previousCatalog && (previousCatalog || !env.capturing)) return [message]
+    }
+    return deduplicate(message, pin, env)
+  })
+  return { messages: rewritten, changed }
 }
 
 export function apply(ctx: Context): void {
@@ -221,7 +307,12 @@ export function apply(ctx: Context): void {
   const store = new PinStore(join(home, 'plugins', 'prompt-prefix', 'sessions'))
   store.prune()
   const globalFiles = new Set([join(home, 'AGENTS.md'), join(homedir(), '.agents', 'AGENTS.md')].map(realpathOrSelf))
-  const slots = new WeakMap<object, Section[]>()
+  const slots = new WeakMap<Agent, {
+    pin: Pin | undefined
+    capturing: boolean
+    mutable?: { sections: Section[], added: Section[] }
+  }>()
+  const sectionSessions = new WeakSet<Session>()
   const recovered = new WeakSet<object>()
 
   const recoverCatalog = async (pin: Pin, session: Session, id: unknown): Promise<{ pin: Pin, valid: boolean }> => {
@@ -233,14 +324,12 @@ export function apply(ctx: Context): void {
       try {
         const visible = new Set(session.surface.nodes)
         const latest = [...observation.events].reverse().find(event => event.seq !== undefined && visible.has(event.seq)
-          && event.type === 'user/message' && event.data?.source?.['kind'] === 'skill-catalog'
-          && Array.isArray(event.data.source['entries'])
-          && event.data.source['entries'].every((entry: unknown) => typeof entry === 'object' && entry !== null
-            && typeof (entry as { name?: unknown }).name === 'string' && (entry as { name: string }).name !== ''
-            && typeof (entry as { description?: unknown }).description === 'string')
-          && textOf(event.data) !== '')
-        const text = latest?.data ? textOf(latest.data) : ''
-        return { pin: text && pin.catalog?.digest !== digest(text) ? { ...pin, catalog: { text, digest: digest(text) } } : pin, valid: true }
+          && event.type === 'user/message' && event.data && isCatalogRecord(event.data))
+        const text = latest?.data && injectionText(latest.data)
+        if (!text || text === pin.catalog?.text) return { pin, valid: true }
+        const restored = { ...pin }
+        setCatalog(restored, text, false)
+        return { pin: restored, valid: true }
       } finally {
         observation[Symbol.dispose]()
       }
@@ -251,86 +340,107 @@ export function apply(ctx: Context): void {
     }
   }
 
+  loose.on('session/event', (session: Session, event: SessionEvent) => {
+    if (!sectionSessions.has(session) || event.type !== 'user/message' || !event.data) return
+    try {
+      const id = String(session.id)
+      const pin = { ...(store.get(id) ?? freshPin()) }
+      if (captureMessage(pin, event.data, true)) store.set(id, pin)
+    } catch (error) {
+      log.warn('could not save committed injection: %s', error instanceof Error ? error.message : String(error))
+    }
+  })
+
   loose.inject(['systemPrompt'], (scoped) => {
-    scoped.on('system-prompt/assemble', async (_assembly: unknown, context: { agent?: Agent }, next: () => Promise<Assembly>) => {
+    scoped.on('system-prompt/assemble', async (assembly: Assembly, context: { agent?: Agent, session?: Session }, next: () => Promise<Assembly>) => {
+      const complete = assembly?.sections?.some(section => section.complete === true)
       const result = await next()
       const agent = context?.agent
-      const id = agent?.session?.id
-      if (!agent || id === undefined || !Array.isArray(result?.sections)) return result
-      const pin = store.get(String(id))
-      let renderPin = pin
-      if (!recovered.has(agent)) {
-        recovered.add(agent)
-        const session = agent.session
-        if (pin && session?.surface) {
-          const result = await recoverCatalog(pin, session, id)
-          renderPin = result.pin
-          if (result.valid && renderPin !== pin) store.set(String(id), renderPin)
-          if (!result.valid) recovered.delete(agent)
-        }
+      const session = agent?.session
+      if (!agent || !session || session.id === undefined || !Array.isArray(result?.sections)) return result
+      // The section-admitting loop supplies its Session here and captures rendered text before pre-step.
+      const admitsSections = context.session !== undefined
+      if (admitsSections) sectionSessions.add(session)
+      if (complete || result.sections.some(section => section.complete === true)) {
+        slots.delete(agent)
+        return result
       }
-      if (renderPin) result.sections.push(...renderSections(renderPin))
-      slots.set(agent, result.sections)
-      return result
-    })
+      const id = String(session.id)
+      const stored = store.get(id)
+      let renderPin = stored
+      let withdrawCatalog = false
+      if (!recovered.has(agent)) {
+        const candidate = stored ?? inheritedPin(session, store, pinKey(id))
+        if (candidate) {
+          const restored = await recoverCatalog(candidate, session, session.id)
+          renderPin = restored.pin
+          // Omitting a section on this host leaves its previous instructions active.
+          withdrawCatalog = admitsSections && !restored.valid
+          if (restored.valid) {
+            if (stored !== renderPin) store.set(id, renderPin)
+            recovered.add(agent)
+          }
+        } else recovered.add(agent)
+      }
+      const added = renderPin ? renderSections(renderPin, withdrawCatalog) : []
+      const sections = [...result.sections, ...added]
+      slots.set(agent, {
+        pin: renderPin,
+        capturing: !stored,
+        ...admitsSections ? {} : { mutable: { sections, added } },
+      })
+      return { ...result, sections }
+    }, { prepend: true })
   })
 
   loose.on('agent/pre-step', async ({ agent }: { agent?: Agent }, next: () => Promise<Decision>) => {
     const decision = await next()
     const session = agent?.session
-    if (!agent || !session || decision?.kind !== 'enter' || !Array.isArray(decision.messages)) return decision
+    if (!agent || !session) return decision
+    const slot = slots.get(agent)
+    slots.delete(agent)
+    if (!slot || decision?.kind !== 'enter' || !Array.isArray(decision.messages)) return decision
     const id = String(session.id)
+    const env: RewriteEnv = { capturing: slot.capturing, globalFiles, cwd: session.header?.cwd, key: pinKey(id) }
+    if (!slot.mutable) {
+      // Only deduplicate against this assembly. The Session event records any new original after admission.
+      const covered = slot.pin
+      return covered ? { ...decision, messages: decision.messages.flatMap(message => deduplicate(message, covered, env)) } : decision
+    }
+
+    let consumed: Message | null = null
     try {
-      const existing = store.get(id)
-      const capturing = existing === undefined
-      const key = pinKey(id)
-      const parentKey = capturing ? inheritedKey(session, key) : undefined
-      const parent = parentKey ? store.byKey(parentKey) : undefined
-      let pin: Pin = existing ?? (parent ? { ...parent, createdAt: Date.now() } : { v: 1, createdAt: Date.now() })
-      if (capturing && parent && session.surface) {
-        const result = await recoverCatalog(pin, session, id)
-        pin = result.pin
-        if (!result.valid) recovered.delete(agent)
-      }
-      const env: RewriteEnv = { capturing, globalFiles, cwd: session.header?.cwd, key }
+      const pin = { ...(slot.pin ?? freshPin()) }
       const result = rewrite(decision.messages, pin, env)
-      if (capturing && pin.profile === undefined && session.header?.origin !== 'subagent') {
+      if (env.capturing && !pin.profile && session.header?.origin !== 'subagent') {
         const memory = loose.get('openvikingMemory') as ProfileSource | undefined
         // The memory plugin already waited for the server this step; do not stack a second health timeout.
-        const message = await Promise.race([
+        consumed = await Promise.race([
           memory?.profileMessage?.(agent, { consume: true }).catch(() => null) ?? Promise.resolve(null),
           new Promise<null>((done) => setTimeout(() => done(null), 2000).unref?.()),
         ])
-        const text = message ? textOf(message) : ''
-        if (text) pin.profile = stripListing(text)
-      }
-      if (capturing) {
-        const sections = renderSections(pin)
-        if (sections.length === 0) return decision
-        const slot = slots.get(agent)
-        if (!slot) return decision
-        slot.push(...sections)
-        slots.delete(agent)
-        store.set(id, pin)
-        log.info('pinned %s: instructions=%d skills=%d memory=%d', id, pin.instructions?.length ?? 0, pin.catalog?.text.length ?? 0, pin.profile?.length ?? 0)
-      } else if (result.changed) {
-        const slot = slots.get(agent)
-        const updated = renderSections(pin).find(section => section.name === 'prefix:skills')
-        if (slot && updated) {
-          const index = slot.findIndex(section => section.name === updated.name)
-          if (index >= 0) slot[index] = updated
-          else {
-            const memoryIndex = slot.findIndex(section => section.name === 'prefix:memory')
-            slot.splice(memoryIndex < 0 ? slot.length : memoryIndex, 0, updated)
-          }
+        if (consumed) {
+          const profile = stripListing(injectionText(consumed) ?? '')
+          if (profile) pin.profile = profile
+          else result.messages.push(consumed)
         }
-        store.set(id, pin)
       }
-      slots.delete(agent)
+      if (result.changed || (consumed && pin.profile)) {
+        store.set(id, pin)
+        const { sections, added } = slot.mutable
+        for (const section of added) {
+          const index = sections.indexOf(section)
+          if (index >= 0) sections.splice(index, 1)
+        }
+        sections.push(...renderSections(pin))
+      }
+      if (env.capturing && (pin.instructions || pin.catalog || pin.profile)) {
+        log.info('pinned %s: instructions=%d skills=%d memory=%d', id, pin.instructions?.length ?? 0, pin.catalog?.text.length ?? 0, pin.profile?.length ?? 0)
+      }
       return { ...decision, messages: result.messages }
     } catch (error) {
       log.warn('left step unchanged: %s', error instanceof Error ? error.message : String(error))
-      return decision
+      return consumed ? { ...decision, messages: [...decision.messages, consumed] } : decision
     }
   }, { prepend: true })
 }

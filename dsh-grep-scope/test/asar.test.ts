@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { executeOne, mountAgents, mountNativeTools } from './host.ts'
+import { executeOne, mountAgents, mountNativeTools, mountSearchProvider } from './host.ts'
 import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -70,12 +70,12 @@ async function harness(fn: (call: (args: Record<string, unknown>, name?: string)
   Object.defineProperty(agent, 'session', { value: { id: 'asar-agent', header: { id: 'asar-agent', cwd: dir } } })
   const stop = ctx.agents.register(agent)
   const plugin = await ctx.plugin({ apply, inject: ['tools', 'subprocess', 'systemPrompt', 'agents', 'workingDirectory'] })
+  const provider = await mountSearchProvider(ctx)
   await tick()
   const registry = ctx.get('tools')!
-  // Stand-ins for the host read/glob: they just echo the path they were given.
-  for (const name of ['read', 'glob']) {
+  {
     registry.register(defineTool({
-      name, description: `fake ${name}`,
+      name: 'read', description: 'Fixture read',
       parameters: { file_path: { type: 'string' }, path: { type: 'string' }, pattern: { type: 'string' } },
       output: { schema: { type: 'object', additionalProperties: false, properties: { got: { type: 'string', required: true } } }, render: () => [] },
       execute: async (args) => ({ got: String(args.file_path ?? args.path) }),
@@ -89,6 +89,7 @@ async function harness(fn: (call: (args: Record<string, unknown>, name?: string)
     if (previous === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previous
     await plugin.dispose()
+    await provider.dispose()
     stop()
     await scope.dispose()
     rmSync(dir, { recursive: true, force: true })

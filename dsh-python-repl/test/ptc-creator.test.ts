@@ -11,7 +11,7 @@ import {
   toPtcCreator,
   type CreatorState,
 } from '../src/ptc-creator.ts'
-import type { PresetDefinition, PresetGeneration, PresetRecord } from '../src/preset-workflow.ts'
+import { installPresetWorkflowOff, type PresetDefinition, type PresetGeneration, type PresetRecord } from '../src/preset-workflow.ts'
 
 type Row = Record<string, unknown>
 
@@ -109,6 +109,89 @@ class Registry extends Service {
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
 
+const builtinRegistry = { id: 'tool-registry-ptc', name: '@deepseek-ai/dsh-tool-registry-ptc', config: { maxParallelSubCalls: 3 } }
+const pythonRegistry = 'dsh-python-repl/registry'
+const documentTool = { id: 'tool-document', name: '@deepseek-ai/dsh-tool-document', config: { activationSkills: ['sample-docs'] } }
+
+it('alpha PTC selection keeps the row configuration and restores the host declaration on disposal', async () => {
+  const registry = new Registry(new Context())
+  const ptcRows = [builtinRegistry, documentTool]
+  const creatorRows = cordisRows()
+  const logger = { info() {}, warn() {} }
+  await registry.register({ id: 'ptc', plugins: ptcRows })
+  await registry.register({ id: 'cordis', plugins: creatorRows })
+  const ptc = registry.definitions.get('ptc')!
+  const creator = registry.definitions.get('cordis')!
+  const dispose = installPresetWorkflowOff(registry, logger)
+  await Promise.all([ptc.ready, creator.ready])
+  const selected = (ptc.config.plugins as Row[])[0]!
+  assert.equal(selected.name, pythonRegistry)
+  assert.equal(selected.id, builtinRegistry.id)
+  assert.equal(selected.config, builtinRegistry.config)
+  assert.equal(presentationRow(creator.config.plugins), undefined, 'the default creator still inherits native tools')
+
+  const turnOff = installPtcCreator(registry, logger, { ok: false })
+  await creator.ready
+  const selectedRows = creator.config.plugins as Row[]
+  const present = selectedRows.findIndex(row => row.id === 'present')
+  assert.equal(selectedRows[present - 1]!.name, pythonRegistry)
+  assert.equal(selectedRows[present - 1]!.config, builtinRegistry.config)
+  assert.deepEqual(selectedRows[present + 1], documentTool)
+  assert.equal(selectedRows.filter(row => row.id === 'tool-registry-ptc').length, 1)
+  await turnOff()
+  assert.equal(presentationRow(creator.config.plugins), undefined)
+  assert.deepEqual(carriedRows(creator.config.plugins), [])
+  assert.equal(presentationRow(ptc.config.plugins)?.name, pythonRegistry, 'turning off creator leaves PTC enabled')
+  await dispose()
+  assert.deepEqual(ptc.config.plugins, ptcRows)
+  assert.deepEqual(creator.config.plugins, creatorRows)
+})
+
+it('creator declared before PTC inherits the later declaration and follows its replacement', async () => {
+  const registry = new Registry(new Context())
+  const logger = { info() {}, warn() {} }
+  const state: CreatorState = { ok: false }
+  const stopCreator = installPtcCreator(registry, logger, state)
+  const stopPtc = installPresetWorkflowOff(registry, logger)
+  await registry.register({ id: 'cordis', plugins: cordisRows() })
+  const creator = registry.definitions.get('cordis')!
+  assert.equal(presentationRow(creator.config.plugins), undefined)
+  const unregister = await registry.register({ id: 'ptc', plugins: [builtinRegistry, documentTool] })
+  await creator.ready
+  assert.equal(state.ok, true)
+  assert.equal(presentationRow(creator.config.plugins)?.name, pythonRegistry)
+  assert.deepEqual(carriedRows(creator.config.plugins), [documentTool])
+  await unregister()
+  const replacement = { ...builtinRegistry, config: { maxParallelSubCalls: 1 } }
+  const removeReplacement = await registry.register({ id: 'ptc', plugins: [replacement] })
+  await creator.ready
+  assert.equal(presentationRow(creator.config.plugins)?.config, replacement.config)
+  assert.deepEqual(carriedRows(creator.config.plugins), [])
+  await removeReplacement()
+  await registry.register({ id: 'ptc', plugins: [documentTool] })
+  await creator.ready
+  assert.equal(presentationRow(creator.config.plugins), undefined)
+  assert.deepEqual(carriedRows(creator.config.plugins), [])
+  assert.equal(state.ok, false)
+  await stopPtc()
+  await stopCreator()
+  assert.deepEqual(creator.config.plugins, cordisRows())
+  assert.deepEqual(registry.definitions.get('ptc')!.config.plugins, [documentTool])
+})
+
+it('creator with its own official PTC row only switches its name and restores its own settings', () => {
+  const localRow = { ...builtinRegistry, config: { maxParallelSubCalls: 2 } }
+  const rows = [...cordisRows(), localRow, documentTool]
+  const selected = toPtcCreator(rows, builtinRegistry, [documentTool])!
+  assert.equal(presentationRow(selected)?.config, localRow.config)
+  assert.equal(presentationRow(selected)?.name, pythonRegistry)
+  assert.equal((selected as Row[]).filter(row => row.id === localRow.id).length, 1)
+  assert.deepEqual(carriedRows(selected), [documentTool])
+  assert.equal(toPtcCreator(selected, builtinRegistry, [documentTool]), undefined)
+  assert.deepEqual(fromPtcCreator(selected), rows)
+  assert.equal(toPtcCreator(cordisRows(), undefined, [documentTool]), undefined)
+})
+
 it('真实注册表：装上改成 PTC 创造模式、卸下回到官方，两轮都干净，内置模式始终无名', async () => {
   const ctx = new Context()
   const registry = new Registry(ctx)
@@ -195,13 +278,16 @@ it('volatile 更新事件驱动开关（loader/volatile-update 里 ptcCreativeMo
   let enabled = false
   const fiber = ctx.plugin({ apply: (c) => { applyPtcCreatorToggle(c, () => enabled) } })
   await settle()
+  // Loader filters a volatile update to the exact fiber that owns the edited Config.
+  const owner = { [Context.filter]: (listener: Context) => listener.fiber === fiber.ctx.fiber }
+  const notify = () => ctx.emit(owner, 'loader/volatile-update', [['ptcCreativeMode']])
   enabled = true
-  ctx.emit('loader/volatile-update', [['ptcCreativeMode']])
+  notify()
   await settle()
   await cordis().ready
   assert.ok((cordis().config.plugins as Row[]).some((r) => r['id'] === 'tool-presentation'), '事件驱动打开')
   enabled = false
-  ctx.emit('loader/volatile-update', [['ptcCreativeMode']])
+  notify()
   await settle()
   await cordis().ready
   assert.deepEqual(cordis().config.plugins, cordisRows(), '事件驱动关闭')

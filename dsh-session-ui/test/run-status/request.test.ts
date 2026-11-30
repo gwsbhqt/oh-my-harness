@@ -9,12 +9,15 @@ import { STATE_PATH } from '../../src/shared/run-status/types.ts'
 test('运行状态和网关速率从当前挂载位置请求，沿用宿主的允许与拒绝结果', async (t) => {
   let rejection: 401 | 403 | undefined
   let checked = 0
-  let handler: ((req: IncomingMessage, res: ServerResponse) => Promise<void>) | undefined
+  let peer: { principal: { kind: string } } | undefined
+  let handler: ((req: IncomingMessage, res: ServerResponse, peer?: { principal: { kind: string } }) => Promise<void>) | undefined
   const scope = {
     effect: (fn: () => unknown) => fn(),
     get: () => ({ requestRejection: () => { checked++; return rejection } }),
-    webServer: { register(route: { path: string; handler: NonNullable<typeof handler> }) {
+    webServer: { register(route: { path: string; kind: string; auth: string; handler: NonNullable<typeof handler> }) {
       assert.equal(route.path, STATE_PATH)
+      assert.equal(route.kind, 'exact')
+      assert.equal(route.auth, 'required')
       handler = route.handler
     } },
   }
@@ -40,7 +43,7 @@ test('运行状态和网关速率从当前挂载位置请求，沿用宿主的�
       return
     }
     req.url = STATE_PATH + url.search
-    void serve(req, res)
+    void serve(req, res, peer)
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => new Promise<void>((resolve, reject) => server.close(e => e ? reject(e) : resolve())))
@@ -71,6 +74,17 @@ test('运行状态和网关速率从当前挂载位置请求，沿用宿主的�
     }
   }
   assert.equal(checked, 8)
+
+  rejection = 401
+  peer = { principal: { kind: 'owner' } }
+  const owner = await fetchRunStatus(origin + '/', id)
+  assert.equal(owner.status, 200)
+  assert.equal((await owner.json()).sessionId, id)
+  peer = { principal: { kind: 'guest' } }
+  const guest = await fetchRunStatus(origin + '/', id)
+  assert.equal(guest.status, 403)
+  assert.equal(await guest.text(), '')
+  assert.equal(checked, 8, 'alpha 已认证 peer 不再走 rc 的 connection 校验')
 })
 
 test('桌面应用的两个视图保留 dsh-app 协议与宿主名', async (t) => {

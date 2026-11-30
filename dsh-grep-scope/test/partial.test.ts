@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { executeOne, mountAgents, mountNativeTools } from './host.ts'
+import { executeOne, mountAgents, mountNativeTools, mountSearchProvider } from './host.ts'
 import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -32,6 +32,7 @@ async function harness(fn: (call: (args: Record<string, unknown>) => Promise<{ i
   Object.defineProperty(agent, 'session', { value: { id: 'partial-agent', header: { id: 'partial-agent', cwd } } })
   const stop = ctx.agents.register(agent)
   const plugin = await ctx.plugin({ apply, inject: ['tools', 'subprocess', 'systemPrompt', 'agents', 'workingDirectory'] })
+  const provider = await mountSearchProvider(ctx)
   await tick()
   const registry = ctx.get('tools')!
   let n = 0
@@ -40,6 +41,7 @@ async function harness(fn: (call: (args: Record<string, unknown>) => Promise<{ i
   }) as never
   try { await fn(call, dir) } finally {
     await plugin.dispose()
+    await provider.dispose()
     stop()
     await scope.dispose()
     rmSync(dir, { recursive: true, force: true })

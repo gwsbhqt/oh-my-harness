@@ -129,93 +129,53 @@ test('描述、参数、输出、调用展示都透传原工具', () => {
 // ---- apply() 的接线：用假的 cordis 上下文，不起宿主 ----
 import { apply } from '../src/goal-guard.ts'
 
-function fakeHost(withGoalTool = true) {
-  const listeners: Record<string, ((...a: never[]) => unknown)[]> = {}
-  const store: Record<string, unknown> = {}
-  const getCalls: { name: string, scope: unknown }[] = []
-  if (withGoalTool) store.update_goal = fakeOriginal().tool
-  const agents: { ctx: { get(): unknown }; session: { id: string; header: { origin: string } }; registered: { name: string }[] }[] = []
+function fakeHost(root = false) {
+  const listeners: Record<string, ((...args: never[]) => unknown)[]> = {}
+  const store = new Map<string, ReturnType<typeof fakeOriginal>['tool']>()
   const sections: { name: string; order: unknown; text: (o: { scope: unknown }) => string }[] = []
+  const agents: { session: { id: string; header: { origin: string } }; ctx: { get(key: string): unknown } }[] = []
   const ctx = {
     systemPrompt: { section: (s: never) => { sections.push(s) }, getSectionOrder: (key: string) => `order:${key}` },
-    tools: { get: (n: string, scope?: unknown) => { getCalls.push({ name: n, scope }); return store[n] } },
-    on: (event: string, cb: never) => {
-      ;(listeners[event] ??= []).push(cb)
-      return () => { listeners[event] = (listeners[event] ?? []).filter((l) => l !== cb) }
-    },
-    agents: { list: () => agents, get: (id: unknown) => agents.find((x) => x.session.id === id) },
+    tools: { get: (name: string) => store.get(name), ...(root ? { setRoot() {} } : {}) },
+    registry: new Map(),
+    inject: (_deps: string[], fn: (ctx: unknown) => void) => fn(ctx),
+    on: (event: string, cb: never) => { (listeners[event] ??= []).push(cb); return () => undefined },
+    agents: { get: (id: unknown) => agents.find((a) => a.session.id === id) },
     effect: () => undefined,
-    logger: () => ({ warn: () => undefined }),
   }
   const emit = (event: string, ...args: unknown[]) => {
-    for (const cb of [...(listeners[event] ?? [])]) (cb as (...a: unknown[]) => unknown)(...args)
+    for (const cb of listeners[event] ?? []) (cb as (...a: unknown[]) => unknown)(...args)
+  }
+  const register = (name = '@deepseek-ai/dsh-tool-goal') => {
+    const owner = { fiber: { entry: { options: { name } }, parent: { fiber: {} } }, effect: (fn: () => unknown) => fn() }
+    const service = { register(tool: ReturnType<typeof fakeOriginal>['tool']) { store.set(tool.name, tool); return () => store.delete(tool.name) } }
+    const get = listeners['internal/get']![0] as unknown as (...args: unknown[]) => typeof service
+    get(owner, 'tools', undefined, () => service).register(fakeOriginal().tool)
+    return store.get('update_goal')!
   }
   const makeAgent = () => {
-    const goals = { block: (_a: unknown, ref: { id: string; revision: number }, reason: { code: string; message: string }) => ({ ...ref, objective: 'o', phase: 'blocked', roundsStarted: 1, maxGoalRounds: 8, blockedReason: reason }) }
-    const registry = { register: (t: { name: string }) => { agent.registered.push(t); return () => undefined } }
-    const agent = { ctx: { get: (key?: string) => key === 'goals' ? goals : registry }, session: { id: `s${agents.length + 1}`, header: { origin: 'user' } }, registered: [] as { name: string }[] }
+    const agent = { session: { id: `s${agents.length + 1}`, header: { origin: 'user' } }, ctx: { get: (_key: string): unknown => fakeGoalHost().host.goals({}) } }
     agents.push(agent)
     return agent
   }
-  return { ctx, store, agents, emit, makeAgent, listeners, getCalls, sections }
+  return { ctx, emit, register, makeAgent, sections }
 }
 
-test('apply 时 update_goal 已注册：现有 agent 立即遮蔽', () => {
-  const h = fakeHost(true)
-  const a = h.makeAgent()
+test('收口规则只给实际装有官方目标工具的作用域', () => {
+  const h = fakeHost()
   apply(h.ctx as never, Config({}))
-  assert.equal(a.registered[0]?.name, 'update_goal')
-  assert.ok(h.getCalls.length > 0 && h.getCalls.every((c) => c.scope === a), '必须带 agent 作用域查（预设层）')
-})
-
-test('apply 时 update_goal 还没注册（加载顺序在后）：不炸，之后新建的 agent 现取到就遮蔽', async () => {
-  const h = fakeHost(false)
-  const a = h.makeAgent()
-  apply(h.ctx as never, Config({}))
-  assert.equal(a.registered.length, 0, '注册前不装')
-  h.store.update_goal = fakeOriginal().tool
-  const b = h.makeAgent()
-  h.emit('agent/created', { agent: b })
-  assert.equal(b.registered[0]?.name, 'update_goal', '之后新建的 agent 也装上')
-  const paused = await (b.registered[0] as unknown as { execute(a: unknown, e: unknown): Promise<{ goal: { blockedReason: { code: string } } }> }).execute({ action: 'pause', goal_id: 'g', revision: 1 }, { agent: b })
-  assert.equal(paused.goal.blockedReason.code, 'model-paused', '经 agent 自己的目标服务记成可恢复的暂停')
-})
-
-
-test('创建 agent 时工具还没注册（恢复会话早于 dsh-tool-goal）：第一个 pre-step 重试装上', async () => {
-  const h = fakeHost(false)
-  const a = h.makeAgent()
-  apply(h.ctx as never, Config({}))
-  h.emit('agent/created', { agent: a })
-  assert.equal(a.registered.length, 0, '工具未注册时跳过')
-  h.store.update_goal = fakeOriginal().tool
-  const pre = (h.listeners['agent/pre-step'] ?? [])[0] as unknown as (p: unknown, next: () => Promise<string>) => Promise<string>
-  assert.equal(await pre({ agent: a }, async () => 'decision'), 'decision', '中间件要透传 next 的结果')
-  assert.equal(a.registered[0]?.name, 'update_goal', 'pre-step 重试装上了')
-  const paused = await (a.registered[0] as unknown as { execute(x: unknown, e: unknown): Promise<{ goal: { blockedReason: { code: string } } }> }).execute({ action: 'pause', goal_id: 'g', revision: 1 }, { agent: a })
-  assert.equal(paused.goal.blockedReason.code, 'model-paused')
-})
-
-test('收口规则：只在当前会话有 update_goal 时出现，排在宿主 goal 说明的位置，开关能关', () => {
-  const on = fakeHost(true)
-  apply(on.ctx as never, Config({}))
-  const section = on.sections.find((s) => s.name === 'goal-guard-wrap-up')
-  assert.ok(section, '注册了收口规则')
+  const section = h.sections.find(s => s.name === 'goal-guard-wrap-up')!
   assert.equal(section.order, 'order:TOOL_GOAL')
-  const text = section.text({ scope: 'agent-scope' })
-  assert.match(text, /pause 暂停/)
-  assert.match(text, /edit 修改/)
-  assert.match(text, /等别人、等用户不算“有用的剩余工作”/)
-  assert.match(text, /不要让用户去目标面板操作/)
-  assert.ok(on.getCalls.some((c) => c.name === 'update_goal' && c.scope === 'agent-scope'), '按当前会话的作用域查工具')
-
-  const noGoal = fakeHost(false)
-  apply(noGoal.ctx as never, Config({}))
-  assert.equal(noGoal.sections[0]!.text({ scope: 'x' }), '', '没有目标工具的会话不加这段')
-
-  const off = fakeHost(true)
+  assert.equal(section.text({ scope: 'preset' }), '')
+  h.register('example-goal')
+  assert.equal(section.text({ scope: 'preset' }), '', '同名的第三方工具保持原样')
+  h.register()
+  assert.match(section.text({ scope: 'preset' }), /pause 暂停/)
+  assert.match(section.text({ scope: 'preset' }), /edit 修改/)
+  const off = fakeHost()
   apply(off.ctx as never, Config({ wrapUpGuidance: false }))
-  assert.equal(off.sections[0]!.text({ scope: 'x' }), '', '开关关掉就不加')
+  off.register()
+  assert.equal(off.sections[0]!.text({ scope: 'preset' }), '')
 })
 
 /** 一轮：source 是这一轮进来的消息来源，results 是各次工具调用是否报错。 */
@@ -225,6 +185,23 @@ function turn(t: StallTracker, source: { kind: string; round?: number }, results
   for (const failed of results) t.toolResult('a', failed, failed ? "No module named 'rlm'" : undefined)
   return t.turnEnd('a', aborted)
 }
+
+test('根注册表：收口规则跟随实际包装的 update_goal，不按顶层名字另查工具', () => {
+  const h = fakeHost(true)
+  const state = { enabled: true }
+  const cells = { enabled: { get: () => state.enabled }, modelControl: { get: () => true }, wrapUpGuidance: { get: () => true }, stallRounds: { get: () => 3 } }
+  apply(h.ctx as never, cells as never)
+  assert.equal(h.sections.length, 0, '根注册表宿主不再注册脱离工具作用域的旧提示段')
+  const tool = h.register() as ToolDefinition & {
+    guidance: { section: string; order: string; text: (available: readonly string[]) => string }
+  }
+  assert.equal(tool.guidance.section, 'goal-guard-wrap-up')
+  assert.equal(tool.guidance.order, 'TOOL_GOAL')
+  assert.match(tool.guidance.text([]), /目标还开着时/)
+  state.enabled = false
+  assert.equal(tool.guidance.text([]), '')
+  assert.equal(h.sections.length, 0, '配置变化也不补装旧提示段')
+})
 
 test('空转刹车：续跑轮里工具全失败或一次不调，连续 3 轮就停下目标', () => {
   assert.equal(resolveConfig(Config({})).stallRounds, 3)
@@ -256,12 +233,12 @@ test('空转刹车：有一次工具成功或用户亲自发消息就清零；�
 test('总开关：关掉时收口规则不出、工具包装直通；重开恢复', async () => {
   const state = { enabled: true }
   const cells = { enabled: { get: () => state.enabled }, modelControl: { get: () => true }, wrapUpGuidance: { get: () => true }, stallRounds: { get: () => 3 } }
-  const h = fakeHost(true)
+  const h = fakeHost()
   const a = h.makeAgent()
   apply(h.ctx as never, cells as never)
   const section = h.sections.find((s) => s.name === 'goal-guard-wrap-up')!
+  const reg = h.register() as unknown as { execute(x: unknown, e: unknown): Promise<{ goal?: { blockedReason?: { code: string } } }> }
   assert.match(section.text({ scope: 'x' }), /pause 暂停/)
-  const reg = a.registered[0] as unknown as { execute(x: unknown, e: unknown): Promise<{ goal?: { blockedReason?: { code: string } } }> }
   assert.equal((await reg.execute({ action: 'pause', goal_id: 'g', revision: 1 }, { agent: a })).goal?.blockedReason?.code, 'model-paused')
   state.enabled = false
   assert.equal(section.text({ scope: 'x' }), '', '总开关关掉收口规则不出现')
@@ -273,7 +250,7 @@ test('总开关：关掉时收口规则不出、工具包装直通；重开恢�
 test('总开关：关掉期间不计数；重开后不拿关闭期间的轮次刹车', async () => {
   const state = { enabled: true }
   const cells = { enabled: { get: () => state.enabled }, modelControl: { get: () => true }, wrapUpGuidance: { get: () => true }, stallRounds: { get: () => 2 } }
-  const h = fakeHost(false)
+  const h = fakeHost()
   const a = h.makeAgent()
   const blocked: { code: string }[] = []
   const goals = {
@@ -302,7 +279,7 @@ test('总开关：关掉期间不计数；重开后不拿关闭期间的轮次�
 test('总开关：turn/end 已排队、microtask 执行前关掉，也不停目标', async () => {
   const state = { enabled: true }
   const cells = { enabled: { get: () => state.enabled }, modelControl: { get: () => true }, wrapUpGuidance: { get: () => true }, stallRounds: { get: () => 1 } }
-  const h = fakeHost(false)
+  const h = fakeHost()
   const a = h.makeAgent()
   const blocked: unknown[] = []
   const goals = {

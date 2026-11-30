@@ -4,7 +4,7 @@ Four small improvements to the DSH session UI, merged into one plugin with one l
 
 | Switch | What it does |
 | --- | --- |
-| `hideFinished` | The header "jobs" and "subagents" buttons only show what is still running; when everything finished the button disappears (kept while the team board has content). |
+| `hideFinished` | The session panel lists only running background jobs and subagents. On rc.5 they appear in the header, where the team board remains accessible while it has content. |
 | `pathMention` | A path written in backticks in an assistant reply that really exists on this machine becomes a clickable mention: files preview in the sidebar, directories open in the system; right-click opens with an app; can be dragged into the composer. |
 | `runStatus` | A line above the composer says exactly what "thinking" is stuck on and for how long; a stats card below the composer replaces the built-in one with more accurate session statistics; the expanded card shows session timings and Magpie output speed. |
 | `copySessionId` | A "copy session id" button in the header copies the bare session id; on the web it appends `#machine`. Pasting into the composer turns it into a reference chip via dsh-composer. |
@@ -29,7 +29,7 @@ Both the entry id and the settings namespace are `session-ui`. All six fields ar
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `hideFinished` | `true` | Header shows only running jobs and subagents |
+| `hideFinished` | `true` | Show only active background jobs and subagents |
 | `pathMention` | `true` | Existing paths in replies are clickable, right-click openable, draggable |
 | `runStatus` | `true` | Status line above and stats card below the composer |
 | `copySessionId` | `true` | Copy-session-id button in the header |
@@ -46,7 +46,7 @@ Gateway selection: if a local Magpie is installed (a `magpie` on PATH), use the 
 
 ## How it works
 
-See the Chinese [README.md](README.md) for detail. In short: `hideFinished` shadows the host header buttons with filtered wrappers; `pathMention` resolves existing files through authenticated host routes and uses the host application chooser to open directories; `runStatus` listens only to public host events and hook timing, exposes a read-only state route and a `runStatusTotals` session projection; `copySessionId` adds a header button whose machine name comes from its own `/api/session-ui.machine` route.
+See the Chinese [README.md](README.md) for detail. In short: `hideFinished` filters the native session panel sections on 0.2.3-alpha.3 and the native header menus on 0.2.2-rc.5. Both versions keep the current child and its ancestors in the title switcher; `pathMention` resolves existing files through authenticated host routes and uses the host application chooser to open directories; `runStatus` listens only to public host events and hook timing, exposes a read-only state route and a `runStatusTotals` session projection; `copySessionId` adds a header button whose machine name comes from its own `/api/session-ui.machine` route.
 
 ## Development
 

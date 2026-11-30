@@ -103,4 +103,9 @@ test('spill only applies to accepted direct call owned by replacement', () => {
   assert.equal(shouldSpill(ctx as never, tool, { ...exec, parent: Symbol() } as never, outcome, { kind: 'accept' }), false)
   assert.equal(shouldSpill(ctx as never, tool, exec as never, outcome, { kind: 'accept', content: [] }), false)
   assert.equal(shouldSpill(ctx as never, {}, exec as never, outcome, { kind: 'accept' }), false)
+  const ptc = { tools: { get: () => { throw Error('the PTC root only exposes its program') } } }
+  const actual = { ...exec, definition: tool }
+  assert.equal(shouldSpill(ptc as never, tool, actual as never, outcome, { kind: 'accept' }), true)
+  assert.equal(shouldSpill(ptc as never, {}, actual as never, outcome, { kind: 'accept' }), false)
+  assert.equal(shouldSpill(ptc as never, tool, actual as never, outcome, { kind: 'accept', value: [] } as never), false)
 })

@@ -11,7 +11,8 @@
  * @module
  */
 
-import { accessPath, summarize, type ToolSchemaLike } from './catalog.ts'
+import { renderPythonDeclarations } from './python-declarations.ts'
+import { accessPath, summarize, TOP_LEVEL, type ToolSchemaLike } from './catalog.ts'
 import type { SkillSummary } from './skill-discovery.ts'
 import { SUBAGENT_WAIT_MS } from './subagent.ts'
 
@@ -40,6 +41,16 @@ export function renderToolSummaries(schemas: readonly ToolSchemaLike[]): string 
     ...[...schemas].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
       .map((schema) => `- \`${accessPath(schema.name)}\` — ${summarize(schema.description) || 'description unavailable'}`),
   ].join('\n')
+}
+
+/** Render the declarations from the same schemas used for this cell's actual bindings. */
+export function renderPythonToolSection(schemas: readonly ToolSchemaLike[], residentTools: readonly string[], subagent: boolean): string {
+  const resident = new Set(residentTools)
+  const declared = (schema: ToolSchemaLike) => TOP_LEVEL.has(schema.name) || resident.has(schema.name)
+  const full = schemas.filter(declared)
+  return `${cellInstructions(subagent)}\n\n\`\`\`python\n${renderPythonDeclarations(full)}\n\`\`\``
+    + renderResidentAccess(full.map(schema => schema.name).filter(name => !TOP_LEVEL.has(name)))
+    + '\n\n' + renderToolSummaries(schemas.filter(schema => !declared(schema)))
 }
 
 /** Marks the end of the official preamble: everything from here is generated. */

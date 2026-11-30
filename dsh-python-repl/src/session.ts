@@ -29,7 +29,7 @@ import { withPythonSkillDocument } from './skill-document-binding.ts'
 import { asAgentRequest, asBackgroundRequest, asToolRequest, type AgentRequest, type BackgroundRequest, type HostReplyData } from './protocol.ts'
 import { AgentRuns, type SubagentsLike } from './agent-runs.ts'
 import { describeDenial, LeaseRegistry, type BoundTool } from './lease.ts'
-import { BackgroundGrant, ToolLane, type PipelineLike } from './background-tools.ts'
+import { BackgroundGrant, ToolLane, type PipelineLike, type PythonToolScope } from './background-tools.ts'
 import { argumentFix, catalogBindings, isCatalogBinding, TOP_LEVEL_TOOLS, type ToolSchemaLike } from './catalog.ts'
 import { failedTasksNotice, foreignLanguageHint, missingModuleHint, usageHint } from './hints.ts'
 import { AutoSaveFeedback, INCOMPLETE_RESTORE_NOTICE, RESTORE_TIMEOUT_MS, SNAPSHOT_DEBOUNCE_MS, SNAPSHOT_SUPPORT_TIMEOUT_MS, SNAPSHOT_TIMEOUT_MS, enrichSkippedSnapshot, readRestoreReport, restoreNotice, snapshotFiles, snapshotPresence, snapshotResult, type SnapshotResult, type RestoreSummary, type RestoreReport } from './snapshot.ts'
@@ -105,8 +105,9 @@ interface BackgroundRecipe {
   names: ReadonlySet<string>
   byName: ReadonlyMap<string, ToolSchemaLike>
   catalog: ReadonlyMap<string, BoundTool>
-  /** The live agent the cell runs for; `repl.agent` children belong to it. */
-  agent?: unknown
+  /** Original job owner, even when another cell is queued before this one settles. */
+  host?: HostJobs
+  scope?: PythonToolScope
 }
 
 /** The current kernel's startup imports and subsequent explicit retries. */
@@ -706,6 +707,7 @@ export class ReplSession {
     schemas: readonly ToolSchemaLike[] = [],
     cwd?: string,
     host?: HostJobs,
+    scope?: PythonToolScope,
   ): Promise<CellResult> {
     const byName = new Map(schemas.map((schema) => [schema.name, schema]))
     if (host !== undefined) this.#lastHost = host
@@ -725,7 +727,10 @@ export class ReplSession {
     // the catalog can never describe something this call may not invoke.
     const catalog = new Map(catalogBindings(tools.keys(), schemas))
     for (const [name, fn] of catalog) bound.set(name, fn)
-    const background: BackgroundRecipe = { names: new Set([...tools.keys()].filter((name) => !isCatalogBinding(name))), byName, catalog, ...(host?.agent === undefined ? {} : { agent: host.agent }) }
+    const background: BackgroundRecipe = {
+      names: new Set([...tools.keys()].filter(name => !isCatalogBinding(name))), byName, catalog,
+      ...(host === undefined ? {} : { host }), ...(scope === undefined ? {} : { scope }),
+    }
     return this.#enqueue(code, bound, signal, cwd, background)
   }
 
@@ -1538,7 +1543,7 @@ export class ReplSession {
       job.settle({ status: request.status, ...(request.detail === '' ? {} : { detail: request.detail }) })
       return
     }
-    const host = this.#lastHost
+    const host = this.#recipes.get(request.runId)?.host
     if (!this.#leases.isActive(request.runId) || host === undefined) {
       kernel.reply(id, { status: 'error', error: host === undefined
         ? 'DSH background jobs are not available in this session'
@@ -1595,9 +1600,14 @@ export class ReplSession {
    */
   #backgroundAccess(jobId: string, runId: string, host: HostJobs): { grant?: BackgroundGrant; tools?: Map<string, BoundTool> } {
     const recipe = this.#recipes.get(runId)
-    const pipeline = this.#options.backgroundPipeline
-    if (recipe === undefined || host.agent === undefined || pipeline === undefined) return {}
-    const grant = new BackgroundGrant({ jobId, runId, epoch: this.#epoch, agent: host.agent, names: recipe.names, pipeline: pipeline(), lane: this.#toolLane })
+    if (recipe === undefined || host.agent === undefined) return {}
+    const scope = recipe.scope
+    const pipeline = scope === undefined ? this.#options.backgroundPipeline?.() : Promise.resolve(scope.pipeline)
+    if (pipeline === undefined) return {}
+    const grant = new BackgroundGrant({
+      jobId, runId, epoch: this.#epoch, agent: host.agent, names: recipe.names, schemas: recipe.byName, pipeline, lane: this.#toolLane,
+      ...(scope === undefined ? {} : { origin: scope }),
+    })
     const tools = new Map(recipe.catalog)
     for (const name of recipe.names) {
       const fixed = withArgumentFix(name, withPythonSkillDocument(name, grant.bind(name), this.#options.skills ?? []), recipe.byName.get(name)?.parameters)
@@ -1637,7 +1647,7 @@ export class ReplSession {
     let agent: unknown
     let cell: PanelCell | undefined
     if (lookup.ok) {
-      agent = this.#recipes.get(request.runId)?.agent
+      agent = this.#recipes.get(request.runId)?.host?.agent
       owner = job === undefined ? `cell:${request.runId}` : `job:${request.jobId!}`
       cell = this.#cellsByRun.get(request.runId)
     } else if (lookup.denial.reason === 'unknown-run' && job !== undefined && job.stopped !== true

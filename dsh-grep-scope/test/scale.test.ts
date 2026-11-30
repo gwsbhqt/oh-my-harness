@@ -9,7 +9,7 @@ import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { applyGlobTool } from '@deepseek-ai/dsh-tool-fs-search'
-import { executeOne, mountAgents, mountNativeTools } from './host.ts'
+import { executeOne, mountAgents, mountNativeTools, mountSearchProvider } from './host.ts'
 import { fakeWorkingDirectory } from './working-directory.ts'
 import { GLOB_CAPS, apply, completeRecords, makeGlobTool, skippedDirectories, withSkipGlobs } from '../src/index.ts'
 
@@ -46,6 +46,7 @@ async function harness(fn: (call: Call, dir: string, ctx: Context, agent: Agent)
   Object.defineProperty(agent, 'session', { value: { id: 'scale-agent', header: { id: 'scale-agent', cwd: dir } } })
   const stop = ctx.agents.register(agent)
   const plugin = withPlugin ? await ctx.plugin({ apply, inject: ['tools', 'subprocess', 'systemPrompt', 'agents', 'workingDirectory'] }) : undefined
+  const provider = withPlugin ? await mountSearchProvider(ctx) : undefined
   await tick()
   const registry = ctx.get('tools')!
   let n = 0
@@ -54,6 +55,7 @@ async function harness(fn: (call: Call, dir: string, ctx: Context, agent: Agent)
   }) as never
   try { await fn(call, dir, ctx, agent) } finally {
     await plugin?.dispose()
+    await provider?.dispose()
     stop()
     await scope.dispose()
     rmSync(dir, { recursive: true, force: true })

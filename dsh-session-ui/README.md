@@ -4,7 +4,7 @@ DSH 会话界面的四件小改动，合成一个插件、一个 loader 条目�
 
 | 子开关 | 作用 |
 | --- | --- |
-| `hideFinished` | 会话头栏「后台任务」「子代理」只显示还在跑的；都跑完了按钮整个消失（团队任务板有内容时保留入口）。 |
+| `hideFinished` | 会话面板的「后台任务」和「子代理」只列还在运行的条目。rc.5 在页头显示这些条目，并保留有内容的团队任务板入口。 |
 | `pathMention` | 助手回复里用反引号写、且本机真实存在的路径渲染成可点的提及：左键文件在侧栏预览、目录在系统打开；右键用应用打开；可拖进输入框。 |
 | `runStatus` | 输入框上方一行说清「深度求索中」这会儿卡在哪一步、这一段多久；输入框下方统计卡顶替宿主自带那张，给出更准的会话统计。展开可查看会话用时和 Magpie 输出速度。 |
 | `copySessionId` | 会话头栏一个「复制会话编号」按钮，复制本会话裸编号；网页端加 `#机器名`。贴进输入框时由 dsh-composer 换成引用小块。 |
@@ -29,7 +29,7 @@ profile 的 `dependencies` 用 `link:` 指到本目录，`dsh.profile.bundles` �
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
-| `hideFinished` | `true` | 页头只显示还在跑的后台任务和子代理 |
+| `hideFinished` | `true` | 只显示还在跑的后台任务和子代理 |
 | `pathMention` | `true` | 回复里真实路径可点、可右键打开、可拖入 |
 | `runStatus` | `true` | 输入框上方运行状态行与下方统计卡 |
 | `copySessionId` | `true` | 头栏复制会话编号按钮 |
@@ -46,7 +46,7 @@ profile 的 `dependencies` 用 `link:` 指到本目录，`dsh.profile.bundles` �
 
 ## 工作原理
 
-- `hideFinished`（纯浏览器半，`src/client/hide-finished/`）：用同 id、更小 priority 顶替宿主注册在 `conversation.session.header.actions` 的 `job-list`、`subagent-catalog`，以及 `conversation.session.header.lineage` 的子代理切换框，渲染时原样渲染宿主组件，只把「已结束」的条目滤掉。
+- `hideFinished`（纯浏览器半，`src/client/hide-finished/`）：按宿主实际注册的位置过滤后台任务和子代理。DSH 0.2.3-alpha.3 的会话面板使用相同的目录显示列表与进度，0.2.2-rc.5 使用页头菜单。两个版本的标题切换框都保留当前子代理及其上级。打开会话、查看任务输出、停止任务与重试均使用宿主原有操作。
 - `pathMention` 在助手回复中补上本机确实存在的路径。右键选择应用打开目录时使用宿主自带的打开方式。文件仍可交给已安装的编辑器，终端会打开文件所在目录。解析、打开和显示位置都遵循宿主的连接授权。
 - `runStatus`（宿主 + 浏览器半）：宿主半只听公开事件（`session/event`、`agent/status`、`session/disposed`、`agent/assistant-stream`）和插件钩子计时，记每个会话卡在哪一步，开只读路由 `/dsh-run-status/state`，并登记会话投影 `runStatusTotals`；浏览器半分「等模型/思考/输出」等状态和统计卡。
 - `copySessionId`（从 dsh-session-link 拆出的按钮）：浏览器半在头栏 `conversation.session.header.utilities` 注册 id `copy-session-id` 的小方按钮；机器代号由本包自己的宿主路由 `/api/session-ui.machine` 给出（`scutil --get LocalHostName`，拿不到退回 `os.hostname()`），不依赖别的插件。

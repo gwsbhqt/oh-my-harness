@@ -14,6 +14,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import type {} from '@deepseek-ai/dsh-host-webserver'
+import { isSameOrigin, protectedRoute, requestRejection, type RoutePeer } from '../route-access.ts'
 import { installHookTiming, realEvents } from './hooks.ts'
 import { gatewayUrl, readGatewayJson } from './magpie.ts'
 import { resolveMagpieGateway, type ResolvedMagpieGateway } from './magpie-gateway.ts'
@@ -51,12 +52,6 @@ export function sessionIdOfArgs(args: readonly unknown[]): string | undefined {
     if (typeof direct === 'string') return direct
   }
   return undefined
-}
-
-function sameOrigin(req: IncomingMessage): boolean {
-  const raw = req.headers['sec-fetch-site']
-  const value = Array.isArray(raw) ? raw[0] : raw
-  return value === undefined || value === '' || value === 'same-origin' || value === 'none'
 }
 
 function send(res: ServerResponse, status: number, body: unknown): void {
@@ -154,18 +149,18 @@ export function applyRunStatus(ctx: Context, config: RunStatusHostConfig): void 
 
   ctx.inject(['webServer', 'connection'], (webCtx) => {
     // 宿主与网页在同一个 TypeScript 项目，两个 connection 服务共享名字。
-    const connection = webCtx.get('connection') as unknown as { requestRejection(req: IncomingMessage): 401 | 403 | undefined }
+    const connection = webCtx.get('connection')
     webCtx.effect(() => webCtx.webServer.register({
-      kind: 'exact',
+      ...protectedRoute,
       path: STATE_PATH,
-      handler: async (req: IncomingMessage, res: ServerResponse) => {
-        const rejection = connection.requestRejection(req)
+      handler: async (req: IncomingMessage, res: ServerResponse, peer?: RoutePeer) => {
+        const rejection = requestRejection(connection, req, peer)
         if (rejection !== undefined) {
           res.writeHead(rejection, { 'cache-control': 'no-store' })
           res.end()
           return
         }
-        if (req.method !== 'GET' || !sameOrigin(req)) return send(res, 403, { error: 'forbidden' })
+        if (req.method !== 'GET' || !isSameOrigin(req)) return send(res, 403, { error: 'forbidden' })
         const url = new URL(req.url ?? '/', 'http://local')
         const session = url.searchParams.get('session')
         if (session === null || session === '') return send(res, 200, { running: tracker.runningIds() })

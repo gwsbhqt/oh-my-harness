@@ -1,12 +1,13 @@
 # dsh-python-repl bundle 补丁层：把 Host 的 ctx.ptcRuntime 换成持久 Python 内核。
 #
 # 两件事必须一起做，缺一不可：
-#   1. 关掉官方 TypeScript 后端（0.1.7 的 dsh-ptc-runtime-node，补丁 id 是 ptc-runtime）
+#   1. 关掉官方 TypeScript 后端（dsh-ptc-runtime-node，补丁 id 是 ptc-runtime）
 #   2. 插入本插件
-# 因为 ptcRuntime 是**单例服务**：两个后端同时注册，后注册的未必赢，
-# 而 dsh-tools 只会拿到 ctx.get('ptcRuntime') 的那一个。
+# ptcRuntime 是单例服务。已有后端时，再注册另一个会导致启动失败。
 #
-# 影响范围：Host 这一层只剩 Python 后端，PTC 模式的 run_code 走它。
+# PTC 模式使用其声明所在的作用域：rc.5 的执行器可直接调用 Python，
+# alpha.3 的内置注册表只收 TypeScript，由插件在模式内换成 Python 注册表。
+# 标准模式和未开启 PTC 的创造模式仍继承宿主的原生工具。
 # workflow-ptc（工作流引擎）要求 TypeScript 后端，因此 Python 组合禁用工作流；
 # 子代理编排由 Python 代码格承担：
 #   - Host 这一层的 workflow-ptc、tool-workflow 在下面关掉；
@@ -14,10 +15,9 @@
 #     插件启动后在模式注册表的记录上关掉再按宿主的方式重新挂载（src/preset-workflow.ts），
 #     和官方 PTC 模式的写法一样。
 #
-# 关掉本插件不需要动这里：在 profile 的 cordis.patch.yml 里给同一个 id 写
-# `disabled: true`（GUI 的「插件列表」页点禁用写的也是那一行）——但记得
-# 同时把 ptc-runtime 那条 disabled 去掉，否则就没有 ptc runtime 了。
-# 插件卸载时会把模式里关掉的工作流按原样还回去。
+# 单独切回 TypeScript 时，先在配置或插件列表里禁用 python-repl，
+# 再重新启用 ptc-runtime。需要宿主工作流时也重新启用相应的工作流行。
+# 插件卸载时还原模式里的工作流和 PTC 注册表声明。
 - id: ptc-runtime
   disabled: true
 
@@ -32,7 +32,7 @@
       name: "dsh-python-repl"
       config:
         # PTC 创造模式：默认关闭。打开后把 DSH 自带的「创造模式」（id `cordis`）改造成
-        # PTC 创造模式（模型只看到 run_code、补 tool-office、网页文案改「PTC 创造模式」），
+        # PTC 创造模式（模型只看到 run_code，并继承当前 PTC 模式里的文档工具），
         # 关掉即还原成官方样子。设置卡里的开关写的就是这一项。
         ptcCreativeMode: false
         # 会话内核用哪个 Python 建专用 venv。**必须 >= 3.11**，和 Prime 内核的下限一致。

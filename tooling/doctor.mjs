@@ -212,8 +212,22 @@ export async function doctor(options={}) {
       const overlay=path.join(temp,'startup.patch.yml');
       const patch=startupOverlay(data.entries,path.join(here,'ready-probe.mjs'));
       await fs.writeFile(overlay,patch);
-      const startup=await execute(cli,['--profile','probe','--patch',overlay]);
-      checks.push(check('isolated-startup',startup.ok&&startup.stdout.includes('DSH_DOCTOR_READY:'),startup.ok&&startup.stdout.includes('DSH_DOCTOR_READY:')?'实际 App CLI 已完成宿主挂载与启动审计；未调用模型':failureText(startup,timeoutMs,'试启动'),startup.timedOut?'试启动超过时限被停掉，输出里的警告多半不是原因：先用 dsh-use doctor --timeout-ms 300000 重查；放宽后通过就是启动变慢，查是哪个插件拖慢了启动':'修复启动日志中的根因；显式 disabled 条目不当成静默禁用',{exitCode:startup.code,timedOut:startup.timedOut}));
+      const startupEnv = {...env, DSH_DOCTOR_WARM_PYTHON: '0'};
+      if (options.full && data.entries.some(entry => entry.name === 'dsh-python-repl' && !entry.disabled)) {
+        const kernelPath = path.join('plugins','python-repl','kernel-venv');
+        const source = path.join(home, kernelPath), target = path.join(isolated, kernelPath);
+        if (await exists(source)) {
+          // Only reuse installed interpreters. Sessions, snapshots and test variables belong to the temporary home.
+          await fs.mkdir(path.dirname(target), {recursive:true});
+          await fs.symlink(source, target);
+          startupEnv.DSH_DOCTOR_WARM_PYTHON = '1';
+        } else buildUnverified.push('尚未初始化的 Python 内核连续执行');
+      }
+      const startup=await execute(cli,['--profile','probe','--patch',overlay],{env:startupEnv});
+      const readyLine = startup.stdout.split('\n').find(line => line.startsWith('DSH_DOCTOR_READY:'));
+      const ready = readyLine && JSON.parse(readyLine.slice('DSH_DOCTOR_READY:'.length));
+      const startedCleanly = startup.ok && ready?.ready === true;
+      checks.push(check('isolated-startup',startedCleanly,startedCleanly?'实际 App CLI 已完成宿主挂载与会话请求检查，未调用模型':failureText(startup,timeoutMs,'试启动'),startup.timedOut?'试启动超过时限被停掉，输出里的警告多半不是原因：先用 dsh-use doctor --timeout-ms 300000 重查；放宽后通过就是启动变慢，查是哪个插件拖慢了启动':'修复启动日志中的根因；显式 disabled 条目不当成静默禁用',{exitCode:startup.code,timedOut:startup.timedOut,...(ready?.verified ? {verified:ready.verified} : {})}));
       if(options.full){
         const fullManifest=structuredClone(manifest);fullManifest.dsh.profile.bundles=fullManifest.dsh.profile.bundles.filter(n=>n!=='@deepseek-ai/dsh-desktop-app'&&n!=='@deepseek-ai/dsh-web-app');fullManifest.dsh.profile.bundles.push('@deepseek-ai/dsh-headless');await fs.writeFile(path.join(copy,'package.json'),JSON.stringify(fullManifest));
         const fullOverlay=path.join(temp,'model.patch.yml');await fs.writeFile(fullOverlay,patch.split('- insert:')[0]);

@@ -1,5 +1,5 @@
 /**
- * Turn workflows off in every agent preset.
+ * Configure presets for the Host Python runtime.
  *
  * This plugin replaces the Host-level `ptcRuntime` with the Python kernel, and
  * `@deepseek-ai/dsh-workflow-ptc` throws while loading under any runtime whose
@@ -8,6 +8,7 @@
  * cells provide subagent orchestration here; switch off each enabled workflow
  * row, as the shipped PTC preset does, without retaining a TypeScript runtime.
  * The Host-level rows are switched off in this plugin's cordis.patch.yml.
+ * The PTC preset also needs a Python root when its declared registry only accepts TypeScript.
  *
  * A profile patch cannot reach rows inside a preset declaration. So the rewrite
  * happens on the preset registry's own records, and each record is remounted
@@ -18,6 +19,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import { updateWorkflowGuard } from '../../tooling/runtime/workflow-guard.mjs'
+import { PTC_ID, updatePtcRegistry } from './preset-ptc.ts'
 
 /** Structural view of `AgentPresetRegistry`. */
 export interface PresetDefinition {
@@ -53,6 +55,12 @@ export function withoutWorkflow(rows: readonly unknown[]): unknown[] | undefined
 /** Remove only this plugin's reason for disabling each workflow row. */
 export function withWorkflowRestored(rows: readonly unknown[]): unknown[] | undefined {
   return updateWorkflowGuard(rows, 'python-repl', false)
+}
+
+function updatePreset(id: string, rows: readonly unknown[], enabled: boolean): unknown[] | undefined {
+  const workflows = enabled ? withoutWorkflow(rows) : withWorkflowRestored(rows)
+  if (id !== PTC_ID) return workflows
+  return updatePtcRegistry(workflows ?? rows, enabled) ?? workflows
 }
 
 /**
@@ -121,17 +129,17 @@ export function installPresetWorkflowOff(
   const previous = Object.getOwnPropertyDescriptor(registry, 'register')
   const original = ownOrInherited(registry, 'register')?.value as PresetRegistry['register']
   function register(this: unknown, definition: PresetDefinition): Promise<unknown> {
-    const plugins = active ? withoutWorkflow(definition.plugins) : undefined
-    if (plugins !== undefined) logger.info(`python-repl: preset ${definition.id} has workflows switched off`)
+    const plugins = active ? updatePreset(definition.id, definition.plugins, true) : undefined
+    if (plugins !== undefined) logger.info(`python-repl: adapted preset ${definition.id}`)
     return original.call(this, plugins === undefined ? definition : { ...definition, plugins })
   }
   Object.defineProperty(registry, 'register', { value: register, writable: true, configurable: true, enumerable: false })
 
   for (const record of registry.definitions.values()) {
-    void remount(registry, record, withoutWorkflow, warn).then((done) => {
+    void remount(registry, record, rows => updatePreset(record.config.id, rows, true), warn).then((done) => {
       if (!done) return
-      if (record.broken === undefined) logger.info(`python-repl: preset ${record.config.id} remounted with workflows switched off`)
-      else logger.warn(`python-repl: preset ${record.config.id} still fails with workflows switched off: ${record.broken}`)
+      if (record.broken === undefined) logger.info(`python-repl: remounted preset ${record.config.id}`)
+      else logger.warn(`python-repl: preset ${record.config.id} still fails: ${record.broken}`)
     })
   }
 
@@ -142,7 +150,7 @@ export function installPresetWorkflowOff(
       if (previous === undefined) delete (registry as { register?: unknown }).register
       else Object.defineProperty(registry, 'register', previous)
     }
-    await Promise.all([...registry.definitions.values()].map((record) => remount(registry, record, withWorkflowRestored, warn)))
+    await Promise.all([...registry.definitions.values()].map((record) => remount(registry, record, rows => updatePreset(record.config.id, rows, false), warn)))
   }
 }
 

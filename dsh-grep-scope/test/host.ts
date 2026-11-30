@@ -3,16 +3,40 @@ import type { Context } from '@deepseek-ai/cordis'
 import { AgentRegistry } from '@deepseek-ai/dsh-agent'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { ToolRuntime, type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
-import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as SearchProvider from '@deepseek-ai/dsh-tool-fs-search'
+import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
+
+const require = createRequire(import.meta.url)
+
+/** alpha 使用根注册表新包名；rc 开发依赖仍提供旧执行器包名。 */
+export async function loadFirstAvailable(names: string[]): Promise<Record<string, any>> {
+  for (const name of names) {
+    try {
+      return await import(pathToFileURL(require.resolve(name)).href)
+    } catch (error) {
+      if ((error as { code?: unknown }).code !== 'MODULE_NOT_FOUND') throw error
+    }
+  }
+  throw new Error(`找不到测试宿主模块：${names.join(' 或 ')}`)
+}
 
 export async function mountAgents(ctx: Context): Promise<void> {
   if ((ctx as unknown as { get(name: string): unknown }).get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry as never, {} as never)
   await ctx.plugin(AgentRegistry)
 }
 
+export async function mountSearchProvider(ctx: Context) {
+  return ctx.plugin(SearchProvider, { sampleOverCapGlobResults: false })
+}
+
 export async function mountNativeTools(ctx: Context): Promise<void> {
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeExecutor)
+  const NativeRegistry = await loadFirstAvailable([
+    '@deepseek-ai/dsh-tool-registry-native',
+    '@deepseek-ai/dsh-tool-executor-native',
+  ])
+  await ctx.plugin(NativeRegistry as any)
 }
 
 interface Call { callId: string; name: string; arguments: Record<string, unknown>; agent?: unknown; signal: AbortSignal }

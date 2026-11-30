@@ -5,19 +5,17 @@ import { tmpdir } from 'node:os'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { executeOne, mountAgents, mountNativeTools } from './host.ts'
+import { executeOne, loadFirstAvailable, mountAgents, mountNativeTools, mountSearchProvider } from './host.ts'
 import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import { defineTool } from '@deepseek-ai/dsh-tools'
-import { projectToolSchema } from '@deepseek-ai/dsh-tools'
-import { renderToolsSdkPy } from '@deepseek-ai/dsh-tool-executor-ptc'
+import { projectToolSchema, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { fakeWorkingDirectory } from './working-directory.ts'
-import { apply, makeGrepTool } from '../src/index.ts'
+import { apply } from '../src/index.ts'
 
 const tick = () => new Promise<void>(resolve => setImmediate(resolve))
 
-test('real agent registry shadows ancestor grep and exposes scope in Python SDK', async () => {
+test('provider registration respects later restrictions, reaches the program SDK and restores on unload', async () => {
   const ctx = new Context()
   await mountAgents(ctx)
   await ctx.plugin(SystemPrompt)
@@ -37,32 +35,39 @@ test('real agent registry shadows ancestor grep and exposes scope in Python SDK'
   const agentScope = createScope(ctx, agent, { parent: ancestor })
   Object.defineProperty(agent, 'ctx', { value: agentScope.ctx })
   Object.defineProperty(agent, 'session', { value: { id: 'grep-agent', header: { id: 'grep-agent', cwd: dir } } })
-  ancestorScope.ctx.get('tools')!.register(defineTool({
-    name: 'grep', description: 'Unmodified built-in grep',
-    parameters: { pattern: { type: 'string', required: true } },
-    output: { schema: { type: 'null' }, render: () => [] }, execute: async () => null,
-  }))
   const registry = ctx.get('tools')!
-  const original = registry.get('grep', agent)
-  assert.ok(original)
-  const mockCtx = { tools: registry } as Context
-  assert.equal(typeof makeGrepTool(mockCtx).execute, 'function')
   const stop = ctx.agents.register(agent)
-  assert.equal(registry.get('grep', agent), original, 'already-open agent still uses official grep before activation')
-  const plugin = await ctx.plugin({ apply, inject: ['tools', 'subprocess', 'systemPrompt', 'agents', 'workingDirectory'] })
-  await tick()
+  const plugin = await ctx.plugin({ apply })
+  assert.equal(registry.get('grep', agent), undefined, 'the extension alone grants no search tools')
+  const provider = await mountSearchProvider(ancestorScope.ctx)
   try {
     const replacement = registry.get('grep', agent)
     assert.ok(replacement)
-    assert.notEqual(replacement, original)
-    assert.equal(registry.get('grep', ancestor), original)
-    // 0.2.2-rc.1 删了 sdkSchemas：照官方 PTC 执行器，可见定义投影成 schema 再补输出类型。
-    const schema = registry.definitions(agent).filter(row => row.name === 'grep').map(row => ({ ...projectToolSchema(row, false), output: row.output.schema }))[0]
+    assert.equal(registry.get('grep', ancestor), replacement)
+    const lift = agent.ctx.get('tools')!.restrict({ deny: ['grep'] })
+    assert.equal(registry.get('grep', agent), undefined, 'a later restriction also hides the replacement')
+    assert.ok(registry.get('glob', agent))
+    lift()
+    // rc 的执行器直接列可见定义；alpha 改从原生根注册表读取，再生成对应语言的程序接口。
+    const scopedRegistry = registry as unknown as {
+      setRoot?: unknown
+      getAll(scope: unknown): readonly ToolDefinition[]
+      definitions(scope: unknown): readonly ToolDefinition[]
+    }
+    const rows = typeof scopedRegistry.setRoot === 'function'
+      ? scopedRegistry.getAll(agent)
+      : scopedRegistry.definitions(agent)
+    const schema = rows.filter(row => row.name === 'grep').map(row => ({ ...projectToolSchema(row, false), output: row.output.schema }))[0]
     assert.ok(schema)
     assert.ok('scope' in (schema.parameters as { properties: Record<string, unknown> }).properties)
-    const sdk = renderToolsSdkPy([schema as never])
+    const ptc = await loadFirstAvailable([
+      '@deepseek-ai/dsh-tool-registry-ptc',
+      '@deepseek-ai/dsh-tool-executor-ptc',
+    ])
+    const typescript = 'renderToolsSdk' in ptc
+    const sdk = typescript ? ptc['renderToolsSdk']([schema]) : ptc['renderToolsSdkPy']!([schema])
     assert.match(sdk, /scope/)
-    assert.match(sdk, /unreadable: NotRequired\[/, 'the partial-result field is optional so the official {matches} shape stays valid')
+    assert.match(sdk, typescript ? /unreadable\?:/ : /unreadable: NotRequired\[/, 'the partial-result field is optional so the official {matches} shape stays valid')
     assert.match(replacement.description, /scope all includes hidden and ignored/)
     const call = async (scope: 'normal' | 'all') => executeOne(registry, {
       callId: `grep-${scope}` as never, name: 'grep', arguments: { pattern: 'needle_here', scope },
@@ -85,11 +90,15 @@ test('real agent registry shadows ancestor grep and exposes scope in Python SDK'
     assert.match(JSON.stringify(afterCd), new RegExp(`相对路径按工作区 ${elsewhere.replace(/[/.]/g, '\\$&')} 解析`), 'paths resolve against the current working directory, not the starting one')
     moved.delete('grep-agent')
     await plugin.dispose()
-    assert.equal(registry.get('grep', agent), original, 'plugin unload restores official grep on the same agent')
+    const restored = registry.get('grep', agent)
+    assert.ok(restored)
+    assert.notEqual(restored, replacement)
+    assert.equal(Object.hasOwn((restored.parameters as { properties: object }).properties, 'scope'), false)
   } finally {
     await plugin.dispose()
+    await provider.dispose()
     stop()
-    assert.equal(registry.get('grep', agent), original)
+    assert.equal(registry.get('grep', agent), undefined)
     await agentScope.dispose()
     await ancestorScope.dispose()
     rmSync(dir, { recursive: true, force: true })

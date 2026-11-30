@@ -84,8 +84,8 @@ function assertPrimitives(source: string, label: string): void {
   const id = String.raw`[\w$]+`
   const re = (pattern: string) => new RegExp(pattern)
   assert.match(code, re(String.raw`\.inLink===(?:true|!0)\?void 0:${id}\.fileMentions\?\.resolve\(${id}\)`), `${label}: Markdown 仍把行内代码原文交给 fileMentions.resolve`)
-  assert.match(code, re(String.raw`${id}!==void 0(?:\)return |\?)(?:${id}\.)?jsx\("code",\{children:(?:${id}\.)?jsxs\("button",\{type:"button",className:${id}\.fileMention,title:${id}\.title,"aria-label":${id}\.label,onClick:${id}\.open,`), `${label}: 提及仍画成 code > button（右键和拖拽按这个认），点提及仍调 mention.open`)
-  assert.match(code, re(String.raw`(?:${id}\.)?jsxs\("button",\{type:"button",className:${id}\(${id}\.fileMention,${id}\.fileLink\),title:${id}===void 0\?${id}\.path:void 0,[\s\S]{0,200}children:\[${id}&&(?:${id}\.)?jsx\(`), `${label}: Markdown 文件链接仍是带 title（路径）、以图标开头的 button`)
+  assert.match(code, re(String.raw`${id}!==void 0(?:\)return\s*|\?)(?:\(0,)?(?:${id}\.)?jsx\)?\("code",\{children:(?:\(0,)?(?:${id}\.)?jsxs\)?\("button",\{type:"button",className:${id}\.fileMention,title:${id}\.title,"aria-label":${id}\.label,onClick:${id}\.open,`), `${label}: 提及仍画成 code > button（右键和拖拽按这个认），点提及仍调 mention.open`)
+  assert.match(code, re(String.raw`(?:\(0,)?(?:${id}\.)?jsxs\)?\("button",\{type:"button",className:${id}\(${id}\.fileMention,${id}\.fileLink\),title:${id}===void 0\?${id}\.path:void 0,[\s\S]{0,200}children:\[${id}&&(?:\(0,)?(?:${id}\.)?jsx\)?\(`), `${label}: Markdown 文件链接仍是带 title（路径）、以图标开头的 button`)
   // 右键菜单定位：0.2.2-rc.2 起宿主菜单不认 getAnchorRect，只认 anchorPoint，按它把锚点固定在鼠标处。
   assert.match(code, /anchorPoint[:,}]/, `${label}: 宿主菜单仍收 anchorPoint`)
   assert.match(code, re(String.raw`\{position:"fixed",left:${id}\.x,top:${id}\.y,width:0,height:0\}`), `${label}: 宿主菜单仍把锚点固定在 anchorPoint 处`)
@@ -136,7 +136,7 @@ function assertHostShape(chatSource: string, conversationSource: string, openInA
   assert.ok(hasRoute(openInApp, 'OPEN_IN_APP_APPS', '/open-in-app/apps'), `${label}: 本机应用清单接口仍是 open-in-app/apps`)
   assert.ok(hasRoute(openInApp, 'OPEN_IN_APP_ICON_PREFIX', '/open-in-app/icon'), `${label}: 应用图标接口仍是 open-in-app/icon/<id>`)
   assert.ok(hasRoute(openInApp, 'OPEN_IN_APP_OPEN', '/open-in-app/open'), `${label}: 目录在指定应用打开的路由仍是 open-in-app/open`)
-  has(openInApp, 'if(Array.isArray(payload.apps))apps=payload.apps.filter(id=>typeof id==="string")', `${label}: 清单接口仍返回 {apps: string[]}`)
+  assert.match(openInApp, /if\(Array\.isArray\(payload\??\.apps\)\)apps=payload\.apps\.filter\(id=>typeof id==="string"\)/, `${label}: 清单接口仍返回 {apps: string[]}`)
   has(openInApp, 'const NS="open-in-app";', `${label}: 应用名文案命名空间仍是 open-in-app`)
   has(openInApp, '"app.finder":"访达",', `${label}: 应用名文案键仍是 app.<id>`)
   // 粘贴：编辑器的粘贴处理注册在编辑器上，文档捕获阶段的监听先到，拦下后它就不会再插一遍。
@@ -170,6 +170,19 @@ function assertSlots(source: string, label: string): void {
   assert.match(slots, /\(a\.options\.priority\?\?0\)-\(b\.options\.priority\?\?0\)/, `${label}: 仍按优先级升序取胜者`)
 }
 
+function clientSource(packageName: string): string {
+  try {
+    return readFileSync(require.resolve(`@deepseek-ai/${packageName}/client`), 'utf8')
+  } catch (error) {
+    if (!['MODULE_NOT_FOUND', 'ERR_PACKAGE_PATH_NOT_EXPORTED'].includes(String((error as { code?: unknown }).code))) throw error
+    return readFileSync(require.resolve(`@deepseek-ai/${packageName}`), 'utf8')
+  }
+}
+
+function slotsSource(): string {
+  return clientSource('dsh-client-ui-slots')
+}
+
 describe('宿主助手回复组件', () => {
   it('开发依赖的宿主形状和插件的假设一致', () => {
     assertHostShape(
@@ -180,8 +193,8 @@ describe('宿主助手回复组件', () => {
       readFileSync(require.resolve('@deepseek-ai/dsh-api-gateway/client'), 'utf8'),
       'dev dependency',
     )
-    assertPrimitives(readFileSync(require.resolve('@deepseek-ai/dsh-client-ui-primitives'), 'utf8'), 'dev dependency')
-    assertSlots(readFileSync(require.resolve('@deepseek-ai/dsh-client-ui-slots'), 'utf8'), 'dev dependency')
+    assertPrimitives(clientSource('dsh-client-ui-primitives'), 'dev dependency')
+    assertSlots(slotsSource(), 'dev dependency')
   })
 
   it('本机 DeepSeek Harness App 的宿主形状和插件的假设一致', (t) => {

@@ -44,7 +44,9 @@
         "tooling/tsdown.mjs",
         "tooling/tsdown.d.mts",
         "tooling/tsconfig.base.json",
-        "tooling/tsconfig.node.json"
+        "tooling/tsconfig.node.json",
+        "tooling/runtime/tool-provider.mjs",
+        "tooling/runtime/tool-provider.d.mts"
       ]
     }
   },

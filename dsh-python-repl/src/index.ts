@@ -15,7 +15,8 @@ import Schema from '@deepseek-ai/schemastery'
 // Side-effect type imports: they bring in the module augmentation that declares
 // `ctx.systemPrompt` and the `system-prompt/assemble` event.
 import type {} from '@deepseek-ai/dsh-system-prompt'
-import * as dshTools from '@deepseek-ai/dsh-tools'
+import { projectToolSchema, type ToolDefinition, type ToolDispatchExecution } from '@deepseek-ai/dsh-tools'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { PtcRuntime, type PtcRunRequest, type PtcRunResult, type PtcRunSpec } from '@deepseek-ai/dsh-ptc-runtime'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
@@ -29,17 +30,16 @@ import { controlRoute, nameRoute, panelRoute, previewRoute, type PanelWebServer 
 import type { PanelControlAction, PanelControlResult, PanelNameAction, PanelNameResult, PanelState } from './panel-types.ts'
 import type { BoundTool } from './lease.ts'
 import { rewritePythonSkillDispatchLog } from './skill-document-binding.ts'
-import { renderResidentAccess, renderSkillCatalog, rewriteSdkSection, RUN_CODE_EXECUTION_INSTRUCTIONS, renderToolSummaries } from './prompt.ts'
+import { renderPythonToolSection, renderSkillCatalog, rewriteSdkSection, RUN_CODE_EXECUTION_INSTRUCTIONS } from './prompt.ts'
 import { isSubagentAgent, isSubagentHeader } from './subagent.ts'
 import type {} from '@deepseek-ai/dsh-tool-executor-ptc'
-import { renderToolsSdkPy } from '@deepseek-ai/dsh-tool-executor-ptc'
-import { TOP_LEVEL, type ToolSchemaLike } from './catalog.ts'
+import { type ToolSchemaLike } from './catalog.ts'
 import { applyPresetWorkflowOff } from './preset-workflow.ts'
 import { applyPtcCreatorToggle } from './ptc-creator.ts'
 import { createPresentationGuard } from './presentation-guard.ts'
 import { boundCellOutput, type SaveOutput } from './output-budget.ts'
 import { redactHome } from './redact.ts'
-import { sharedPipeline, type PipelineLike } from './background-tools.ts'
+import { sharedPipeline, type PythonToolScope } from './background-tools.ts'
 import type { SubagentsLike } from './agent-runs.ts'
 import { JobNotices, listUnfinished, unfinishedNotice, type ChildCatalogEntry, type HostJobs, type JobsService } from './bash-jobs.ts'
 import { copyKernelSources, sharedCoreRoot } from './kernel-sources.ts'
@@ -61,6 +61,22 @@ interface SpillStoreLike {
     suggestedName: string
     content: string
   }): Promise<{ locator: unknown; bytes?: number; retrievalHint?: string }>
+}
+
+/** The executor-based host supplies step admission on its dispatch record. */
+interface LegacyTools {
+  definitions(agent?: unknown, toolSet?: unknown): readonly ToolDefinition[]
+  executable?(name: string, agent?: unknown, toolSet?: unknown): ToolDefinition | undefined
+  get(name: string, agent?: unknown, toolSet?: unknown): ToolDefinition | undefined
+}
+
+function projectSchema(definition: ToolDefinition): ToolSchemaLike {
+  return { ...projectToolSchema(definition, true), output: structuredClone(definition.output.schema) }
+}
+
+/** rc.5 renders log lines with newlines; alpha.3 concatenates ordered text fragments. */
+function cellResult(logs: string[], error?: PtcRunResult['error']) {
+  return { logs, output: logs.length ? [{ type: 'text' as const, text: logs.join('\n') }] : [], ...(error ? { error } : {}) }
 }
 
 const packageRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -216,7 +232,7 @@ export const Config = Schema.object({
     .default(false)
     .description(
       'Off by default. When on, DSH\'s built-in Creator mode (id `cordis`) is turned into PTC Creator mode at runtime: it gets the PTC preset\'s tool-presentation '
-      + 'row (the model only sees run_code) and carries the PTC-only general tools (currently `tool-office`: Office render/convert/recalculate). '
+      + 'row (the model only sees run_code) and carries the PTC-only general tools (`tool-office` on rc.5 or `tool-document` on alpha.3). '
       + 'The Creator mode keeps its built-in id and no name, so existing Creator-mode sessions still work; workflows stay off in every preset regardless (see preset-workflow). '
       + 'Toggling applies immediately: the rewrite is installed or removed in place without restarting existing kernels.',
     ),
@@ -264,6 +280,8 @@ const UNFINISHED_SHOWN = 10
 
 export class PythonReplRuntime extends PtcRuntime {
   readonly language = 'python'
+  override get programFormat(): 'repl' { return 'repl' }
+  private readonly legacyCalls = new AsyncLocalStorage<ToolDispatchExecution>()
   // 0.2.2-rc.1 起 run_code 的说明由官方执行器拼：通用一句 + 这一段；改不了工具数组。
   override get executionInstructions(): string { return RUN_CODE_EXECUTION_INSTRUCTIONS }
   /** Per-cell budgets: run_code then accepts timeoutMs (dsh-tool-executor-ptc); expiry cancels the cell. */
@@ -357,6 +375,9 @@ export class PythonReplRuntime extends PtcRuntime {
     }) as never, { global: true })
     ctx.inject(['tools' as never], (scoped) => {
       this.toolsContext = scoped
+      if (typeof (scoped.tools as Partial<LegacyTools>).definitions === 'function') {
+        scoped.on('tools/execute', (exec, next) => exec.name === 'run_code' ? this.legacyCalls.run(exec, next) : next())
+      }
       scoped.effect(() => () => { if (this.toolsContext === scoped) this.toolsContext = undefined }, 'python-repl tool pipeline context')
     })
     // skill settings provider lists these on its settings page instead of scanning again.
@@ -455,25 +476,27 @@ export class PythonReplRuntime extends PtcRuntime {
   /**
    * Execute one cell.
    *
-   * `PtcRunSpec` carries no agent field, so session identity comes from
-   * the host's initiator boundary: the agent loop wraps its dispatch in
-   * `withInitiator`, and `currentInitiator()` is read here, before the first
-   * await. Each session gets its own kernel; two sessions never share a heap.
+   * The registry supplies the owner and the frozen source of this cell's tools.
+   * On executor hosts the current initiator and the enclosing dispatch supply them.
    *
    * Fails closed when no identity is available — an agentless call must not
    * silently land in a shared kernel with someone else's variables.
    */
-  async run(spec: PtcRunSpec): Promise<PtcRunResult> {
-    const identity = this.resolveIdentity()
-    const subagent = isSubagentAgent(this.ctx.get('agents')?.currentInitiator())
-    const host = this.hostJobs()
-    const cwd = this.currentCwd() ?? spec.cwd
-    if (identity.kind === 'denied') {
-      return {
-        logs: [],
-        error: { kind: 'exception', message: identity.message },
-      }
+  async run(spec: PtcRunSpec & { pythonToolScope?: PythonToolScope }): Promise<ReturnType<typeof cellResult>> {
+    const registered = spec.pythonToolScope
+    const caller = registered?.agent ?? this.legacyCalls.getStore()?.agent
+    if ((registered || (caller && spec.stateOwner)) && caller !== spec.stateOwner) {
+      return cellResult([], { kind: 'exception', message: 'The Python tool registration belongs to a different execution owner.' })
     }
+    const identity = this.resolveIdentity(caller)
+    if (identity.kind === 'denied') return cellResult([], { kind: 'exception', message: identity.message })
+    const agent = caller ?? this.ctx.get('agents')?.currentInitiator()
+    const tools = collectBindings(spec)
+    const scope = registered ?? this.legacyToolScope(agent, tools)
+    const schemas = scope?.schemas ?? this.visibleSchemas(agent)
+    const subagent = isSubagentAgent(agent)
+    const host = this.hostJobs(agent)
+    const cwd = this.currentCwd(agent) ?? spec.cwd
     let session = this.sessions.get(identity.key)
     if (session === undefined) {
       try {
@@ -482,13 +505,9 @@ export class PythonReplRuntime extends PtcRuntime {
       } catch (error) {
         // No interpreter satisfies the floor: fail this cell with the remedy
         // instead of starting a kernel that cannot clean up after itself.
-        return {
-          logs: [],
-          error: { kind: 'exception', message: redactHome(error instanceof Error ? error.message : String(error)) },
-        }
+        return cellResult([], { kind: 'exception', message: redactHome(error instanceof Error ? error.message : String(error)) })
       }
     }
-    const tools = collectBindings(spec)
     const budget = cellBudget(spec.signal, spec.timeoutMs)
     let result: Awaited<ReturnType<ReplSession['runCell']>>
     try {
@@ -496,27 +515,25 @@ export class PythonReplRuntime extends PtcRuntime {
         spec.program,
         tools,
         budget.signal,
-        this.visibleSchemas(this.ctx.get('agents')?.currentInitiator()),
+        schemas,
         cwd,
         host,
+        scope,
       )
     } finally {
       budget.dispose()
     }
-    if (result.error === undefined) return { logs: [...result.logs] }
+    if (result.error === undefined) return cellResult([...result.logs])
     // Failed cells only: keep the account name and home-directory paths out of the error block, and redact the
     // captured output that rides along with it. A successful cell keeps real paths so the model can act on them.
     const logs = result.logs.map(redactHome)
     if (result.error.kind === 'abort' && budget.expired && !(spec.signal?.aborted ?? false)) {
-      return { logs, error: { kind: 'timeout', message: redactHome(timeoutMessage(spec.timeoutMs as number, result.error.message)) } }
+      return cellResult(logs, { kind: 'timeout', message: redactHome(timeoutMessage(spec.timeoutMs as number, result.error.message)) })
     }
-    return {
-      logs,
-      error: {
-        kind: result.error.kind === 'abort' ? 'abort' : result.error.kind === 'worker-exit' ? 'worker-exit' : 'exception',
-        message: redactHome(result.error.message),
-      },
-    }
+    return cellResult(logs, {
+      kind: result.error.kind === 'abort' ? 'abort' : result.error.kind === 'worker-exit' ? 'worker-exit' : 'exception',
+      message: redactHome(result.error.message),
+    })
   }
 
   /**
@@ -529,7 +546,7 @@ export class PythonReplRuntime extends PtcRuntime {
    *
    * @internal
    */
-  resolveIdentity(): { kind: 'ok'; key: string } | { kind: 'denied'; message: string } {
+  resolveIdentity(owner?: object): { kind: 'ok'; key: string } | { kind: 'denied'; message: string } {
     const registry = this.ctx.get('agents')
     if (registry === undefined) {
       return {
@@ -541,7 +558,13 @@ export class PythonReplRuntime extends PtcRuntime {
     }
     let agent: { id?: string; sessionId?: string } | undefined
     try {
-      agent = registry.currentInitiator() as { id?: string; sessionId?: string } | undefined
+      agent = registry.currentInitiator()
+      if (owner !== undefined && agent !== owner) {
+        if (!registry.list().some(live => live === owner)) {
+          return { kind: 'denied', message: 'The Python tool registration has no matching live agent for this execution.' }
+        }
+        agent = owner
+      }
     } catch (error) {
       return {
         kind: 'denied',
@@ -678,25 +701,19 @@ export class PythonReplRuntime extends PtcRuntime {
    * @internal
    */
   visibleSchemas(scope?: unknown, toolSet?: unknown): ToolSchemaLike[] {
-    const registry = this.ctx.get('tools') as { definitions?: (scope?: unknown, toolSet?: unknown) => unknown } | undefined
+    const registry = this.ctx.get('tools') as Partial<LegacyTools> | undefined
     try {
-      // Pass the CALLING agent as the viewing scope. Omitting it yields the
-      // global view, where scope-registered core tools (bash/read/write/edit/
-      // glob/grep/present/subagent/...) appear as bare names with no
-      // description and no parameters — so `tools.describe("bash")` returned
-      // nothing useful, which is exactly the case disclosure exists to serve.
-      // The scoped projection must retain descriptions and parameter schemas.
-      // As the PTC executor's renderSdk does: project the visible definitions, then add output types.
-      const project = (dshTools as unknown as Record<string, unknown>)['projectToolSchema'] as ((definition: unknown, withCallbacks: boolean) => object) | undefined
-      const definitions = registry?.definitions?.(scope, toolSet)
-      if (Array.isArray(definitions) && typeof project === 'function') {
-        return definitions.map((definition) => ({ ...project(definition, false), output: (definition as { output?: { schema?: unknown } }).output?.schema }) as ToolSchemaLike)
-      }
+      return registry?.definitions?.(scope, toolSet).map(projectSchema) ?? []
     } catch {
-      // A registry that refuses introspection is not fatal: the catalog falls
-      // back to bare names from the bindings, which are always accurate.
+      return []
     }
-    return []
+  }
+
+  /** The registry supplies the exact declarations of the step whose Python entry is visible. */
+  renderPythonSdk(agent: unknown, schemas: readonly ToolSchemaLike[]): string {
+    const section = renderPythonToolSection(schemas, this.config.residentTools, isSubagentAgent(agent))
+    const skills = renderSkillCatalog(this.knownSkills(sessionKeyOf(agent), scopeCwd(agent)))
+    return skills ? `${section}\n\n${skills}` : section
   }
 
   /**
@@ -706,10 +723,10 @@ export class PythonReplRuntime extends PtcRuntime {
    *
    * @internal
    */
-  currentCwd(): string | undefined {
+  currentCwd(owner?: unknown): string | undefined {
     try {
       const service = this.ctx.get('workingDirectory' as never) as { get?(session: unknown): unknown } | undefined
-      const session = (this.ctx.get('agents')?.currentInitiator() as { session?: unknown } | undefined)?.session
+      const session = ((owner ?? this.ctx.get('agents')?.currentInitiator()) as { session?: unknown } | undefined)?.session
       if (service?.get === undefined || session === undefined) return undefined
       const cwd = service.get(session)
       return typeof cwd === 'string' && cwd.length > 0 ? cwd : undefined
@@ -870,7 +887,6 @@ export class PythonReplRuntime extends PtcRuntime {
       toolCallTimeoutMs: config.toolCallTimeoutMs,
       boundOutput: (logs, runId) => boundCellOutput(logs, config.maxCellOutputTokens, this.spillSaver(key, runId)),
       boundErrorOutput: (logs, runId) => boundCellOutput(logs, config.maxErrorOutputTokens > 0 ? config.maxErrorOutputTokens : config.maxCellOutputTokens, this.spillSaver(key, runId)),
-      backgroundPipeline: () => this.toolPipeline(),
       subagents: () => this.ctx.get('subagents' as never) as SubagentsLike | undefined,
     })
     this.sessionDiscoveries.set(key, discovery)
@@ -878,19 +894,29 @@ export class PythonReplRuntime extends PtcRuntime {
     return session
   }
 
-  /** A context that declared `tools`, which the pipeline reads; set while the tool registry is loaded. */
+  /** Only the executor-based host needs to bridge its outer dispatch to the Python request. */
   private toolsContext: Context | undefined
-  private pipeline: { ctx: Context; pending: Promise<PipelineLike | undefined> } | undefined
 
-  /** DSH's public tool pipeline, one per tool registry; undefined without a registry (src/background-tools.ts). */
-  toolPipeline(): Promise<PipelineLike | undefined> {
+  private legacyToolScope(agent: object | undefined, bindings: Map<string, BoundTool>): PythonToolScope | undefined {
+    const exec = this.legacyCalls.getStore()
     const ctx = this.toolsContext
-    if (ctx === undefined) return Promise.resolve(undefined)
-    if (this.pipeline?.ctx !== ctx) {
-      const pending = sharedPipeline(ctx, (error) => this.ctx.logger('python-repl').warn(`python-repl: ${error instanceof Error ? error.message : String(error)}`))
-      this.pipeline = { ctx, pending }
+    if (!ctx || !agent || exec?.agent !== agent) return undefined
+    const registry: LegacyTools = ctx.tools
+    const definitions = registry.definitions(agent, exec.toolSet).filter(tool => bindings.has(tool.name))
+    const pinned = new Map(definitions.map(tool => [tool.name, tool]))
+    const source = { get: (name: string, caller: unknown, step: unknown) => {
+      if (this.toolsContext !== ctx || caller !== agent || step !== exec.toolSet) return undefined
+      // After rc.5 closes a model step, only the same still-unconditional definition can run.
+      const live = registry.executable ? registry.executable(name, caller, step) ?? registry.executable(name, caller) : registry.get(name, caller, step)
+      return live === pinned.get(name) ? live : undefined
+    } }
+    let pipeline: ReturnType<typeof sharedPipeline> | undefined
+    return {
+      agent, rootCallId: exec.rootCallId, parent: exec.token, toolSet: exec.toolSet, schemas: definitions.map(projectSchema),
+      get pipeline() {
+        return pipeline ??= sharedPipeline(ctx, error => ctx.logger('python-repl').warn(String(error)), undefined, source)
+      },
     }
-    return this.pipeline.pending
   }
 
   /** Original explicit PTC starts still owned by this host, for restart preparation. */
@@ -900,15 +926,9 @@ export class PythonReplRuntime extends PtcRuntime {
   }
 
   /** DSH's job service and the calling agent, read before the first await like the session identity; undefined runs bash as before. */
-  private hostJobs(): HostJobs | undefined {
+  private hostJobs(agent: unknown): HostJobs | undefined {
     const jobs = this.ctx.get('jobs' as never) as JobsService | undefined
-    let agent: { id?: unknown } | undefined
-    try {
-      agent = this.ctx.get('agents')?.currentInitiator() as { id?: unknown } | undefined
-    } catch {
-      return undefined
-    }
-    const owner = agent?.id
+    const owner = (agent as { id?: unknown } | undefined)?.id
     if (jobs === undefined || typeof owner !== 'string') return undefined
     return {
       jobs, owner, notices: this.jobNotices, agent,
@@ -1215,7 +1235,8 @@ export function apply(ctx: Context, config: Config): void {
       const key = sessionKeyOf(context.scope)
       const prompt = await runtime?.promptContext?.(key, scopeCwd(context.scope))
       if (prompt?.state) result.contexts.push({ name: 'python-repl:state', text: prompt.state })
-      // Fixed for a session's life (DSH writes it into the header at creation), so the prefix cache holds.
+      // Registry hosts render their own step-bound Python section before this waterfall runs.
+      if (typeof (ctx.get('tools') as Partial<LegacyTools> | undefined)?.definitions !== 'function') return result
       const subagent = isSubagentAgent(context.scope)
       for (const section of result.sections) {
         if (section.name === 'tools:sdk' && section.text.length > 0) {
@@ -1231,12 +1252,7 @@ export function apply(ctx: Context, config: Config): void {
             section.text = rewriteSdkSection(section.text, { subagent })
               + '\n\nCatalog metadata unavailable; the host declarations above are retained. Do not guess missing contracts.'
           } else {
-            const resident = new Set(runtime?.config.residentTools ?? resolveConfig(config).residentTools)
-            const declared = (name: string) => TOP_LEVEL.has(name) || resident.has(name)
-            const full = schemas.filter((schema) => declared(schema.name))
-            section.text = rewriteSdkSection(renderToolsSdkPy(full as unknown as Parameters<typeof renderToolsSdkPy>[0]), { subagent })
-              + renderResidentAccess(full.map((schema) => schema.name).filter((name) => !TOP_LEVEL.has(name)))
-              + '\n\n' + renderToolSummaries(schemas.filter((schema) => !declared(schema.name)))
+            section.text = renderPythonToolSection(schemas, runtime?.config.residentTools ?? resolveConfig(config).residentTools, subagent)
           }
           if (catalog.length > 0) section.text += `\n\n${catalog}`
         }

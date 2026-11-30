@@ -11,6 +11,7 @@ import { isAbsolute } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
+import { isSameOrigin, protectedRoute, requestRejection, type RoutePeer } from '../route-access.ts'
 import { appOpenCommand } from './apps.ts'
 import { createResolver, findFd } from './resolve.ts'
 import { MAX_TOKENS, OPEN_PATH, OPEN_WITH_PATH, RESOLVE_PATH } from '../../shared/path-mention/token.ts'
@@ -36,12 +37,6 @@ export function openCommand(action: OpenAction, path: string, isDirectory: boole
 }
 
 const BODY_LIMIT = 256 * 1024
-
-function isSameOrigin(req: IncomingMessage): boolean {
-  const raw = req.headers['sec-fetch-site']
-  const value = Array.isArray(raw) ? raw[0] : raw
-  return value === undefined || value === '' || value === 'same-origin' || value === 'none'
-}
 
 function readJson(req: IncomingMessage): Promise<unknown> {
   return new Promise((done, fail) => {
@@ -92,20 +87,18 @@ export function applyPathMention(ctx: Context): void {
   }
 
   ctx.inject(['webServer', 'connection'], (webCtx) => {
-    const connection = webCtx.get('connection') as unknown as {
-      requestRejection(req: IncomingMessage): 401 | 403 | undefined
-    }
-    const acceptPost = (req: IncomingMessage, res: ServerResponse): boolean => {
-      const rejection = connection.requestRejection(req) ?? (req.method === 'POST' && isSameOrigin(req) ? undefined : 403)
+    const connection = webCtx.get('connection')
+    const acceptPost = (req: IncomingMessage, res: ServerResponse, peer?: RoutePeer): boolean => {
+      const rejection = requestRejection(connection, req, peer) ?? (req.method === 'POST' && isSameOrigin(req) ? undefined : 403)
       if (rejection === undefined) return true
       send(res, rejection, { error: 'forbidden' })
       return false
     }
     webCtx.effect(() => webCtx.webServer.register({
-      kind: 'exact',
+      ...protectedRoute,
       path: RESOLVE_PATH,
-      handler: async (req: IncomingMessage, res: ServerResponse) => {
-        if (!acceptPost(req, res)) return
+      handler: async (req: IncomingMessage, res: ServerResponse, peer?: RoutePeer) => {
+        if (!acceptPost(req, res, peer)) return
         try {
           const body = await readJson(req) as { cwd?: unknown; tokens?: unknown }
           const cwd = typeof body.cwd === 'string' && isAbsolute(body.cwd) ? body.cwd : undefined
@@ -118,10 +111,10 @@ export function applyPathMention(ctx: Context): void {
     }), 'path-mention: resolve route')
 
     webCtx.effect(() => webCtx.webServer.register({
-      kind: 'exact',
+      ...protectedRoute,
       path: OPEN_PATH,
-      handler: async (req: IncomingMessage, res: ServerResponse) => {
-        if (!acceptPost(req, res)) return
+      handler: async (req: IncomingMessage, res: ServerResponse, peer?: RoutePeer) => {
+        if (!acceptPost(req, res, peer)) return
         try {
           const body = await readJson(req) as { path?: unknown; action?: unknown }
           const path = existingPath(body.path)
@@ -139,10 +132,10 @@ export function applyPathMention(ctx: Context): void {
     }), 'path-mention: open route')
 
     webCtx.effect(() => webCtx.webServer.register({
-      kind: 'exact',
+      ...protectedRoute,
       path: OPEN_WITH_PATH,
-      handler: async (req: IncomingMessage, res: ServerResponse) => {
-        if (!acceptPost(req, res)) return
+      handler: async (req: IncomingMessage, res: ServerResponse, peer?: RoutePeer) => {
+        if (!acceptPost(req, res, peer)) return
         try {
           const body = await readJson(req) as { path?: unknown; app?: unknown }
           const path = existingPath(body.path)

@@ -57,6 +57,8 @@
         "tooling/tsdown.d.mts",
         "tooling/tsconfig.base.json",
         "tooling/tsconfig.node.json",
+        "tooling/runtime/tool-provider.mjs",
+        "tooling/runtime/tool-provider.d.mts",
         "tooling/runtime/live.d.mts",
         "tooling/runtime/live.mjs",
         "tooling/runtime/notice.mjs",

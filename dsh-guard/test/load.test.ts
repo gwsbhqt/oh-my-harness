@@ -24,10 +24,14 @@ class FakeSystemPrompt extends Service {
   getSectionOrder(key: string) { return `order:${key}` }
 }
 class FakeTools extends Service {
-  byScope = new Map<unknown, Record<string, unknown>>()
-  global: Record<string, unknown> = {}
+  current: ReturnType<typeof fakeUpdateGoal> | undefined
   constructor(ctx: Context) { super(ctx, 'tools') }
-  get(name: string, scope?: unknown) { return scope === undefined ? this.global[name] : this.byScope.get(scope)?.[name] }
+  get(name: string) { return this.current?.name === name ? this.current : undefined }
+  register(tool: ReturnType<typeof fakeUpdateGoal>) {
+    assert.equal(this.current, undefined)
+    this.current = tool
+    return this.ctx.effect(() => () => { this.current = undefined })
+  }
 }
 class FakeAgents extends Service {
   items: { session: { id: string; header: { origin: string } } }[] = []
@@ -46,18 +50,9 @@ function setup() {
   const ctx = new Context()
   const sys = new FakeSystemPrompt(ctx)
   const tools = new FakeTools(ctx)
-  const agents = new FakeAgents(ctx)
+  new FakeAgents(ctx)
   new FakeLlm(ctx)
-  const disposals: { disposed: number }[] = []
-  const goals = {
-    block: (_a: unknown, ref: { id: string; revision: number }, reason: { code: string; message: string }) => ({ ...ref, objective: 'o', phase: 'blocked', roundsStarted: 1, maxGoalRounds: 8, blockedReason: reason }),
-    get: () => ({ id: 'g', revision: 1, objective: 'o', phase: 'active', roundsStarted: 1, maxGoalRounds: 8 }),
-  }
-  const registry = { register: (_tool: unknown) => { const rec = { disposed: 0 }; disposals.push(rec); return () => { rec.disposed += 1 } } }
-  const agent = { session: { id: 's1', header: { origin: 'user' } }, ctx: { get: (key?: string) => key === 'goals' ? goals : registry } }
-  agents.items.push(agent)
-  tools.byScope.set(agent, { update_goal: fakeUpdateGoal() })
-  return { ctx, sys, tools, agents, disposals }
+  return { ctx, sys, tools }
 }
 
 function asPlugin(mod: { name: string; inject: readonly string[]; Config: unknown; apply: (c: never, cfg: never) => void }, count: { n: number }) {
@@ -78,7 +73,7 @@ test('两个入口是两个不同模块，且 package.json 两个子路径指向
 })
 
 test('真 cordis：各 apply 一次、只装一次收口规则与一次 update_goal 遮蔽；卸载后工具包装撤、监听不再重装', async () => {
-  const { ctx, sys, agents, disposals } = setup()
+  const { ctx, sys, tools } = setup()
   const outCount = { n: 0 }
   const goalCount = { n: 0 }
   const goalFiber = ctx.plugin(asPlugin(goalEntry, goalCount) as never, {} as never) as unknown as { await: () => Promise<unknown>; dispose: () => Promise<unknown> }
@@ -89,17 +84,23 @@ test('真 cordis：各 apply 一次、只装一次收口规则与一次 update_g
   assert.equal(goalCount.n, 1, '目标条目 apply 恰好一次')
   assert.equal(outCount.n, 1, '输出条目 apply 恰好一次')
   assert.equal(sys.sections.filter((s) => s.name === 'goal-guard-wrap-up').length, 1, '收口规则只装一次（两条目不是各装一遍）')
-  assert.equal(disposals.length, 1, 'update_goal 只遮蔽一次')
-
+  const original = fakeUpdateGoal()
+  const provider = ctx.plugin({
+    inject: ['tools'],
+    apply(owner: Context) {
+      // The Loader sets this row on the provider fiber before apply().
+      Object.assign(owner.fiber, { entry: { options: { name: '@deepseek-ai/dsh-tool-goal' } } })
+      owner.tools.register(original as never)
+    },
+  })
+  await provider.await()
+  assert.ok(tools.current)
+  assert.notEqual(tools.current, original)
+  assert.match(sys.sections.find(s => s.name === 'goal-guard-wrap-up')!.text({ scope: {} }), /pause 暂停/)
   await goalFiber.dispose()
-  await settle()
-  assert.equal(disposals[0]!.disposed, 1, '卸载后 update_goal 遮蔽已撤')
-  const before = disposals.length
-  const extra = { session: { id: 's2', header: { origin: 'user' } }, ctx: { get: () => ({ register: () => () => undefined }) } }
-  ;(agents.items as unknown[]).push(extra)
-  ;(ctx as unknown as { emit: (e: string, p: unknown) => void }).emit('agent/created', { agent: extra })
-  await settle()
-  assert.equal(disposals.length, before, '卸载后监听已随 fiber 撤掉，不会再装 update_goal')
+  assert.equal(tools.current, original, '卸载时恢复此提供方原先注册的定义')
+  await provider.dispose()
+  assert.equal(tools.current, undefined, '提供方卸载时撤掉自己的定义')
 
   await outFiber.dispose()
   await settle()

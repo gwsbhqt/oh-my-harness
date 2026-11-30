@@ -5,7 +5,7 @@
  *
  * 1. 不起名字：注册表里没有名字的 `cordis` 才算内置模式，网页的名字和说明由浏览器半换成 PTC 创造模式；
  * 2. 加上 PTC 模式的工具呈现条目（从当前 PTC 模式现取），模型只看到 run_code；并补上 PTC 有、创造模式没有的通用工具
- *    （{@link CARRIED}，从当前 PTC 模式现取）：0.2.2-rc.2 起是 `tool-office`，Office 渲染、转换、重算从技能改成了这个工具。
+ *    （{@link CARRIED}，随宿主取 `tool-office` 或 `tool-document`）。
  *
  * 工作流不在这里关：本插件（dsh-python-repl）本来就无条件关掉所有模式的工作流（见 preset-workflow.ts），
  * 所以这里只补呈现条目和照搬的通用工具，不再另记一条「关闭原因」。卸载时只撤自己补上的对象，别的插件的改动不动。
@@ -24,18 +24,16 @@ import {
   type PresetDefinition,
   type PresetRegistry,
 } from './preset-workflow.ts'
+import { BUILTIN_PTC_REGISTRY, PYTHON_PTC_REGISTRY, PTC_ID, isRow, pythonPresentation, type PresetRow as Row } from './preset-ptc.ts'
 
+export { PTC_ID }
 export const CREATOR_ID = 'cordis'
-export const PTC_ID = 'ptc'
-const PRESENTATION = new Set(['@deepseek-ai/dsh-tool-executor-ptc', '@deepseek-ai/dsh-agent-tool-presentation'])
+const PRESENTATION = new Set([
+  '@deepseek-ai/dsh-tool-executor-ptc', '@deepseek-ai/dsh-agent-tool-presentation',
+  BUILTIN_PTC_REGISTRY, PYTHON_PTC_REGISTRY,
+])
 /** 从 PTC 模式照搬的条目 id，放在 present 后面，和 PTC 模式里的顺序一样。 */
-export const CARRIED: readonly string[] = ['tool-office']
-
-type Row = Record<string, unknown>
-
-function isRow(value: unknown): value is Row {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
+export const CARRIED: readonly string[] = ['tool-office', 'tool-document']
 
 /** 本插件添加的呈现条目/照搬条目，卸载时按身份移除。 */
 const touched = new WeakMap<object, Row | null>()
@@ -56,15 +54,27 @@ export function carriedRows(ptcPlugins: readonly unknown[] | undefined): Row[] {
  * @returns 改写后的条目；已经改过、或缺 PTC 模式的呈现条目时返回 undefined
  */
 export function toPtcCreator(rows: readonly unknown[], presentation: Row | undefined, carried: readonly Row[] = []): unknown[] | undefined {
+  if (presentation === undefined) return undefined
+  const desired = pythonPresentation(presentation)
   let out = [...rows]
   let changed = false
-  if (presentation !== undefined && !out.some((row) => isRow(row) && row['name'] === presentation['name'])) {
-    const copy = { ...presentation }
+  const existing = out.findIndex(row => isRow(row) && (row.name === desired.name
+    || (desired.name === PYTHON_PTC_REGISTRY && row.name === BUILTIN_PTC_REGISTRY)))
+  if (existing < 0) {
+    const copy = { ...desired }
     touched.set(copy, null)
     // 放在 present 前面，和 PTC 模式里的顺序一样
     const at = out.findIndex((row) => isRow(row) && row['id'] === 'present')
     out = at < 0 ? [...out, copy] : [...out.slice(0, at), copy, ...out.slice(at)]
     changed = true
+  } else {
+    const row = out[existing] as Row
+    const replacement = pythonPresentation(row)
+    if (replacement !== row) {
+      touched.set(replacement, row)
+      out[existing] = replacement
+      changed = true
+    }
   }
   let after = out.findIndex((row) => isRow(row) && row['id'] === 'present')
   for (const row of carried) {
@@ -112,14 +122,19 @@ export function installPtcCreator(
 ): () => Promise<void> {
   let active = true
   const ptcPlugins = () => registry.definitions.get(PTC_ID)?.config.plugins
-  const enable = (rows: readonly unknown[]): unknown[] | undefined => {
-    const presentation = presentationRow(ptcPlugins())
+  const enable = (rows: readonly unknown[], renew = false): unknown[] | undefined => {
+    const source = ptcPlugins()
+    const restored = renew ? fromPtcCreator(rows) : undefined
+    const presentation = presentationRow(source)
     if (presentation === undefined) {
       state.ok = false
       state.message = '找不到 PTC 模式的工具呈现条目，创造模式没改成 PTC 创造模式'
       logger.warn(state.message)
+      return restored
     }
-    return toPtcCreator(rows, presentation, carriedRows(ptcPlugins()))
+    state.ok = true
+    delete state.message
+    return toPtcCreator(restored ?? rows, presentation, carriedRows(source)) ?? restored
   }
   const disable = (rows: readonly unknown[]): unknown[] | undefined => fromPtcCreator(rows)
   const warn = (error: unknown) => {
@@ -128,24 +143,33 @@ export function installPtcCreator(
     logger.warn(state.message)
   }
 
+  function refreshCreator(renew = false) {
+    const record = registry.definitions.get(CREATOR_ID)
+    if (record === undefined) return
+    void remount(registry, record, rows => active ? enable(rows, renew) : undefined, warn).then((done) => {
+      if (!done) return
+      if (record.broken !== undefined) warn(new Error(record.broken))
+      else if (state.ok) logger.info('创造模式已改成 PTC 创造模式')
+    })
+  }
+
   const previous = Object.getOwnPropertyDescriptor(registry, 'register')
   const original = ownOrInherited(registry, 'register')?.value as PresetRegistry['register']
   function register(this: unknown, definition: PresetDefinition): Promise<unknown> {
     const next = active && definition.id === CREATOR_ID ? enable(definition.plugins) : undefined
-    return original.call(this, next === undefined ? definition : { ...definition, plugins: next })
+    const refreshAfterPtc = active && definition.id === PTC_ID && registry.definitions.has(CREATOR_ID)
+    const registered = original.call(this, next === undefined ? definition : { ...definition, plugins: next })
+    if (!refreshAfterPtc) return registered
+    return registered.then(dispose => {
+      if (active) refreshCreator(true)
+      return dispose
+    })
   }
   Object.defineProperty(registry, 'register', { value: register, writable: true, configurable: true, enumerable: false })
 
   state.ok = true
   delete state.message
-  const record = registry.definitions.get(CREATOR_ID)
-  if (record !== undefined) {
-    void remount(registry, record, enable, warn).then((done) => {
-      if (!done) return
-      if (record.broken === undefined) logger.info('创造模式已改成 PTC 创造模式')
-      else warn(new Error(record.broken))
-    })
-  }
+  refreshCreator()
 
   return async () => {
     active = false
@@ -173,8 +197,11 @@ export function isPresetRegistry(value: unknown): value is PresetRegistry {
  */
 export function applyPtcCreatorToggle(ctx: Context, isEnabled: () => boolean): () => void {
   const state: CreatorState = { ok: false, message: '模式注册表还没就绪' }
-  let installed: (() => Promise<void>) | undefined
   let refresh: (() => void) | undefined
+  // Loader sends volatile updates only to the fiber that owns this config.
+  ctx.on('loader/volatile-update', paths => {
+    if (paths.some(path => path.length === 1 && path[0] === 'ptcCreativeMode')) refresh?.()
+  })
   ctx.inject(['agentPresets'], (scoped: Context) => {
     const registry = scoped.get('agentPresets' as never) as unknown
     if (!isPresetRegistry(registry)) {
@@ -184,6 +211,7 @@ export function applyPtcCreatorToggle(ctx: Context, isEnabled: () => boolean): (
       return
     }
     const logger = scoped.logger('python-repl')
+    let installed: (() => Promise<void>) | undefined
     const sync = () => {
       const on = isEnabled()
       if (on && installed === undefined) installed = installPtcCreator(registry, logger, state)
@@ -196,11 +224,8 @@ export function applyPtcCreatorToggle(ctx: Context, isEnabled: () => boolean): (
     refresh = sync
     scoped.effect(() => {
       sync()
-      const off = scoped.on('loader/volatile-update', (paths) => {
-        if (paths.some((path) => path.length === 1 && path[0] === 'ptcCreativeMode')) sync()
-      })
       return async () => {
-        off()
+        if (refresh === sync) refresh = undefined
         if (installed !== undefined) {
           const dispose = installed
           installed = undefined

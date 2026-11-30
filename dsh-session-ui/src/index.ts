@@ -21,7 +21,7 @@ import { applyRunStatus } from './host/run-status/index.ts'
 export const name = 'session-ui'
 
 export const Config = z.object({
-  hideFinished: z.boolean().default(true).volatile().description('页头「后台任务」「子代理」只显示还在跑的'),
+  hideFinished: z.boolean().default(true).volatile().description('只显示还在跑的后台任务和子代理'),
   pathMention: z.boolean().default(true).volatile().description('回复里本机真实存在的路径可点，右键用应用打开，可拖进输入框'),
   runStatus: z.boolean().default(true).volatile().description('输入框上方说清卡在哪一步、用时多久；输入框下方统计卡'),
   copySessionId: z.boolean().default(true).volatile().description('会话头栏「复制会话编号」按钮'),

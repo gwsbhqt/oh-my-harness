@@ -110,6 +110,21 @@ test('实际App启动审计：正常、apply抛错、依赖服务缺失',{skip:!
  const good=await startupFixture('healthy','export function apply(){}');assert.equal(good.ok,true,good.stderr);assert.match(good.stdout,/DSH_DOCTOR_READY:/);
  for(const [label,source] of [['throw','export function apply(){throw Error("fixture apply failed")}'],['inject','export const inject=["fixtureMissingService"];export function apply(){}']]){const bad=await startupFixture(label,source);assert.equal(bad.ok,false,bad.stdout+bad.stderr);assert.match(bad.stdout,/"ready":false/);}
 });
+test('startup checks session requests after a successful mount', {skip: !available}, async () => {
+  const plugin = `export const inject = ['systemPrompt'];
+    export function apply(ctx) {
+      ctx.systemPrompt.section({name: 'fixture:session-request', order: 420, text: ({agent}) => {
+        if (agent) throw new Error('fixture request failed after mount');
+        return '';
+      }});
+    }`;
+  const bad = await startupFixture('failed-request', plugin);
+  assert.equal(bad.ok, false, bad.stdout + bad.stderr);
+  assert.match(bad.stdout, /"id":"session-request","preset":"[^"]+","error":"fixture request failed after mount"/);
+  const good = await startupFixture('healthy-request', 'export function apply(){}');
+  assert.equal(good.ok, true, good.stderr);
+  assert.match(good.stdout, /DSH_DOCTOR_READY:.*"ready":true/);
+});
 // profile config 整块替换时，试启动必须保留缺失的 host，不能自行补值使故障夹具通过。
 test('实际App启动审计：webserver 补丁漏 host 与写全成对',{skip:!available},async()=>{
   const bad=await startupFixture('web-port-only','export function apply(){}',false,'','- id: webserver\n  config:\n    port: 3080\n');

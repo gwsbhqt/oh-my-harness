@@ -235,4 +235,101 @@ test('指针消息带着被换掉的基线原消息，提交时不进会话记�
   assert.doesNotMatch(JSON.stringify(replaced), /rules for workspace/)
 })
 
+async function capturedStep(ctx: Context, agent: { session: { id: string } }, messages: any[], complete = false) {
+  const frame = { sections: [{ name: 'base', order: 0, text: 'BASE', complete }] }
+  const assembly = await (ctx as any).waterfall('system-prompt/assemble', frame, { agent, session: agent.session }, async () => frame)
+  const sections = structuredClone(assembly.sections)
+  const decision = await (ctx as any).waterfall('agent/pre-step', { agent, messages }, async () => ({ kind: 'enter', messages }))
+  return { sections, messages: decision.messages, commit() {
+    for (const message of decision.messages) (ctx as any).emit('session/event', agent.session, { type: 'user/message', data: message })
+  } }
+}
+
+test('已经定稿的首步保留原消息，只固定实际提交的目录，完整提示词保留原注入', async () => {
+  const ctx = new Context()
+  ctx.plugin(SystemPrompt)
+  ctx.plugin({ name: 'dsh-prompt-prefix', apply })
+  await settle()
+  const agent = { session: { id: 'admitted-originals' } }
+  const baseline = msg(BASELINE, { kind: 'agent-instructions', baseline: true })
+  const catalog = (name: string) => msg(name, { kind: 'skill-catalog', entries: [{ name, description: 'Example' }] })
+  const profile = msg(PROFILE, { kind: 'plugin:openviking-memory', form: 'instructions' })
+  const initial = [baseline, catalog('atlas'), profile]
+  const first = await capturedStep(ctx, agent, initial)
+  assert.deepEqual(first.sections.map((s: any) => s.name), ['base'])
+  assert.deepEqual(first.messages, initial)
+  assert.equal(new PinStore(join(home, 'plugins', 'prompt-prefix', 'sessions')).get(agent.session.id), undefined)
+  first.commit()
+
+  const amended = msg('Revised workspace rules', baseline.source)
+  const amendedProfile = msg('Revised profile', profile.source)
+  const attachment = { ...baseline, content: [...baseline.content, { type: 'image', data: 'example' }] }
+  const pending = await capturedStep(ctx, agent, [baseline, initial[1], profile, catalog('birch'), amended, amendedProfile, attachment])
+  assert.deepEqual(pending.sections.slice(1).map((s: any) => s.name), ['prefix:instructions', 'prefix:skills', 'prefix:memory'])
+  assert.ok(pending.sections.every((s: any) => Number.isFinite(s.order)))
+  assert.match(pending.sections[2].text, /atlas/)
+  assert.doesNotMatch(pending.sections[3].text, /available-memories/)
+  assert.equal(pending.messages[0].content[0].text, pointer(pinKey(agent.session.id)))
+  assert.deepEqual(pending.messages.slice(1), [catalog('birch'), amended, amendedProfile, attachment])
+
+  const retried = await capturedStep(ctx, agent, [catalog('cedar')])
+  assert.equal(retried.sections[2].text, pending.sections[2].text)
+  assert.deepEqual(retried.messages, [catalog('cedar')])
+  retried.commit()
+  const settled = await capturedStep(ctx, agent, [catalog('cedar')])
+  assert.match(settled.sections[2].text, /cedar/)
+  assert.deepEqual(settled.messages, [])
+  const exclusive = await capturedStep(ctx, agent, initial, true)
+  assert.deepEqual(exclusive.sections.map((s: any) => s.name), ['base'])
+  assert.deepEqual(exclusive.messages, initial)
+})
+
+test('升级前的父会话只存有新目录，分叉从旧系统消息恢复当时的官方目录', async () => {
+  const store = new PinStore(join(home, 'plugins', 'prompt-prefix', 'sessions'))
+  const oldCatalog = '<system-reminder>\nAvailable in this session:\n\n<available_skills>\n- `atlas`: Example\n</available_skills>\n</system-reminder>'
+  const parentId = 'legacy-parent'
+  store.set(parentId, { v: 1, createdAt: 1, instructions: BASELINE, catalog: { text: 'Later catalog', digest: 'later' } })
+  const prompt = `Host rules\n\n# Workspace instructions\n\n${BASELINE}\n\n# Skill catalog\n\n${oldCatalog}`
+  const seed = [
+    { seq: 0, type: 'system/message', data: { message: { ...msg(prompt, { kind: 'system-prompt' }), role: 'system' } } },
+    { seq: 1, type: 'user/message', data: msg(pointer(pinKey(parentId)), { kind: 'agent-instructions', baseline: true }) },
+  ]
+  const ctx = new Context()
+  ctx.plugin(SystemPrompt)
+  ctx.plugin({ name: 'dsh-prompt-prefix', apply })
+  await settle()
+  const fork = await step(ctx, { session: { id: 'legacy-cut', inheritedEventCount: seed.length, snapshotEvents: () => seed } }, 'branch')
+  assert.ok(fork.prompt.includes(oldCatalog))
+  assert.doesNotMatch(fork.prompt, /Later catalog/)
+  assert.equal(store.get(parentId)?.catalog?.text, 'Later catalog')
+})
+
+test('已定稿的首步由外层记忆插件发送完整画像，下一步固定已提交的画像', async () => {
+  const ctx = new Context()
+  ctx.plugin(SystemPrompt)
+  let fetches = 0
+  ctx.plugin(class extends Service {
+    constructor(ctx: Context) { super(ctx, 'openvikingMemory') }
+    async profileMessage() { fetches++; return null }
+  })
+  await ctx.plugin({ name: 'dsh-prompt-prefix', apply })
+  const profile = msg(PROFILE, { kind: 'plugin:openviking-memory', form: 'instructions' })
+  let sent = false
+  const events = ctx as any
+  events.on('agent/pre-step', async (_payload: unknown, next: () => Promise<any>) => {
+    const decision = await next()
+    if (sent) return decision
+    sent = true
+    return { ...decision, messages: [...decision.messages, profile] }
+  }, { prepend: true })
+  const agent = { session: { id: 'outer-profile' } }
+  const first = await capturedStep(ctx, agent, [msg('Hello')])
+  assert.equal(first.messages.at(-1), profile)
+  first.commit()
+  const next = await capturedStep(ctx, agent, [msg('Continue')])
+  assert.deepEqual(next.sections.map((s: any) => s.name), ['base', 'prefix:memory'])
+  assert.doesNotMatch(next.sections[1].text, /available-memories/)
+  assert.equal(fetches, 0)
+})
+
 test.after(() => rmSync(home, { recursive: true, force: true }))

@@ -27,6 +27,7 @@
 
 import { assertObjectJsonSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import type { BoundTool } from './lease.ts'
+import { isToolAttribute } from './python-declarations.ts'
 
 /** The kernel reaches the catalog through these bindings (`python/dsh_kernel.py`). */
 const CATALOG_LIST = '__catalog_list__'
@@ -54,12 +55,6 @@ export interface ToolSchemaLike {
   output?: unknown
 }
 
-/** Python identifier rules, for choosing dotted vs subscript access. */
-const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/
-
-/** Meta names on a container; a business tool with one of these needs subscript. */
-const META_MEMBERS = new Set(['list', 'describe'])
-
 /** The six always-present top-level tools (they do not need `tools.` prefix). */
 /** The six fixed top-level tools, by DSH hot path (design decision D04). */
 export const TOP_LEVEL_TOOLS = ['read', 'write', 'edit', 'bash', 'glob', 'grep'] as const
@@ -68,7 +63,7 @@ export const TOP_LEVEL: ReadonlySet<string> = new Set(TOP_LEVEL_TOOLS)
 /** How the model should write a call to this tool. */
 export function accessPath(name: string): string {
   if (TOP_LEVEL.has(name)) return `${name}(...)`
-  if (IDENTIFIER.test(name) && !META_MEMBERS.has(name)) return `tools.${name}(...)`
+  if (isToolAttribute(name)) return `tools.${name}(...)`
   return `tools[${JSON.stringify(name)}](...)`
 }
 

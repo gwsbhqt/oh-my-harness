@@ -1,11 +1,13 @@
 # dsh-prompt-prefix
 
-Moves the three injections that never change within a session (workspace instructions, skill catalog, memory profile) to the end of the system prompt, pinning stable content there for cache reuse; whether it hits depends on the model service and an identical prefix.
+Pins workspace instructions, the skill catalog and the memory profile as system-prompt sections for the session. Cache reuse depends on the model service and the actual request prefix.
 
 ## What it does
 
-- In `agent/pre-step` (`prepend`, outside the official plugin) it captures the three messages the official layer generates for this step, pins their text to the session, and appends them to the segments produced by `system-prompt/assemble`. On later steps it dedupes: a workspace-instructions baseline identical to the pinned text is replaced by a one-line pointer, and identical skill catalogs / memory profiles are dropped.
-- When the skill catalog changes it replaces the old catalog in the system prompt and persists it; workspace-instruction changes pass through as usual.
+- **DSH 0.2.2-rc.5** renders the system prompt after pre-step. A fresh session can place all three contributions at the end of its first system prompt.
+- **DSH 0.2.3-alpha.3** captures system sections before pre-step. The first step of a fresh session delivers the original messages in full. Once they are committed, the next step appends the pinned sections as a system update. The originals remain in history. Resumes and forks recover existing content during assembly.
+- A baseline already covered by the current assembly becomes a pointer. Matching catalog and profile messages are deduplicated. Changed workspace instructions and profiles pass through in full.
+- A skill catalog change keeps the official update message in the step where it arrives. rc.5 also changes the pinned section that step. alpha.3 updates the section at the next assembly after the message commits.
 - The `<available-memories>` path list inside the memory profile is unstable, so it is not put in the cached segment (models find memories with the OpenViking search tools).
 - Pinned content is stored per session under `$DSH_HOME/plugins/prompt-prefix/sessions/<hashed session id>.json`; files not read for 30 days are cleaned at startup.
 
@@ -16,11 +18,11 @@ Point the profile `dependencies` `link:` here and add `dsh-prompt-prefix` to `ds
 ## Dependencies and degradation
 
 - Works with no external service dependency; the main benefit is pinning stable content to the end of the system prompt for cross-session cache reuse (a hit depends on the model service and an identical prefix).
-- **The memory-profile enhancement depends on a local `profileMessage(... {consume:true})` patch of the OpenViking memory plugin.** If the memory plugin is absent or lacks that patch, the memory-profile part passes through unchanged (the memory plugin emits it or not on its own); the rest (pinning workspace instructions and the skill catalog) is unaffected — only moving the profile to the end is skipped.
+- On rc.5, the optional `profileMessage(agent, { consume: true })` hook retrieves the profile when the memory plugin wraps this plugin. alpha.3 reads the committed profile message in either plugin order.
 
 ## Verify
 
-`pnpm run check` (typecheck + build + test, with real cordis waterfall events).
+`pnpm run check` runs type checking, the build and Cordis event regressions. Set `DSH_TEST_NODE_MODULES` to the `node_modules` directory of a DSH release when running the command to also exercise its system-prompt and session services for the first step, deduplication, catalog changes, resume and fork. The test uses temporary sessions and fictional content.
 
 ## Upgrade notes
 

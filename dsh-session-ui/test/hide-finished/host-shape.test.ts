@@ -10,7 +10,10 @@ import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { JOB_LIST_ID, LINEAGE_SLOT, SLOT, SUBAGENT_CATALOG_ID } from '../../src/client/hide-finished/ids.ts'
+import {
+  JOB_LIST_ID, JOBS_SECTION_ID, LINEAGE_SLOT, PANEL_SECTION, PANEL_SECTION_ACTIONS,
+  SLOT, SUBAGENT_CATALOG_ID, SUBAGENTS_SECTION_ID,
+} from '../../src/client/hide-finished/ids.ts'
 
 const require = createRequire(import.meta.url)
 const APP_ASAR = process.env.DSH_APP_ASAR ?? '/Applications/DeepSeek Harness.app/Contents/Resources/app.asar'
@@ -80,6 +83,29 @@ function assertHostShape(jobsSource: string, subagentSource: string, label: stri
   const subagent = compact(subagentSource)
   const has = (code: string, snippet: string, message: string) => assert.ok(code.includes(snippet), message)
   const reg = (id: string) => new RegExp(`name:"${SLOT.replaceAll('.', '\\.')}",id:"${id}",order:-?\\d+,(?![^}]*priority)`)
+  const legacyJobs = reg(JOB_LIST_ID).test(jobs)
+  const legacySubagents = reg(SUBAGENT_CATALOG_ID).test(subagent)
+  if (!legacyJobs || !legacySubagents) {
+    assert.ok(!legacyJobs && !legacySubagents, `${label}: 页头和分区两种入口不能混用`)
+    const panel = PANEL_SECTION.replaceAll('.', '\\.')
+    const actions = PANEL_SECTION_ACTIONS.replaceAll('.', '\\.')
+    assert.match(jobs, new RegExp(`name:"${panel}",id:"${JOBS_SECTION_ID}",order:300,(?![^}]*priority)`), `${label}: 后台任务仍以默认优先级注册在会话分区`)
+    assert.match(subagent, new RegExp(`name:"${panel}",id:"${SUBAGENTS_SECTION_ID}",order:200,(?![^}]*priority)`), `${label}: 子代理仍以默认优先级注册在会话分区`)
+    assert.match(subagent, new RegExp(`name:"${actions}",key:"${SUBAGENTS_SECTION_ID}",locale:NS(?![^}]*priority)`), `${label}: 子代理标题进度仍以默认优先级注册`)
+    has(jobs, 'function JobsSection({sessionId,useJobs,watchRows,observe,killJob,', `${label}: 后台任务分区仍接收宿主操作`)
+    has(jobs, 'useJobs(state=>state.rows[sessionId])', `${label}: 任务行仍在 rows[sessionId]`)
+    has(jobs, 'hooks:{jobs:ctx.jobs.state}', `${label}: useJobs 仍由 hooks.jobs 生成`)
+    has(jobs, 'return job.status==="running"||job.status==="stopping"', `${label}: 「在跑」口径没变`)
+    has(subagent, 'function SubagentsSection({sessionId,dismissOverlay,useSessions,useSessionStatus,', `${label}: 子代理分区仍接收会话状态和操作`)
+    has(subagent, 'function SubagentsProgress({sessionId,useSessions,useSessionStatus,t})', `${label}: 标题进度仍读同一份会话目录`)
+    has(subagent, 'useSessions(state=>state.projectionsBySession)', `${label}: 目录仍从 useSessions 读`)
+    has(subagent, '(statuses.get(entry.id)?.running??summaries[entry.id]?.running)===true', `${label}: 「在跑」口径没变`)
+    const lineage = LINEAGE_SLOT.replaceAll('.', '\\.')
+    assert.match(subagent, new RegExp(`name:"${lineage}",locale:NS,inject:catalogActions\\},SubagentHeaderLineage`), `${label}: 切换框仍以默认优先级注册在标题插槽`)
+    has(subagent, 'function SubagentHeaderLineage({lineageSessionId,displayTitle,openTitle,useSessions,useSession,useSessionStatus,', `${label}: 切换框参数没变`)
+    has(subagent, 'for(const[parentId,snapshot]of Object.entries(state.projectionsBySession))if(snapshot.values.subagentCatalog?.some(entry=>entry.id===lineageSessionId))return parentId;', `${label}: 切换框仍靠目录找父会话`)
+    return
+  }
   assert.match(jobs, reg(JOB_LIST_ID), `${label}: 后台任务按钮仍以默认优先级注册在同一插槽`)
   assert.match(subagent, reg(SUBAGENT_CATALOG_ID), `${label}: 子代理按钮仍以默认优先级注册在同一插槽`)
   has(jobs, 'locale:"job"', `${label}: 后台任务文案命名空间仍是 job`)
@@ -120,6 +146,15 @@ function assertSlots(source: string, label: string): void {
   assert.match(slots, /\(\w+\.options\.priority\?\?0\)-\(\w+\.options\.priority\?\?0\)/, `${label}: 仍按优先级升序取胜者`)
 }
 
+function slotsSource(): string {
+  try {
+    return readFileSync(require.resolve('@deepseek-ai/dsh-client-ui-slots/client'), 'utf8')
+  } catch (error) {
+    if (!['MODULE_NOT_FOUND', 'ERR_PACKAGE_PATH_NOT_EXPORTED'].includes(String((error as { code?: unknown }).code))) throw error
+    return readFileSync(require.resolve('@deepseek-ai/dsh-client-ui-slots'), 'utf8')
+  }
+}
+
 describe('宿主页头按钮', () => {
   it('开发依赖的宿主形状和插件的假设一致', () => {
     assertHostShape(
@@ -127,7 +162,7 @@ describe('宿主页头按钮', () => {
       readFileSync(require.resolve('@deepseek-ai/dsh-client-ui-subagent/client'), 'utf8'),
       'dev dependency',
     )
-    assertSlots(readFileSync(require.resolve('@deepseek-ai/dsh-client-ui-slots'), 'utf8'), 'dev dependency')
+    assertSlots(slotsSource(), 'dev dependency')
   })
 
   it('本机 DeepSeek Harness App 的宿主形状和插件的假设一致', (t) => {

@@ -17,6 +17,8 @@
  *
  * @module
  */
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
+import { decorateProviderTools } from '../../tooling/runtime/tool-provider.mjs'
 import { live } from '../../tooling/runtime/live.mjs'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -32,7 +34,7 @@ export { StallTracker, stallMessage, STALL_CODE }
 export { WRAP_UP_GUIDANCE }
 
 export const name = 'dsh-guard/goal-guard'
-export const inject = ['tools', 'agents', 'systemPrompt']
+export const inject: string[] = []
 
 export const Config = z.object({
   /** 总开关：关掉后收口规则、工具包装、空转刹车一起停用；关掉期间不累计空转，重开后从零开始。默认开、即时生效。 */
@@ -75,44 +77,38 @@ export function isRootAgent(agent: unknown): boolean {
 
 export function apply(ctx: Context, config: ConfigCells): void {
   const current = (): GoalGuardConfig => resolveConfig(config)
-  ctx.systemPrompt.section({
-    name: 'goal-guard-wrap-up',
-    order: ctx.systemPrompt.getSectionOrder('TOOL_GOAL'),
-    text: ({ scope }) => current().enabled && current().wrapUpGuidance && ctx.tools.get('update_goal', scope) !== undefined ? WRAP_UP_GUIDANCE : '',
-  })
   const host: GoalHost = {
     isRoot: isRootAgent,
     goals: (agent) => (agent as Agent).ctx.get('goals' as never) as GoalOps | undefined,
   }
-  const owners = new Map<Agent, () => void>()
-  // update_goal 由宿主的目标工具在「预设（PTC 等）的层」注册，不在全局层：必须带 agent 查，
-  // 全局查永远拿不到、静默不装。启动中恢复的 agent 可能早于预设层就绪，找不到就在之后的
-  // 每个 agent/pre-step 重试（中间件，主 agent 每步经过）。子代理不遮蔽：宿主本来就拒它们
-  // 的 pause（需要顶层 agent 的人类回合）。
-  const tryInstall = (agent: Agent) => {
-    if (owners.has(agent)) return
-    const original = ctx.tools.get('update_goal', agent)
-    if (original === undefined) return
-    // agent 自己的层注册同名即遮蔽预设层（同 grep-scope 的做法；own 层最后写入、覆盖继承层）。
-    const registry = agent.ctx.get('tools')
-    if (registry === undefined) throw new Error('goal-guard: agent 工具层不可用')
-    owners.set(agent, registry.register(guardUpdateGoal(original, () => current().enabled && current().modelControl, host)))
-  }
-  ctx.on('agent/created', ({ agent }) => {
-    tryInstall(agent)
-    return undefined
+  const guidance = () => current().enabled && current().wrapUpGuidance ? WRAP_UP_GUIDANCE : ''
+  const guarded = new WeakSet<ToolDefinition>()
+  decorateProviderTools<Context, ToolDefinition>(ctx, '@deepseek-ai/dsh-tool-goal', (owner, original) => {
+    if (original.name !== 'update_goal') return undefined
+    const tool = {
+      ...guardUpdateGoal(original, () => current().enabled && current().modelControl, host),
+      guidance: { section: 'goal-guard-wrap-up', order: 'TOOL_GOAL' as const, text: guidance },
+    }
+    guarded.add(tool)
+    return tool
   })
-  ctx.on('agent/pre-step', async ({ agent }, next) => {
-    tryInstall(agent)
-    return next()
+  ctx.inject(['tools', 'systemPrompt'], (services) => {
+    if ('setRoot' in services.tools) return
+    services.systemPrompt.section({
+      name: 'goal-guard-wrap-up',
+      order: services.systemPrompt.getSectionOrder('TOOL_GOAL'),
+      text: ({ scope }) => {
+        const tool = services.tools.get('update_goal', scope)
+        return tool !== undefined && guarded.has(tool) ? guidance() : ''
+      },
+    })
   })
-  ctx.on('agent/disposed', ({ agent }) => {
-    owners.get(agent)?.()
-    owners.delete(agent)
-    stalls.forget(agent)
-    return undefined
-  })
+  ctx.inject(['agents'], (services) => watchStalls(services, current, host))
+}
+
+function watchStalls(ctx: Context, current: () => GoalGuardConfig, host: GoalHost): void {
   const stalls = new StallTracker()
+  ctx.on('agent/disposed', ({ agent }) => { stalls.forget(agent) })
   ctx.on('session/event' as never, ((session: { id: string }, event: { type: string; data: Record<string, unknown> }) => {
     const agent = ctx.agents.get(session.id as never) as Agent | undefined
     if (agent === undefined || (agent as { session?: unknown }).session !== session) return
@@ -154,9 +150,5 @@ export function apply(ctx: Context, config: ConfigCells): void {
       default:
     }
   }) as never)
-  for (const agent of ctx.agents.list()) tryInstall(agent)
-  ctx.effect(() => () => {
-    for (const dispose of owners.values()) dispose()
-    owners.clear()
-  }, 'goal-guard registrations')
+
 }

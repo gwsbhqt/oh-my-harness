@@ -6,13 +6,14 @@
  * cell instead dispatches through DSH's public invocation pipeline
  * (`@deepseek-ai/dsh-tools/pipeline`): the same pre-execute
  * policy, approval, guards, tool body (with its own sandbox), post-execute and
- * result observers as any call. A grant holds exactly the tool names of the
- * cell that started the job, never more, and ends when the job ends, is
- * killed, or its kernel or session goes away.
+ * result observers as any call. Each job retains its original agent, step and
+ * parent token. The pipeline rechecks the captured definitions and visibility
+ * until the job settles or the originating kernel or session closes.
  *
  * @module
  */
 import type { BoundTool } from './lease.ts'
+import type { ToolSchemaLike } from './catalog.ts'
 
 /** The slice of `ToolExecutionPipeline` this module uses. */
 export interface PipelineLike {
@@ -25,22 +26,42 @@ export interface PipelineLike {
 interface PipelineResult {
   isError: boolean
   value?: unknown
-  content?: ReadonlyArray<{ type: string; text?: string; [key: string]: unknown }>
+  content?: ReadonlyArray<{ type: string; text?: string }>
   additionalContexts?: ReadonlyArray<unknown>
   error?: { message?: string; info?: { name?: string; code?: string } }
+}
+
+/** Identity of the outer call as supplied by the host. Each host owns its own step object. */
+export interface CallOrigin {
+  readonly rootCallId: string
+  readonly parent: symbol
+  readonly toolStep?: unknown
+  readonly toolSet?: unknown
+}
+
+/** Per-cell binding source and admission passed by the Python registry or the legacy executor. */
+export interface PythonToolScope extends CallOrigin {
+  readonly agent: object
+  readonly pipeline: PipelineLike | Promise<PipelineLike>
+  readonly schemas: readonly ToolSchemaLike[]
+}
+
+interface ToolSource {
+  get(name: string, agent?: unknown, step?: unknown): unknown
 }
 
 /** Construct DSH's public pipeline; any failure to load it rejects with the reason. */
 export async function loadPipeline(
   ctx: unknown,
   load: () => Promise<unknown> = () => import('@deepseek-ai/dsh-tools/pipeline' as string),
+  source?: ToolSource,
 ): Promise<PipelineLike> {
   try {
-    const mod = await load() as { ToolExecutionPipeline?: new (ctx: unknown) => PipelineLike }
+    const mod = await load() as { ToolExecutionPipeline?: new (ctx: unknown, source?: ToolSource) => PipelineLike }
     if (typeof mod.ToolExecutionPipeline !== 'function') {
       throw new Error('@deepseek-ai/dsh-tools/pipeline loaded but does not export ToolExecutionPipeline')
     }
-    return new mod.ToolExecutionPipeline(ctx)
+    return new mod.ToolExecutionPipeline(ctx, source)
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
     throw new Error(`dsh-python-repl: could not load @deepseek-ai/dsh-tools/pipeline: ${detail}`)
@@ -53,8 +74,8 @@ export async function loadPipeline(
  * reported through `onError` here instead of surfacing as an unhandled
  * rejection; grants that do await it still get the error.
  */
-export function sharedPipeline(ctx: unknown, onError: (error: unknown) => void, load?: () => Promise<unknown>): Promise<PipelineLike> {
-  const pending = load === undefined ? loadPipeline(ctx) : loadPipeline(ctx, load)
+export function sharedPipeline(ctx: unknown, onError: (error: unknown) => void, load?: () => Promise<unknown>, source?: ToolSource): Promise<PipelineLike> {
+  const pending = loadPipeline(ctx, load, source)
   pending.catch(onError)
   return pending
 }
@@ -98,6 +119,8 @@ export interface GrantOptions {
   /** Tool names the originating cell was granted (catalog bindings excluded). */
   names: ReadonlySet<string>
   pipeline: Promise<PipelineLike | undefined>
+  origin?: CallOrigin
+  schemas?: ReadonlyMap<string, ToolSchemaLike>
   lane: ToolLane
 }
 
@@ -112,6 +135,8 @@ export class BackgroundGrant {
   readonly #agent: unknown
   readonly #names: ReadonlySet<string>
   readonly #pipeline: Promise<PipelineLike | undefined>
+  readonly #origin: CallOrigin | undefined
+  readonly #schemas: ReadonlyMap<string, ToolSchemaLike> | undefined
   readonly #lane: ToolLane
   readonly #controller = new AbortController()
   #ended: string | undefined
@@ -129,6 +154,8 @@ export class BackgroundGrant {
     this.#agent = options.agent
     this.#names = options.names
     this.#pipeline = options.pipeline
+    this.#origin = options.origin
+    this.#schemas = options.schemas
     this.#lane = options.lane
   }
 
@@ -174,13 +201,21 @@ export class BackgroundGrant {
       return { status: 'error', error: 'this DSH has no tool registry loaded, so background work cannot call DSH tools after its cell ends; fetch what it needs inside the cell' }
     }
     const signal = this.#controller.signal
-    const input = { callId: `python-repl:${this.jobId}:${++this.#calls}`, name, arguments: args ?? {}, agent: this.#agent, signal }
+    const origin = this.#origin
+    const schema = this.#schemas?.get(name)
+    const input = {
+      callId: `python-repl:${this.jobId}:${++this.#calls}`, name, arguments: args ?? {}, agent: this.#agent, signal,
+      ...(origin === undefined ? {} : { rootCallId: origin.rootCallId, parent: origin.parent }),
+      ...(origin?.toolSet === undefined ? {} : { toolSet: origin.toolSet }),
+      ...(origin?.toolStep === undefined ? {} : { toolStep: origin.toolStep }),
+      ...(schema === undefined ? {} : { schema }),
+    }
     let exclusive = true
     try { exclusive = pipeline.executionMode(input).kind !== 'parallel' } catch { /* unknown: exclusive */ }
     const result = await this.#lane.run(exclusive, async () => {
       const prepared = await pipeline.prepare(input)
       const outcome = prepared.kind === 'dispatch' ? await pipeline.dispatch(prepared.exec) : prepared
-      return pipeline.complete(prepared.exec, { kind: outcome.kind, result: outcome.result })
+      return pipeline.complete(prepared.exec, outcome)
     })
     for (const context of result.additionalContexts ?? []) this.#contexts.push(context)
     if (!result.isError) {

@@ -1,14 +1,14 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import { decorateProviderTools } from '../../tooling/runtime/tool-provider.mjs'
 import type {} from '@deepseek-ai/dsh-subprocess'
-import { defineTool, type ToolExecution, type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { defineTool, type ToolDefinition, type ToolExecution, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import { resolve } from 'node:path'
 import type { SubprocessHandle, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import {
   GREP_MAX_LINE_BYTES, GREP_MAX_MATCHES, RAW_OUTPUT_MAX_BYTES, SEARCH_GRACE_MS,
   SEARCH_META_MAX_BYTES, SEARCH_STDERR_MAX_BYTES, SEARCH_TIMEOUT_MS, SearchError,
-  formatGrepMatches, parseGrepArgs, previewLine, runRipgrep,
+  apply as applySearch, type Config as SearchConfig, formatGrepMatches, parseGrepArgs, previewLine, runRipgrep,
   toWorkdirRelative, trySaveFormattedResult, presentGrepCall, presentGrepResult,
   type GrepMatch,
 } from '@deepseek-ai/dsh-tool-fs-search'
@@ -22,7 +22,7 @@ export { GLOB_CAPS, makeGlobTool } from './glob.ts'
 export { SKIPPED_DIRECTORIES, skippedDirectories, withSkipGlobs } from './skip.ts'
 
 export const name = 'dsh-grep-scope'
-export const inject = ['tools', 'subprocess', 'systemPrompt', 'agents', 'workingDirectory']
+export const inject: string[] = []
 
 export type SearchScope = 'normal' | 'all'
 export type ScopedGrepInput = { pattern: string; path?: string; include?: string; scope?: SearchScope }
@@ -341,9 +341,12 @@ export async function archiveRedirect(name: string, args: unknown, workdir: stri
 }
 
 export function shouldSpill(ctx: Context, tool: object, exec: ToolExecution, result: { isError: boolean; value?: unknown }, decision: { kind: string; content?: unknown }): boolean {
-  return decision.kind === 'accept' && decision.content === undefined && !Object.hasOwn(decision, 'value') &&
-    exec.parent === undefined && exec.name === 'grep' && !result.isError && ctx.tools.get('grep', exec.agent) === tool
+  if (decision.kind !== 'accept' || decision.content !== undefined || Object.hasOwn(decision, 'value') ||
+      exec.parent !== undefined || exec.name !== 'grep' || result.isError) return false
+  return 'definition' in exec ? exec.definition === tool : ctx.tools.get('grep', exec.agent) === tool
 }
+
+const SCOPE_GUIDANCE = 'Use grep scope: all when searching dotfiles configuration, checking for references, or claiming an item does not exist: default normal skips hidden and ignored paths. Scope all includes hidden and ignored files except VCS metadata. Both scopes skip dependency and cache directories such as node_modules and .venv unless path or include names one. Limit path/include to keep results small; a result marked outputCapped or Incomplete is partial. A zero result applies only to the selected scope, and unreadable means the search is incomplete even when matches is empty. Never conclude that an item is absent from unreadable paths.'
 
 const OUTPUT_SCHEMA = {
   type: 'object' as const,
@@ -399,61 +402,77 @@ export function makeGrepTool(ctx: Context) {
   })
 }
 
+type SearchGuidance = { section?: string; order: string; text: string | ((available: readonly string[]) => string); retirement?: string }
+
 export function apply(ctx: Context): void {
-  const tool = makeGrepTool(ctx)
-  const glob = makeGlobTool(ctx)
-  ctx.systemPrompt.section({
-    name: 'grep-scope-guidance',
-    order: ctx.systemPrompt.getSectionOrder('TOOL_GREP'),
-    text: ({ scope }) => ctx.tools.get('grep', scope) === tool
-      ? 'Use grep scope: all when searching dotfiles configuration, checking for references, or claiming an item does not exist: default normal skips hidden and ignored paths. Scope all includes hidden and ignored files except VCS metadata. Both scopes skip dependency and cache directories such as node_modules and .venv unless path or include names one. Limit path/include to keep results small; a result marked outputCapped or Incomplete is partial. A zero result applies only to the selected scope, and unreadable means the search is incomplete even when matches is empty. Never conclude that an item is absent from unreadable paths.'
-      : '',
-  })
-  const owners = new Map<Agent, () => void>()
-  const install = (agent: Agent) => {
-    if (owners.has(agent)) return
-    // Preset tools live on an ancestor layer; the agent's own layer shadows them.
-    const registry = agent.ctx.get('tools')
-    if (registry === undefined) throw new Error('grep-scope: tool registry unavailable in agent scope')
-    const grepOff = registry.register(tool)
-    const globOff = registry.register(glob.tool)
-    owners.set(agent, () => { grepOff(); globOff() })
-  }
-  ctx.on('agent/created', ({ agent }) => {
-    install(agent)
-    return undefined
-  })
-  ctx.on('agent/disposed', ({ agent }) => {
-    owners.get(agent)?.()
-    owners.delete(agent)
-    return undefined
-  })
-  for (const agent of ctx.agents.list()) install(agent)
-  ctx.effect(() => () => {
-    for (const dispose of owners.values()) dispose()
-    owners.clear()
-  }, 'grep-scope registrations')
-  ctx.on('tools/pre-execute', async (exec, next) => {
-    if (ARCHIVE_BLIND[exec.name] === undefined) return next()
-    const reason = await archiveRedirect(exec.name, exec.arguments, exec.agent === undefined ? process.cwd() : workingDirectory(ctx).get(exec.agent.session))
-    return reason === undefined ? next() : { kind: 'deny' as const, reason }
-  })
-  ctx.on('tools/post-execute', glob.postExecute as never)
-  ctx.on('tools/post-execute', async (exec, result, next) => {
-    const decision = await next()
-    if (!shouldSpill(ctx, tool, exec, result, decision)) return decision
-    const value = result.value as unknown as GrepValue
-    const { matches } = value
-    if (matches.length <= GREP_MAX_MATCHES) return decision
-    const args = exec.arguments as ScopedGrepInput
-    const all = matches.map(match => ({ ...match, line: previewLine(match.line, GREP_MAX_LINE_BYTES) }))
-    const ref = await trySaveFormattedResult(ctx, exec, 'grep-results.txt',
-      `Search scope: ${scopeLabel(args)}. Found ${matches.length} matches${renderNotes(value)}\n\n${formatGrepMatches(all)}${renderUnreadable(value)}`)
-    return {
-      kind: 'accept' as const,
-      content: [{ type: 'text' as const, text: renderGrep(args, value,
-        ref === undefined ? undefined : `Full grep result stored at: ${ref.locator}. ${ref.retrievalHint}`) }],
-      ...(decision.additionalContexts !== undefined ? { additionalContexts: decision.additionalContexts } : {}),
+  const grepOwners = new WeakMap<ToolDefinition, Context>()
+  const globHandlers = new WeakMap<ToolDefinition, ReturnType<typeof makeGlobTool>['postExecute']>()
+  decorateProviderTools<Context, ToolDefinition>(ctx, '@deepseek-ai/dsh-tool-fs-search', (owner, original) => {
+    if (original.name === 'grep') {
+      const tool = makeGrepTool(owner)
+      const guidance = (original as ToolDefinition & { guidance?: SearchGuidance }).guidance
+      const scoped = guidance === undefined ? tool : { ...tool, guidance: {
+        ...guidance,
+        text: (names: readonly string[]) => {
+          const base = typeof guidance.text === 'function' ? guidance.text(names) : guidance.text
+          return `${base}\n${SCOPE_GUIDANCE}`
+        },
+      } }
+      grepOwners.set(scoped, owner)
+      return scoped
     }
+    if (original.name === 'glob') {
+      const config = owner.fiber.effectiveConfig as Required<SearchConfig>
+      const glob = makeGlobTool(owner, {
+        sampleOverCapGlobResults: config.sampleOverCapGlobResults, maxResults: config.globMaxResults,
+        maxMetaBytes: config.searchMetaMaxBytes, rawOutputMaxBytes: config.rawOutputMaxBytes,
+        graceMs: config.graceMs, stderrMaxBytes: config.stderrMaxBytes, timeoutMs: config.timeoutMs,
+      })
+      globHandlers.set(glob.tool, glob.postExecute)
+      return glob.tool
+    }
+    return undefined
+  }, applySearch)
+  ctx.inject(['tools', 'systemPrompt', 'workingDirectory'], (services) => {
+    if (!('setRoot' in services.tools)) {
+      services.systemPrompt.section({
+        name: 'grep-scope-guidance',
+        order: services.systemPrompt.getSectionOrder('TOOL_GREP'),
+        text: ({ scope }) => {
+          const tool = services.tools.get('grep', scope)
+          return tool !== undefined && grepOwners.has(tool) ? SCOPE_GUIDANCE : ''
+        },
+      })
+    }
+    services.on('tools/pre-execute', async (exec, next) => {
+      const decision = await next()
+      if (decision.kind !== 'allow' || ARCHIVE_BLIND[exec.name] === undefined) return decision
+      const cwd = exec.agent === undefined ? process.cwd() : workingDirectory(services).get(exec.agent.session)
+      const reason = await archiveRedirect(exec.name, exec.arguments, cwd)
+      return reason === undefined ? decision : { kind: 'deny', reason }
+    })
+    services.on('tools/post-execute', async (exec, result, next) => {
+      if (exec.parent !== undefined || (exec.name !== 'grep' && exec.name !== 'glob')) return next()
+      const tool = 'definition' in exec ? exec.definition as ToolDefinition | undefined : services.tools.get(exec.name, exec.agent)
+      if (tool === undefined) return next()
+      const glob = globHandlers.get(tool)
+      if (glob !== undefined) return glob(exec as ToolRunContext, result, next as never) as ReturnType<typeof next>
+      const owner = grepOwners.get(tool)
+      const decision = await next()
+      if (owner === undefined || !shouldSpill(services, tool, exec, result, decision)) return decision
+      const value = result.value as unknown as GrepValue
+      const { matches } = value
+      if (matches.length <= GREP_MAX_MATCHES) return decision
+      const args = exec.arguments as ScopedGrepInput
+      const all = matches.map(match => ({ ...match, line: previewLine(match.line, GREP_MAX_LINE_BYTES) }))
+      const ref = await trySaveFormattedResult(owner, exec, 'grep-results.txt',
+        `Search scope: ${scopeLabel(args)}. Found ${matches.length} matches${renderNotes(value)}\n\n${formatGrepMatches(all)}${renderUnreadable(value)}`)
+      return {
+        kind: 'accept' as const,
+        content: [{ type: 'text' as const, text: renderGrep(args, value,
+          ref === undefined ? undefined : `Full grep result stored at: ${ref.locator}. ${ref.retrievalHint}`) }],
+        ...(decision.additionalContexts !== undefined ? { additionalContexts: decision.additionalContexts } : {}),
+      }
+    })
   })
 }
