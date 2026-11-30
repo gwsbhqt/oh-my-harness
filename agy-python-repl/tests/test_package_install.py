@@ -113,7 +113,7 @@ class PackageInstallTests(unittest.IsolatedAsyncioTestCase):
             yield call_tool
 
     async def cell(self, call_tool, code, kernel=PRIMARY_SESSION):
-        reply = await call_tool("run_code", {"code": code}, kernel)
+        reply = await call_tool("run", {"code": code}, kernel)
         self.assertFalse(reply.isError, reply.content)
         result = reply.structuredContent
         self.assertEqual(result["status"], "ok", result.get("error"))
@@ -153,7 +153,7 @@ class PackageInstallTests(unittest.IsolatedAsyncioTestCase):
         params, data = launcher(root, workspace)
         async with self.plugin_session(params) as call_tool:
             async def cell(code, name="orders"):
-                reply = await call_tool("run_code", {"code": code, "kernel": name})
+                reply = await call_tool("run", {"code": code, "kernel": name})
                 self.assertFalse(reply.isError, reply.content)
                 self.assertEqual(reply.structuredContent["status"], "ok", reply.structuredContent)
                 return ast.literal_eval(reply.structuredContent["result"])
@@ -296,7 +296,7 @@ class PackageInstallTests(unittest.IsolatedAsyncioTestCase):
                     untouched = await self.cell(call_tool, probe, kernel=neighbor)
                     self.assertNotEqual(before[1], untouched[1])
                     upgrade_args = {"code": f"await repl.install({wheel.name!r}, upgrade=True)"}
-                    upgraded = await call_tool("run_code", upgrade_args, kernel)
+                    upgraded = await call_tool("run", upgrade_args, kernel)
                     self.assertFalse(upgraded.isError, upgraded.content)
                     self.assertEqual(upgraded.structuredContent["status"], "ok", upgraded.structuredContent)
                     receipt = ast.literal_eval(upgraded.structuredContent["result"])

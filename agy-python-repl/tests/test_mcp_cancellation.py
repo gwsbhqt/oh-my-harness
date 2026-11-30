@@ -35,7 +35,7 @@ class McpCancellationTests(unittest.IsolatedAsyncioTestCase):
                 await session.initialize()
 
                 async def call(code, kernel="primary"):
-                    return await session.call_tool("run_code", {"code": code, "cwd": str(workspace), "kernel": kernel})
+                    return await session.call_tool("run", {"code": code, "cwd": str(workspace), "kernel": kernel})
 
                 first = await call("import os\nos.getpid()")
                 self.assertFalse(first.isError)

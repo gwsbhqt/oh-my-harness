@@ -162,7 +162,7 @@ def render_run_code(receipt: dict[str, Any]) -> str:
         timing = "The limit expired before the code started." if receipt.get("code_started") is False else "Execution timed out."
         parts.append(
             f"{timing}{budget} For a longer cell, "
-            "pass `timeout_seconds` alongside `code` on the `run_code` tool call."
+            "pass `timeout_seconds` alongside `code` on the `run` tool call."
         )
     elif status == "error":
         parts.append("Execution failed.")

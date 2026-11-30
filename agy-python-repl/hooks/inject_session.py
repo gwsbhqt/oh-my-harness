@@ -7,8 +7,8 @@ import json
 import sys
 from pathlib import Path
 
-_SERVERS = ("agy-python-repl_conversation", "agy-python-repl_agy-python-repl")
-_SCOPED_TOOLS = ("run_code", "kernel_state")
+_SERVERS = ("repl_py", "agy-python-repl_conversation", "agy-python-repl_agy-python-repl")
+_SCOPED_TOOLS = ("run", "run_code", "kernel_state")
 _DIRECT_NAMES = frozenset(f"mcp_{s}_{t}" for s in _SERVERS for t in _SCOPED_TOOLS)
 
 

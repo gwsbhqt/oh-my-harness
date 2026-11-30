@@ -1175,7 +1175,7 @@ short_ok = await repl.require_complete(await bash("printf ok"))
         self.assertIn("+c = 30", edited.diff)
         self.assertEqual(edited["diff"], edited.diff)
 
-    async def test_bash_render_shows_head_and_tail_and_helpers(self) -> None:
+    async def test_bash_render_is_signal_first_and_provides_summary_and_errors(self) -> None:
         tools = create_builtin_tools(capture_dir=self.data / "captures")
         ok_script = (
             "import sys\n"
@@ -1190,9 +1190,12 @@ short_ok = await repl.require_complete(await bash("printf ok"))
         )
         ok_view = str(ok_res)
         self.assertTrue(ok_res.ok)
-        self.assertIn("HEAD_START_MARKER", ok_view)
-        self.assertIn("showing head + tail", ok_view)
+        self.assertEqual(ok_res.summary(), "ok")
+        self.assertEqual(ok_res.errors(), "")
+        self.assertNotIn("test_case_0050", ok_view)
         self.assertIn("TAIL_SUMMARY_OK 110 passed", ok_view)
+        self.assertIn("in .stdout.text", ok_view)
+        self.assertLess(len(ok_view), 800)
         self.assertEqual(ok_res.tail(2), "PASS test_case_0109 " + ("x" * 60) + "\nTAIL_SUMMARY_OK 110 passed")
 
         fail_script = (
@@ -1211,8 +1214,12 @@ short_ok = await repl.require_complete(await bash("printf ok"))
         )
         fail_view = str(fail_res)
         self.assertFalse(fail_res.ok)
-        self.assertIn("HEAD_FAIL_RUN", fail_view)
-        self.assertIn("showing head + tail", fail_view)
+        self.assertTrue(fail_res.summary().startswith("exit=1\n"))
+        self.assertIn("FAILED test_final_case", fail_res.summary())
+        self.assertIn("AssertionError: expected 42", fail_res.summary())
+        self.assertNotIn("test_case_0050", fail_res.summary())
+        self.assertNotIn("test_case_0050", fail_view)
+        self.assertIn("[errors]", fail_view)
         self.assertIn("FAILED test_final_case", fail_view)
         self.assertIn("AssertionError: expected 42", fail_view)
         self.assertEqual(fail_res.tail(2, stream="stdout"), "FAILED test_final_case\nAssertionError: expected 42")
@@ -1224,15 +1231,46 @@ short_ok = await repl.require_complete(await bash("printf ok"))
         with self.assertRaises(ValueError):
             fail_res.tail(5, stream="invalid")
 
+        # unittest FAIL block extractor excludes passing lines above the separator
+        unit_fail = await tools["bash"](
+            f"{shlex.quote(sys.executable)} -c "
+            "\"import sys; print('test_ok ... ok\\n'*40); "
+            "print('======================================================================\\n"
+            "FAIL: test_target (pkg.Mod)\\n----------------------------------------------------------------------\\n"
+            "AssertionError: boom', file=sys.stderr); sys.exit(1)\"",
+            workdir=self.workspace,
+        )
+        self.assertNotIn("test_ok ... ok", unit_fail.errors())
+        self.assertIn("FAIL: test_target", unit_fail.errors())
+        self.assertIn("AssertionError: boom", unit_fail.errors())
+
+        # pytest short test summary extractor prioritizes exact summary when failures exceed max_chars
+        pytest_script = (
+            "import sys\n"
+            "print('=== FAILURES ===')\n"
+            "print(('verbose failure context line\\n' * 60))\n"
+            "print('=== short test summary info ===')\n"
+            "print('FAILED tests/test_mod.py::test_alpha - AssertionError: wrong value')\n"
+            "sys.exit(1)\n"
+        )
+        pytest_fail = await tools["bash"](
+            f"{shlex.quote(sys.executable)} -c {shlex.quote(pytest_script)}",
+            workdir=self.workspace,
+        )
+        err_short = pytest_fail.errors(max_chars=300)
+        self.assertIn("short test summary info", err_short)
+        self.assertIn("FAILED tests/test_mod.py::test_alpha", err_short)
+        self.assertNotIn("verbose failure context line", err_short)
+
         manager = self.new_manager()
         r = await manager.run_code(
-            "res = await bash(\"python3 -c 'print(123)'\")\n(res.ok, res.tail(1))",
+            "res = await bash(\"python3 -c 'print(123)'\")\n(res.ok, res.summary(), res.tail(1))",
             cwd=self.workspace,
         )
         self.assertEqual(r["status"], "ok", r)
-        self.assertEqual(r["result"], "(True, '123')")
+        self.assertEqual(r["result"], "(True, 'ok', '123')")
         restarted = await manager.kernel_state("restart", cwd=self.workspace)
         self.assertEqual(restarted["status"], "ok", restarted)
-        after = await manager.run_code("(res.ok, res.tail(1))", cwd=self.workspace)
+        after = await manager.run_code("(res.ok, res.summary(), res.tail(1))", cwd=self.workspace)
         self.assertEqual(after["status"], "ok", after)
-        self.assertEqual(after["result"], "(True, '123')")
+        self.assertEqual(after["result"], "(True, 'ok', '123')")

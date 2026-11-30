@@ -15,9 +15,12 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
-SERVER_NAME = "agy-python-repl_conversation"
-LEGACY_SERVER_NAME = "agy-python-repl_agy-python-repl"
-SCOPED_TOOLS = ("run_code", "kernel_state")
+PLUGIN_NAME = "repl"
+SERVER_NAME = "repl_py"
+LEGACY_SERVER_NAME = "agy-python-repl_conversation"
+LEGACY_SERVER_NAMES = ("agy-python-repl_conversation", "agy-python-repl_agy-python-repl")
+SCOPED_TOOLS = ("run", "kernel_state")
+LEGACY_SCOPED_TOOLS = ("run", "run_code", "kernel_state")
 ROUTE_PREFIX = "agy-repl-call:"
 RELOAD_MESSAGE = (
     "Reload the Python REPL MCP server under Customizations → Installed → MCP Servers, "
@@ -40,7 +43,7 @@ def data_dir_from_env() -> Path:
     env_dir = os.environ.get("PLUGIN_DATA") or os.environ.get("AGY_PYTHON_REPL_DATA")
     if env_dir:
         return Path(env_dir).expanduser()
-    return Path.home() / ".gemini" / "antigravity" / "plugin_data" / "agy-python-repl"
+    return Path.home() / ".gemini" / "antigravity" / "plugin_data" / PLUGIN_NAME
 
 
 def scope_kernel(raw_kernel: object, conv_id: str) -> str:
@@ -77,13 +80,17 @@ def extract_repl_call(payload: dict[str, Any]) -> tuple[str, dict[str, Any], boo
         server, tool = args.get("ServerName"), args.get("ToolName")
         args = args.get("Arguments", {})
     else:
-        targets = {f"mcp_{server}_{tool}": (server, tool)
-                   for server in (SERVER_NAME, LEGACY_SERVER_NAME) for tool in SCOPED_TOOLS}
+        targets = {f"mcp_{SERVER_NAME}_{tool}": (SERVER_NAME, tool) for tool in SCOPED_TOOLS}
+        for legacy in LEGACY_SERVER_NAMES:
+            for tool in LEGACY_SCOPED_TOOLS:
+                targets[f"mcp_{legacy}_{tool}"] = (legacy, tool)
         server, tool = targets.get(name, (None, None)) if isinstance(name, str) else (None, None)
-    if server not in (SERVER_NAME, LEGACY_SERVER_NAME) or tool not in SCOPED_TOOLS:
-        return None
-    if server == LEGACY_SERVER_NAME:
+    if server == SERVER_NAME and tool in SCOPED_TOOLS:
+        pass
+    elif server in LEGACY_SERVER_NAMES and tool in LEGACY_SCOPED_TOOLS:
         raise SessionRoutingError(f"This Python REPL tool uses the previous server registration. {RELOAD_MESSAGE}")
+    else:
+        return None
     if not isinstance(args, dict):
         raise SessionRoutingError("The Python REPL needs an object containing the tool arguments.")
     step = payload.get("stepIdx")
@@ -95,7 +102,7 @@ def extract_repl_call(payload: dict[str, Any]) -> tuple[str, dict[str, Any], boo
 
 def call_key(tool: str, args: dict[str, Any]) -> str:
     cwd = args.get("cwd") or None
-    if tool == "run_code":
+    if tool == "run":
         given = args.get("timeout_seconds")
         timeout = float(given) if given is not None else None
         if timeout is not None and not math.isfinite(timeout):
@@ -289,8 +296,9 @@ def require_standalone_directory(data_dir: Path) -> None:
     resolved = data_dir.resolve()
     if Path(configured).expanduser().resolve() != resolved:
         raise SessionRoutingError("The Python REPL manager and launcher must use the same data directory.")
-    managed = any(resolved.is_relative_to((Path.home() / ".gemini" / app / "plugin_data" / "agy-python-repl").resolve())
-                  for app in ("antigravity", "antigravity-cli", "antigravity-ide"))
+    managed = any(resolved.is_relative_to((Path.home() / ".gemini" / app / "plugin_data" / name).resolve())
+                  for app in ("antigravity", "antigravity-cli", "antigravity-ide")
+                  for name in (PLUGIN_NAME, "agy-python-repl"))
     root = _routing_root(data_dir)
     if (managed or os.environ.get("PLUGIN_ROOT") or os.environ.get("ANTIGRAVITY_CONVERSATION_ID")
             or (data_dir / "routing-guidance").exists() or (root.exists() and any(p.name != "locks" for p in root.iterdir()))):

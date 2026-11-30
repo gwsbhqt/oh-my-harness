@@ -37,7 +37,7 @@ class SnapshotReferenceTests(unittest.IsolatedAsyncioTestCase):
     async def cell_in_new_server(self, code: str) -> dict:
         async with stdio_client(self.server) as streams, ClientSession(*streams) as client:
             await client.initialize()
-            reply = await client.call_tool("run_code", {"code": code})
+            reply = await client.call_tool("run", {"code": code})
         self.assertFalse(reply.isError, reply.content)
         result = reply.structuredContent
         self.assertEqual(result["status"], "ok", result.get("error"))
@@ -51,7 +51,7 @@ class SnapshotReferenceTests(unittest.IsolatedAsyncioTestCase):
             await client.initialize()
 
             async def cell(code):
-                reply = await client.call_tool("run_code", {"code": dedent(code)})
+                reply = await client.call_tool("run", {"code": dedent(code)})
                 result = reply.structuredContent
                 self.assertEqual(result["status"], "ok", result.get("error"))
                 self.assertFalse(result.get("snapshot_skipped_count"), result)

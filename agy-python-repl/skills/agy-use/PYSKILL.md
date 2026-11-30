@@ -7,11 +7,11 @@ description: 通过 Antigravity App 的官方 Sidecar 列出和管理桌面会�
 
 有 Python 技能内核时读取 [Python 使用说明](PYSKILL.md)，直接调用 `skills.agy_use` 完整下划线入口；无内核的传统代理读取 [标准使用说明](SKILL.md)，使用 `agy-use`。读取、导入或调用失败时先报告并定位，不得换方式绕过接口。完整参数、套接字约定、退出码和异常边界见 [参数与回执](references/commands.md)。
 
-`agy-use` 通过随插件提供的官方 Sidecar（`agy-python-repl/app-bridge`）连接正在运行的 Antigravity 桌面 App。
+`agy-use` 通过随插件提供的官方 Sidecar（`repl/app-bridge`）连接正在运行的 Antigravity 桌面 App。
 
 ## 检查桌面 Sidecar 与定位会话
 
-先确认桌面 App 正在运行且 `agy-python-repl/app-bridge` Sidecar 已启用，再列出或按关键词筛选桌面会话。`sessions` 默认隐藏已归档会话；全量扫描传 `limit=0`（命令行 `--limit 0`）。目标可传完整编号或至少 4 位的唯一前缀，歧义或不存在时直接报错，不猜替代会话。
+先确认桌面 App 正在运行且 `repl/app-bridge` Sidecar 已启用，再列出或按关键词筛选桌面会话。`sessions` 默认隐藏已归档会话；全量扫描传 `limit=0`（命令行 `--limit 0`）。目标可传完整编号或至少 4 位的唯一前缀，歧义或不存在时直接报错，不猜替代会话。
 
 ```python
 state = await skills.agy_use.health()

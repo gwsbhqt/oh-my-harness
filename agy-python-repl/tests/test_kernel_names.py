@@ -52,7 +52,7 @@ class KernelNameTests(unittest.IsolatedAsyncioTestCase):
         return json.loads(proc.stdout)
 
     async def tool(self, client: ClientSession, name: str, *, kernel: str | None = None, **arguments) -> dict:
-        if name in ("run_code", "kernel_state") and kernel and kernel != "default":
+        if name in ("run", "kernel_state") and kernel and kernel != "default":
             conversation = OTHER if kernel.startswith(OTHER) else SESSION
             if kernel != conversation:
                 arguments["kernel"] = kernel.removeprefix(conversation + ":")
@@ -70,7 +70,7 @@ class KernelNameTests(unittest.IsolatedAsyncioTestCase):
         return reply.structuredContent
 
     async def cell(self, client: ClientSession, name: str, code: str) -> dict:
-        result = await self.tool(client, "run_code", kernel=name, code=code)
+        result = await self.tool(client, "run", kernel=name, code=code)
         self.assertEqual(result["status"], "ok", result.get("error"))
         return result
 

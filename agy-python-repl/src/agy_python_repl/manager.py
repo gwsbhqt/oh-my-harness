@@ -279,7 +279,7 @@ def _default_data_dir() -> Path:
     env_dir = os.environ.get("PLUGIN_DATA") or os.environ.get("AGY_PYTHON_REPL_DATA")
     if env_dir:
         return Path(env_dir).expanduser()
-    return Path.home() / ".gemini" / "antigravity" / "plugin_data" / "agy-python-repl"
+    return Path.home() / ".gemini" / "antigravity" / "plugin_data" / "repl"
 
 
 @dataclass(slots=True)

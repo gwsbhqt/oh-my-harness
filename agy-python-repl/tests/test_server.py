@@ -130,7 +130,7 @@ class AgyPythonReplTests(unittest.IsolatedAsyncioTestCase):
         from agy_python_repl.display import render_run_code
         from agy_python_repl.server import mcp
 
-        run_tool = next(tool for tool in await mcp.list_tools() if tool.name == "run_code")
+        run_tool = next(tool for tool in await mcp.list_tools() if tool.name == "run")
         self.assertIn("timeout_seconds", run_tool.description or "")
         to_prop = run_tool.inputSchema["properties"]["timeout_seconds"]
         self.assertEqual(to_prop["default"], 60.0)
@@ -143,7 +143,7 @@ class AgyPythonReplTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r["timeout_seconds"], 0.05)
         self.assertIn("0.05s cell limit", render_run_code(r))
         self.assertIn("timeout_seconds", render_run_code(r))
-        self.assertIn("run_code", render_run_code(r))
+        self.assertIn("`run`", render_run_code(r))
         self.assertLess(elapsed, 2.0)
 
     async def test_concurrent_first_cells_preserve_both_variables(self) -> None:
@@ -186,18 +186,20 @@ class AgyPythonReplTests(unittest.IsolatedAsyncioTestCase):
         for name in (
             "mcp_agy-python-repl_agy-python-repl_run_code",
             "mcp_agy-python-repl_agy-python-repl_kernel_state",
-            f"mcp_{SERVER_NAME}_run_code",
+            "mcp_agy-python-repl_conversation_run_code",
+            "mcp_agy-python-repl_conversation_kernel_state",
+            f"mcp_{SERVER_NAME}_run",
             f"mcp_{SERVER_NAME}_kernel_state",
             "call_mcp_tool",
         ):
             self.assertIsNotNone(matcher.search(name), name)
-        for name in ("mcp_other_run_code", "run_code", "run_command", "other_call_mcp_tool"):
+        for name in ("mcp_other_run", "run", "run_command", "other_call_mcp_tool"):
             self.assertIsNone(matcher.search(name), name)
 
     def test_session_binding_for_direct_and_deferred_repl_tools(self) -> None:
         server = SERVER_NAME
         workspace = str(self.tmp_dir / "workspace")
-        for tool, original in (("run_code", {"code": "1 + 1"}), ("kernel_state", {"action": "vars"}),
+        for tool, original in (("run", {"code": "1 + 1"}), ("kernel_state", {"action": "vars"}),
                                ("kernel_state", {"action": "restart"})):
             direct = f"mcp_{server}_{tool}"
             calls = (
@@ -225,22 +227,22 @@ class AgyPythonReplTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(cwd=cwd):
                 call = {
                     "id": f"explicit-{idx}",
-                    "name": f"mcp_{SERVER_NAME}_run_code",
+                    "name": f"mcp_{SERVER_NAME}_run",
                     "args": {"code": "2 + 2", "cwd": cwd},
                 }
                 result = self.run_hook("PreToolUse", {
                     "conversationId": "conv-abc", "cwd": "/workspace", "toolCall": call,
                 })
                 self.assertEqual(result, {"decision": "allow"})
-                self.assertEqual(self.resolve_hook_call("run_code", call["args"])[1], Path(cwd))
+                self.assertEqual(self.resolve_hook_call("run", call["args"])[1], Path(cwd))
                 self.assertEqual(self.run_hook("PostToolUse", {"conversationId": "conv-abc", "toolCall": call}), {})
 
     def test_other_mcp_tools_keep_their_original_arguments(self) -> None:
         server = SERVER_NAME
         for call in (
-            {"name": "run_code", "args": {}},
-            {"name": "mcp_other_plugin_run_code", "args": {}},
-            {"name": "call_mcp_tool", "args": {"ServerName": f"other-{server}", "ToolName": "run_code"}},
+            {"name": "run", "args": {}},
+            {"name": "mcp_other_plugin_run", "args": {}},
+            {"name": "call_mcp_tool", "args": {"ServerName": f"other-{server}", "ToolName": "run"}},
             {"name": "call_mcp_tool", "args": {"ServerName": server, "ToolName": "open_kernel_panel"}},
         ):
             with self.subTest(call=call):
@@ -254,7 +256,7 @@ class AgyPythonReplTests(unittest.IsolatedAsyncioTestCase):
 
         start = self.run_hook("SessionStart", {"conversationId": "new-review"})
         msg = start["injectSteps"][0]["systemMessage"]["systemMessage"]
-        for word in (f"mcp_{SERVER_NAME}_run_code", f"mcp_{SERVER_NAME}_kernel_state",
+        for word in (f"mcp_{SERVER_NAME}_run", f"mcp_{SERVER_NAME}_kernel_state",
                      f"ServerName={SERVER_NAME}", "call_mcp_tool", "first path or package lookup", "source",
                      "SKILL.md", "read_file", "follow-up"):
             self.assertIn(word, msg)
@@ -289,7 +291,7 @@ class AgyPythonReplTests(unittest.IsolatedAsyncioTestCase):
         request = {"conversationId": "conv-xyz"}
         fresh = self.run_hook("SessionStart", request)
         msg = fresh["injectSteps"][0]["systemMessage"]["systemMessage"]
-        self.assertIn("run_code", msg)
+        self.assertIn(f"mcp_{SERVER_NAME}_run", msg)
         self.assertIn("call_mcp_tool", msg)
         self.assertIn("repl.vars('name'), repl.preview(v), repl.helpers('name'), repl.size(v)", msg)
         self.assertNotIn("snapshot", msg.lower())
@@ -302,7 +304,7 @@ class AgyPythonReplTests(unittest.IsolatedAsyncioTestCase):
         )
         resumed = self.run_hook("SessionStart", request)
         msg = resumed["injectSteps"][0]["systemMessage"]["systemMessage"]
-        self.assertIn("run_code", msg)
+        self.assertIn("first run cell", msg)
         self.assertIn("snapshot", msg)
         self.assertIn("df, records", msg)
         self.assertIn("await repl.restore_binding('glob')", msg)

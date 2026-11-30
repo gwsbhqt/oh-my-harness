@@ -33,7 +33,7 @@ class SessionRoutingTests(unittest.IsolatedAsyncioTestCase):
             (ws / "region.txt").write_text(ws.name, encoding="utf-8")
         self.hooks = json.loads((ROOT / "hooks.json").read_text())["agy-python-repl-session"]
         config = json.loads((ROOT / "mcp_config.json").read_text())["mcpServers"]
-        self.assertEqual(list(config), [SERVER_NAME.removeprefix("agy-python-repl_")])
+        self.assertEqual(list(config), [SERVER_NAME.removeprefix("repl_")])
 
     @asynccontextmanager
     async def server(self, *, managed=True, data=None, variable="PLUGIN_DATA"):
@@ -96,11 +96,11 @@ class SessionRoutingTests(unittest.IsolatedAsyncioTestCase):
         async with self.server() as client:
             code = "os.getpid()"
             for index, args in enumerate(({"code": code}, {"code": code, "timeout_seconds": 60})):
-                payload = self.payload(CONV_A, index, "run_code", args)
+                payload = self.payload(CONV_A, index, "run", args)
                 decision, wire = self.prepare(payload)
                 self.assertEqual(decision, {"decision": "allow"})
                 other = {"code": code} if "timeout_seconds" in wire else {"code": code, "timeout_seconds": 60}
-                mismatch = await client.call_tool("run_code", other)
+                mismatch = await client.call_tool("run", other)
                 self.assertTrue(mismatch.isError, mismatch.content)
                 self.assertIn("No matching", mismatch.content[0].text)
                 matched = await self.execute(client, payload, wire)
@@ -110,19 +110,19 @@ class SessionRoutingTests(unittest.IsolatedAsyncioTestCase):
     async def test_ordinary_calls_and_read_only_panel(self):
         async with self.server() as client:
             tools = {t.name: t for t in (await client.list_tools()).tools}
-            self.assertEqual(set(tools["run_code"].inputSchema["properties"]), {"code", "timeout_seconds", "cwd"})
+            self.assertEqual(set(tools["run"].inputSchema["properties"]), {"code", "timeout_seconds", "cwd"})
             self.assertEqual(set(tools["kernel_state"].inputSchema["properties"]), {"action", "cwd"})
             for n, (conv, ws) in enumerate(((CONV_A, self.ws_a), (CONV_B, self.ws_b))):
-                payload = self.payload(conv, n, "run_code", {"code": "region = Path('region.txt').read_text()"},
+                payload = self.payload(conv, n, "run", {"code": "region = Path('region.txt').read_text()"},
                                        workspace=ws, deferred=bool(n))
                 decision, result = await self.checked(client, payload)
                 self.assertEqual(decision, {"decision": "allow"})
                 self.assertEqual(result["status"], "ok")
-                decision, result = await self.checked(client, self.payload(conv, n + 2, "run_code", {"code": "region"}))
+                decision, result = await self.checked(client, self.payload(conv, n + 2, "run", {"code": "region"}))
                 self.assertEqual(decision, {"decision": "allow"})
                 self.assertEqual(result["result"], repr(ws.name))
             for n, (conv, workspace) in enumerate(((CONV_A, self.ws_a), (CONV_B, self.ws_b))):
-                _, marker = await self.checked(client, self.payload(conv, 10 + n, "run_code", {"code": repr(workspace.name)}))
+                _, marker = await self.checked(client, self.payload(conv, 10 + n, "run", {"code": repr(workspace.name)}))
                 self.assertEqual(marker["status"], "ok")
                 payload = self.payload(conv, 20 + n, "kernel_state", {"action": "history"})
                 decision, wire = self.prepare(payload)
@@ -145,10 +145,10 @@ class SessionRoutingTests(unittest.IsolatedAsyncioTestCase):
         for cycle in range(2):
             async with self.server() as client:
                 if cycle == 0:
-                    await self.checked(client, self.payload(CONV_A, 0, "run_code", {"code": "total = 5"}))
-                    await self.checked(client, self.payload(CONV_A, 1, "run_code", {"code": "total = 23", "kernel": "counts"}))
+                    await self.checked(client, self.payload(CONV_A, 0, "run", {"code": "total = 5"}))
+                    await self.checked(client, self.payload(CONV_A, 1, "run", {"code": "total = 23", "kernel": "counts"}))
                 for deferred in (False, True):
-                    payload = self.payload(CONV_A, 2, "run_code", {"code": "total", "kernel": "counts"}, deferred=deferred)
+                    payload = self.payload(CONV_A, 2, "run", {"code": "total", "kernel": "counts"}, deferred=deferred)
                     decision, wire = self.prepare(payload)
                     self.assertIn("overwrite", decision)
                     # A stale caller may have its legacy selector removed by the advertised schema.
@@ -158,13 +158,13 @@ class SessionRoutingTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(reply.structuredContent["result"], "23")
                     _, state = await self.checked(client, self.payload(CONV_A, 3, "kernel_state", {"action": "vars", "kernel": "counts"}, deferred=deferred))
                     self.assertEqual(state["kernel"], f"{CONV_A}:counts")
-                _, default = await self.checked(client, self.payload(CONV_A, 4, "run_code", {"code": "total"}))
+                _, default = await self.checked(client, self.payload(CONV_A, 4, "run", {"code": "total"}))
                 self.assertEqual(default["result"], "5")
 
     async def test_identical_requests_can_finish_backwards_in_one_conversation(self):
         args = {"code": "Path('region.txt').read_text()"}
-        first = self.payload(CONV_A, 1, "run_code", args, workspace=self.ws_a)
-        second = self.payload(CONV_A, 2, "run_code", args, workspace=self.ws_b, deferred=True)
+        first = self.payload(CONV_A, 1, "run", args, workspace=self.ws_a)
+        second = self.payload(CONV_A, 2, "run", args, workspace=self.ws_b, deferred=True)
         plain, left = self.prepare(first)
         extra, right = self.prepare(second)
         self.assertEqual(plain, {"decision": "allow"})
@@ -175,15 +175,15 @@ class SessionRoutingTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(reply.isError, reply.content)
                 self.assertEqual(reply.structuredContent["result"], repr(expected))
             for wire in (right, left):
-                self.assertTrue((await client.call_tool("run_code", wire)).isError)
-            decision, result = await self.checked(client, self.payload(CONV_A, 3, "run_code", args))
+                self.assertTrue((await client.call_tool("run", wire)).isError)
+            decision, result = await self.checked(client, self.payload(CONV_A, 3, "run", args))
             self.assertEqual(decision, {"decision": "allow"})
             self.assertEqual(result["result"], repr("north"))
 
     async def test_concurrent_hooks_on_two_managed_connections_share_only_one_plain_claim(self):
         args = {"code": "Path('region.txt').read_text()"}
-        calls = [self.payload(CONV_A, 1, "run_code", args),
-                 self.payload(CONV_B, 1, "run_code", args, workspace=self.ws_b, deferred=True)]
+        calls = [self.payload(CONV_A, 1, "run", args),
+                 self.payload(CONV_B, 1, "run", args, workspace=self.ws_b, deferred=True)]
         async with self.server() as north, self.server() as south:
             prepared = await asyncio.gather(*(asyncio.to_thread(self.prepare, call) for call in calls))
             tagged = [i for i, (decision, _) in enumerate(prepared) if "overwrite" in decision]
@@ -195,8 +195,8 @@ class SessionRoutingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_late_approval_after_restart_and_missing_stop_never_blocks_a_new_request(self):
         args = {"code": "[Path('region.txt').read_text(), 7 * 3]"}
-        first = self.payload(CONV_A, 1, "run_code", args)
-        second = self.payload(CONV_B, 1, "run_code", args, workspace=self.ws_b, deferred=True)
+        first = self.payload(CONV_A, 1, "run", args)
+        second = self.payload(CONV_B, 1, "run", args, workspace=self.ws_b, deferred=True)
         async with self.server():
             plain, late = self.prepare(first, hours_ago=1)
             self.assertEqual(plain, {"decision": "allow"})
@@ -204,9 +204,9 @@ class SessionRoutingTests(unittest.IsolatedAsyncioTestCase):
             tagged, wire = self.prepare(second)
             self.assertIn("overwrite", tagged)
             changed = {**wire, "code": "Path('incorrect').touch()"}
-            wrong = await restarted.call_tool("run_code", changed)
+            wrong = await restarted.call_tool("run", changed)
             self.assertTrue(wrong.isError)
-            rejected = self.payload(CONV_B, 1, "run_code", changed, deferred=True)
+            rejected = self.payload(CONV_B, 1, "run", changed, deferred=True)
             self.assertEqual(self.hook("PostToolUse", {**rejected, "error": "arguments changed"}), {})
             self.assertFalse((self.ws_b / "incorrect").exists())
             now = await self.execute(restarted, second, wire)
@@ -217,15 +217,15 @@ class SessionRoutingTests(unittest.IsolatedAsyncioTestCase):
     async def test_cancelled_and_idle_requests_cannot_spend_the_next_registration(self):
         for step, event in enumerate(("PostToolUse", "Stop")):
             args = {"code": f"Path('invoice-{step}').write_text('paid')"}
-            first = self.payload(CONV_A, step, "run_code", args)
+            first = self.payload(CONV_A, step, "run", args)
             clean, old = self.prepare(first)
             self.assertNotIn("overwrite", clean)
             self.hook(event, {**first, "fullyIdle": True, "error": "cancelled"})
-            next_call = self.payload(CONV_B, step, "run_code", args, workspace=self.ws_b)
+            next_call = self.payload(CONV_B, step, "run", args, workspace=self.ws_b)
             decision, new = self.prepare(next_call)
             self.assertIn("overwrite", decision)
             async with self.server() as client:
-                self.assertTrue((await client.call_tool("run_code", old)).isError)
+                self.assertTrue((await client.call_tool("run", old)).isError)
                 self.assertFalse((self.ws_a / f"invoice-{step}").exists())
                 self.assertFalse((self.ws_b / f"invoice-{step}").exists())
                 reply = await self.execute(client, next_call, new)
@@ -248,14 +248,14 @@ class SessionRoutingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unmatched_and_independent_clients_cannot_claim_a_managed_call(self):
         args = {"code": "Path('report').write_text('ok')"}
-        payload = self.payload(CONV_A, 0, "run_code", args)
+        payload = self.payload(CONV_A, 0, "run", args)
         async with self.server() as desktop:
-            self.assertTrue((await desktop.call_tool("run_code", args)).isError)
+            self.assertTrue((await desktop.call_tool("run", args)).isError)
             self.assertTrue((await desktop.call_tool("kernel_state", {"action": "reset"})).isError)
             _, intended = self.prepare(payload)
             for variable in ("PLUGIN_DATA", "AGY_PYTHON_REPL_DATA"):
                 async with self.server(managed=False, variable=variable) as independent:
-                    for tool, request in (("run_code", args), ("app_kernel_overview", {}),
+                    for tool, request in (("run", args), ("app_kernel_overview", {}),
                                           ("app_kernel_action", {"kernel": CONV_A, "action": "reset"})):
                         refused = await independent.call_tool(tool, request)
                         self.assertTrue(refused.isError, refused.content)
@@ -265,22 +265,24 @@ class SessionRoutingTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue((self.ws_a / "report").is_file())
         async with self.server(managed=False, data=self.root / "standalone") as independent:
             for name, count in (("default", 3), ("counts", 19)):
-                result = await independent.call_tool("run_code", {"kernel": name, "code": f"value = {count}"})
+                result = await independent.call_tool("run", {"kernel": name, "code": f"value = {count}"})
                 self.assertFalse(result.isError, result.content)
             for name, count in (("default", 3), ("counts", 19)):
-                result = await independent.call_tool("run_code", {"kernel": name, "code": "value"})
+                result = await independent.call_tool("run", {"kernel": name, "code": "value"})
                 self.assertEqual(result.structuredContent["result"], str(count))
 
     def test_legacy_server_and_invalid_identity_are_denied_before_dispatch(self):
         for deferred in (False, True):
-            for tool, args in (("run_code", {"code": "total = 17"}), ("kernel_state", {"action": "reset"})):
+            for tool, args in (("run", {"code": "total = 17"}), ("kernel_state", {"action": "reset"})):
                 payload = self.payload(CONV_A, 1, tool, args, deferred=deferred, server=LEGACY_SERVER_NAME)
                 decision = self.hook("PreToolUse", payload)
                 self.assertEqual(decision["decision"], "deny")
                 self.assertIn("Reload", decision["reason"])
                 decision = self.hook("PreToolUse", self.payload("default", 1, tool, args, deferred=deferred))
                 self.assertEqual(decision["decision"], "deny")
-            other = self.payload(None, 2, "run_code", {}, deferred=deferred, server="another-service")
+            legacy_call = self.payload(CONV_A, 1, "run_code", {"code": "total = 17"}, deferred=deferred, server=LEGACY_SERVER_NAME)
+            self.assertEqual(self.hook("PreToolUse", legacy_call)["decision"], "deny")
+            other = self.payload(None, 2, "run", {}, deferred=deferred, server="another-service")
             self.assertEqual(self.hook("PreToolUse", other), {"decision": "allow"})
         self.assertFalse(self.data.exists())
 
@@ -288,7 +290,7 @@ class SessionRoutingTests(unittest.IsolatedAsyncioTestCase):
         path = self.data / "session-routing"
         path.mkdir(parents=True)
         (path / "conversation.sqlite3").write_text("partial", encoding="utf-8")
-        decision = self.hook("PreToolUse", self.payload(CONV_A, 1, "run_code", {"code": "total = 4"}))
+        decision = self.hook("PreToolUse", self.payload(CONV_A, 1, "run", {"code": "total = 4"}))
         self.assertEqual(decision["decision"], "deny")
         async with self.server() as client:
             refused = await client.call_tool("kernel_state", {"action": "reset"})

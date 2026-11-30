@@ -38,6 +38,7 @@ class SnapshotPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.data = self.root / "data"
         self.snapshots = self.data / "snapshots"
         self.hooks = json.loads((ROOT / "hooks.json").read_text(encoding="utf-8"))["agy-python-repl-session"]
+        self.plugin_name = json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))["name"]
         servers = json.loads((ROOT / "mcp_config.json").read_text(encoding="utf-8"))["mcpServers"]
         self.server_name, = servers
 
@@ -64,10 +65,10 @@ class SnapshotPublicationTests(unittest.IsolatedAsyncioTestCase):
         return json.loads(proc.stdout)
 
     async def request(self, client, tool, *, conversation=CONVERSATION, **args):
-        if tool not in ("run_code", "kernel_state"):
+        if tool not in ("run", "kernel_state"):
             return await client.call_tool(tool, args)
         payload = {"conversationId": conversation, "workspacePaths": [str(self.root)], "toolCall": {
-            "id": uuid4().hex, "name": f"mcp_agy-python-repl_{self.server_name}_{tool}", "args": args,
+            "id": uuid4().hex, "name": f"mcp_{self.plugin_name}_{self.server_name}_{tool}", "args": args,
         }}
         registered = await asyncio.to_thread(self.run_hook, "PreToolUse", payload)
         self.assertEqual(registered.get("decision"), "allow", registered)
@@ -83,7 +84,7 @@ class SnapshotPublicationTests(unittest.IsolatedAsyncioTestCase):
         return reply.structuredContent
 
     async def cell(self, client, code, conversation=CONVERSATION):
-        result = await self.call(client, "run_code", conversation=conversation, code=code)
+        result = await self.call(client, "run", conversation=conversation, code=code)
         self.assertEqual(result["status"], "ok", result)
         return result
 
@@ -110,7 +111,7 @@ class SnapshotPublicationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_busy_snapshot_still_gives_full_start_guidance_before_unlock(self):
         guidance = self.hook("new-conversation")
-        self.assertIn("run_code", guidance)
+        self.assertIn("mcp_repl_py_run", guidance)
         async with self.server() as writer:
             await self.cell(writer, "first, second = 7, 11")
             state = await self.call(writer, "kernel_state", action="snapshot")
@@ -209,7 +210,7 @@ class SnapshotPublicationTests(unittest.IsolatedAsyncioTestCase):
             os.kill(host_pid, signal.SIGKILL)
             async with asyncio.timeout(10):
                 while True:
-                    response = await self.request(next_host, "run_code", code="'counter' in globals()")
+                    response = await self.request(next_host, "run", code="'counter' in globals()")
                     if not response.isError:
                         break
                     self.assertIn("in use", response.content[0].text.lower())

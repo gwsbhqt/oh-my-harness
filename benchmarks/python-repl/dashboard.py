@@ -44,7 +44,10 @@ METRICS = {
 }
 RATES = {"pass_rate", "tool_error_turn_rate", "cache_read_share"}
 CAMPAIGNS = ("A", "B", "C")
-REPL_TOOLS = {"dsh": "run_code", "agy": "mcp_agy-python-repl_conversation_run_code"}
+REPL_TOOLS = {
+    "dsh": ("run_code",),
+    "agy": ("mcp_repl_py_run", "mcp_agy-python-repl_conversation_run_code"),
+}
 
 
 def text(value):
@@ -144,8 +147,8 @@ def tool_labels(value):
 
 
 def used_repl_tool(host, names, actions):
-    target = REPL_TOOLS.get(host)
-    if not target or actions is None:
+    targets = REPL_TOOLS.get(host)
+    if not targets or actions is None:
         return None
     if names is None:
         return 0 if actions == 0 else None
@@ -156,7 +159,7 @@ def used_repl_tool(host, names, actions):
     counts = Counter(names) if isinstance(names, list) else names
     if any(type(n) is not int or n < 0 for n in counts.values()) or sum(counts.values()) != actions:
         return None
-    return int(counts.get(target, 0) > 0)
+    return int(any(counts.get(t, 0) > 0 for t in targets))
 
 
 def percent(numerator, denominator):

@@ -52,7 +52,7 @@ class ShellRedirectHookTests(unittest.TestCase):
         redirect_group = config["agy-python-repl-shell-redirect"]["PreToolUse"][0]
         matcher = re.compile(redirect_group["matcher"])
         self.assertIsNotNone(matcher.search("run_command"))
-        self.assertIsNone(matcher.search("mcp_agy-python-repl_conversation_run_code"))
+        self.assertIsNone(matcher.search("mcp_repl_py_run"))
         self.assertIsNone(matcher.search("read_file"))
         self.assertEqual(redirect_group["hooks"][0]["command"], "python3 ./hooks/redirect_shell.py")
 
@@ -65,7 +65,7 @@ class ShellRedirectHookTests(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 res = REDIRECT.handle(_payload(cmd))
                 self.assertEqual(res["decision"], "deny")
-                self.assertIn("mcp_agy-python-repl_conversation_run_code", res["reason"])
+                self.assertIn("mcp_repl_py_run", res["reason"])
                 self.assertIn("run Python directly", res["reason"])
 
     def test_denies_search_and_inspection_commands_with_builtin_guidance(self) -> None:
@@ -93,6 +93,7 @@ class ShellRedirectHookTests(unittest.TestCase):
                 res = REDIRECT.handle(_payload(cmd))
                 self.assertEqual(res["decision"], "deny")
                 self.assertIn("await bash(...)", res["reason"])
+                self.assertIn("r.summary()", res["reason"])
                 self.assertIn("timeout_seconds=180", res["reason"])
 
     def test_cat_redirect_into_file_routes_to_shell_instead_of_inspect(self) -> None:

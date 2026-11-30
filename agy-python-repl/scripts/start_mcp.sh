@@ -2,7 +2,7 @@
 set -eu
 
 ROOT="${PLUGIN_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
-DATA="${PLUGIN_DATA:-${AGY_PYTHON_REPL_DATA:-${HOME:?}/.gemini/antigravity/plugin_data/agy-python-repl}}"
+DATA="${PLUGIN_DATA:-${AGY_PYTHON_REPL_DATA:-${HOME:?}/.gemini/antigravity/plugin_data/repl}}"
 VENV="$DATA/venv"
 
 UV="$(command -v uv || true)"

@@ -2,10 +2,10 @@
 
 ## 架构与运行条件
 
-`agy-use` 控制正在运行的 **Antigravity App**，依赖随 `agy-python-repl` 插件提供的官方 Sidecar（`sidecars/app-bridge/sidecar.json`）。
+`agy-use` 控制正在运行的 **Antigravity App**，依赖随 `repl` 插件（目录 `agy-python-repl`）提供的官方 Sidecar（`sidecars/app-bridge/sidecar.json`）。
 
 - Sidecar 由 Antigravity App 启动并注入 `ANTIGRAVITY_LS_ADDRESS`、`ANTIGRAVITY_CSRF_TOKEN`、`ANTIGRAVITY_APP_DATA_DIR` 和 `agentapi` 入口；CSRF 令牌只保留在 Sidecar 进程内存中，不写入磁盘，也不通过套接字返回。
-- 外部进程（如终端、其他代理或 `agy-python-repl` 内核）仅连接当前本机账户可访问的 Unix 套接字：优先读取 `AGY_USE_SOCKET`（或 `--socket` / `socket_path`），未指定时使用 `${XDG_STATE_HOME:-~/.local/state}/agy-use/bridge.sock`（目录权限 `0700`，套接字与元数据 `0600`）。
+- 外部进程（如终端、其他代理或 Python REPL 内核）仅连接当前本机账户可访问的 Unix 套接字：优先读取 `AGY_USE_SOCKET`（或 `--socket` / `socket_path`），未指定时使用 `${XDG_STATE_HOME:-~/.local/state}/agy-use/bridge.sock`（目录权限 `0700`，套接字与元数据 `0600`）。
 
 ## Antigravity App 函数与命令
 

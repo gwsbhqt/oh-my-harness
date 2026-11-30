@@ -11,17 +11,17 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 
-SERVER_NAME = "agy-python-repl_conversation"
+SERVER_NAME = "repl_py"
 
 
 START_GUIDANCE = (
-    f"Default to mcp_{SERVER_NAME}_run_code instead of run_command for Python, path, and package work "
-    "(first path or package lookup included), file/codebase search (glob, grep, read, repl.outline, repl.read_many), "
-    "and tests/builds (await bash(...) with timeout_seconds=180); reserve run_command for IsDaemon=True background servers "
-    f"or # host-shell escape hatches. Use mcp_{SERVER_NAME}_kernel_state for recovery, or "
-    f"call_mcp_tool(ServerName={SERVER_NAME}, ToolName=...). Reuse saved variables for follow-up. Check state with "
-    "repl.vars('name'), repl.preview(v), repl.helpers('name'), repl.size(v), or repl.help(). "
-    "For source reviews, follow any required SKILL.md read_file."
+    f"Default to mcp_{SERVER_NAME}_run instead of run_command for Python, path, and package work "
+    "(first path or package lookup included), multi-file search (glob, grep, read, repl.outline, repl.read_many), "
+    "and tests/builds (bind r = await bash(...) silently; print 'ok' on success or r.summary() on failure, never dump verbose logs). "
+    "Use native read_file/edit_file/write_file for single-file editing; reserve run_command for IsDaemon=True or # host-shell. "
+    f"Use mcp_{SERVER_NAME}_kernel_state for recovery, or call_mcp_tool(ServerName={SERVER_NAME}, ToolName=...). "
+    "Reuse saved variables for follow-up. Check state with repl.vars('name'), repl.preview(v), repl.helpers('name'), "
+    "repl.size(v), or repl.help(). For source reviews, follow any required SKILL.md read_file."
 )
 
 
@@ -29,7 +29,7 @@ def _data_dir() -> Path:
     env_dir = os.environ.get("PLUGIN_DATA") or os.environ.get("AGY_PYTHON_REPL_DATA")
     if env_dir:
         return Path(env_dir).expanduser()
-    return Path.home() / ".gemini" / "antigravity" / "plugin_data" / "agy-python-repl"
+    return Path.home() / ".gemini" / "antigravity" / "plugin_data" / "repl"
 
 
 def _claim_guidance(data: Path, conversation: str) -> bool:
@@ -61,7 +61,7 @@ def _snapshot_hint(data: Path, conversation: str) -> str:
     except (OSError, ValueError):
         return "The saved Python REPL snapshot could not be read. The first cell will report its restore status."
 
-    msg = "Saved Python REPL snapshot ready. The first run_code cell will restore it."
+    msg = "Saved Python REPL snapshot ready. The first run cell will restore it."
     saved_names = manifest.get("savedNames")
     if isinstance(saved_names, list) and saved_names:
         preview_names = ", ".join(str(n) for n in saved_names[:12])

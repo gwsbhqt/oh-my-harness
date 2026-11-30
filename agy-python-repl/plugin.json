@@ -1,5 +1,5 @@
 {
-  "name": "agy-python-repl",
+  "name": "repl",
   "displayName": "Python REPL",
   "version": "0.3.0",
   "description": "Persistent Prime Python kernel for stateful data analysis, snapshot recovery, and trusted Python skill execution.",

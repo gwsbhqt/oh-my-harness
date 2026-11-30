@@ -45,6 +45,7 @@ class StandaloneBundleTests(unittest.IsolatedAsyncioTestCase):
             sidecar = bundle / "sidecars" / "app-bridge"
             manifest = json.loads((sidecar / "sidecar.json").read_text(encoding="utf-8"))
             self.assertTrue((sidecar / manifest["args"][0]).is_file())
+            plugin_name = json.loads((bundle / "plugin.json").read_text(encoding="utf-8"))["name"]
             config = json.loads((bundle / "mcp_config.json").read_text(encoding="utf-8"))
             server_name, = config["mcpServers"]
             server = config["mcpServers"][server_name]
@@ -64,8 +65,8 @@ class StandaloneBundleTests(unittest.IsolatedAsyncioTestCase):
             async with stdio_client(params) as (reader, writer), ClientSession(reader, writer) as session:
                 await session.initialize()
                 tools = {tool.name: tool for tool in (await session.list_tools()).tools}
-                self.assertIn("run_code", tools)
-                self.assertNotIn("kernel", tools["run_code"].inputSchema["properties"])
+                self.assertIn("run", tools)
+                self.assertNotIn("kernel", tools["run"].inputSchema["properties"])
                 self.assertNotIn("kernel", tools["kernel_state"].inputSchema["properties"])
 
                 def run_bundle_hook(event: str, payload: dict) -> dict:
@@ -84,17 +85,17 @@ class StandaloneBundleTests(unittest.IsolatedAsyncioTestCase):
                     return json.loads(proc.stdout)
 
                 code = "from pathlib import Path\nunits = int(Path('units.txt').read_text())\nunits"
-                call_1 = {"id": "bundle-1", "name": f"mcp_agy-python-repl_{server_name}_run_code", "args": {"code": code}}
+                call_1 = {"id": "bundle-1", "name": f"mcp_{plugin_name}_{server_name}_run", "args": {"code": code}}
                 self.assertEqual(run_bundle_hook("PreToolUse", {"conversationId": "sample-session", "toolCall": call_1}), {"decision": "allow"})
-                result = await session.call_tool("run_code", {"code": code})
+                result = await session.call_tool("run", {"code": code})
                 self.assertFalse(result.isError, result.content)
                 self.assertEqual(result.structuredContent["result"], "42")
                 self.assertEqual(run_bundle_hook("PostToolUse", {"conversationId": "sample-session", "toolCall": call_1}), {})
 
                 followup = "[units + 1, any(s['import_name'] == 'agy_use' for s in await skills.list())]"
-                call_2 = {"id": "bundle-2", "name": f"mcp_agy-python-repl_{server_name}_run_code", "args": {"code": followup}}
+                call_2 = {"id": "bundle-2", "name": f"mcp_{plugin_name}_{server_name}_run", "args": {"code": followup}}
                 self.assertEqual(run_bundle_hook("PreToolUse", {"conversationId": "sample-session", "toolCall": call_2}), {"decision": "allow"})
-                result = await session.call_tool("run_code", {"code": followup})
+                result = await session.call_tool("run", {"code": followup})
                 self.assertEqual(result.structuredContent["result"], "[43, True]")
                 self.assertEqual(run_bundle_hook("PostToolUse", {"conversationId": "sample-session", "toolCall": call_2}), {})
             self.assertTrue((root / "plugin data" / "snapshots" / "sample-session.dill").is_file())
@@ -106,7 +107,7 @@ class StandaloneBundleTests(unittest.IsolatedAsyncioTestCase):
                                                 cwd=workspace, env=client_env)
             async with stdio_client(independent) as streams, ClientSession(*streams) as client:
                 await client.initialize()
-                reply = await client.call_tool("run_code", {"code": "sum([3, 5])", "kernel": "counts"})
+                reply = await client.call_tool("run", {"code": "sum([3, 5])", "kernel": "counts"})
                 self.assertFalse(reply.isError, reply.content)
                 self.assertEqual(reply.structuredContent["result"], "8")
                 state = await client.call_tool("kernel_state", {"action": "vars", "kernel": "counts"})

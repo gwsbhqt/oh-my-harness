@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Redirect non-daemon run_command calls to mcp_agy-python-repl_conversation_run_code."""
+"""Redirect non-daemon run_command calls to mcp_repl_py_run."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 
-SERVER_NAME = "agy-python-repl_conversation"
-RUN_CODE_TOOL = f"mcp_{SERVER_NAME}_run_code"
+SERVER_NAME = "repl_py"
+RUN_CODE_TOOL = f"mcp_{SERVER_NAME}_run"
 
 _ENV_OPT_OUT = "AGY_PYTHON_REPL_ALLOW_RUN_COMMAND"
 _HOST_SHELL_MARKER_RE = re.compile(r"(?:^|\s)#\s*host-shell\b")
@@ -75,20 +75,20 @@ _SEGMENT_SEPS = frozenset({";", ";;", "&", "&&", "|", "||", "|&", "\n"})
 
 _REASONS = {
     "python": (
-        f"Blocked by agy-python-repl: run Python directly in {RUN_CODE_TOOL} "
+        f"Blocked by repl: run Python directly in {RUN_CODE_TOOL} "
         "instead of spawning Python via run_command (variables persist across turns with no shell quoting overhead). "
         "Add # host-shell to CommandLine only if host terminal execution is strictly required."
     ),
     "inspect": (
-        f"Blocked by agy-python-repl: use {RUN_CODE_TOOL} with prebound glob, grep, read, "
+        f"Blocked by repl: use {RUN_CODE_TOOL} with prebound glob, grep, read, "
         "repl.outline, repl.read_many, or repl.profile (batch with asyncio.gather) instead of shell search/inspection "
-        "via run_command. Keep raw output in variables and print only compact results. "
+        "via run_command. Print only compact selected results. Use native read_file for single-file reads. "
         "Add # host-shell only if host terminal execution is strictly required."
     ),
     "shell": (
-        f"Blocked by agy-python-repl: run this inside {RUN_CODE_TOOL} via r = await bash(...) "
-        "(pass timeout_seconds=180 on run_code for long test/build runs; inspect r.ok and r.tail()). "
-        "Full output stays in r.stdout.text / r.stderr.text instead of flooding context. "
+        f"Blocked by repl: run this inside {RUN_CODE_TOOL} via r = await bash(...) "
+        "(pass timeout_seconds=180 on run for long tests/builds; avoid -v unless debugging one test). "
+        "Print 'ok' when r.ok, or r.summary() / r.errors() on failure—never dump passing logs into context. "
         "Use IsDaemon=True for background servers, or add # host-shell only if host terminal execution is strictly required."
     ),
 }

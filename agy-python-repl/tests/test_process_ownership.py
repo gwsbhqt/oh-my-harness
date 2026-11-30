@@ -55,7 +55,7 @@ class ProcessOwnershipTests(unittest.IsolatedAsyncioTestCase):
         return reply.structuredContent
 
     async def cell(self, client, code, name=REPORT):
-        body = await self.call(client, "run_code", kernel=name, code=code)
+        body = await self.call(client, "run", kernel=name, code=code)
         self.assertEqual(body["status"], "ok", body)
         return body
 
@@ -74,7 +74,7 @@ class ProcessOwnershipTests(unittest.IsolatedAsyncioTestCase):
                 snap = Path(receipt["snapshot_path"])
                 files = (snap, snap.with_suffix(".manifest.json"))
                 before = [p.read_bytes() for p in files]
-                await self.busy(successor, "run_code", kernel=REPORT, code="Path('unauthorized').touch()")
+                await self.busy(successor, "run", kernel=REPORT, code="Path('unauthorized').touch()")
                 self.assertFalse((self.root / "unauthorized").exists())
                 for action in ("snapshot", "restore", "reset", "vars"):
                     await self.busy(successor, "app_kernel_action", kernel=REPORT, action=action)
@@ -120,14 +120,14 @@ class ProcessOwnershipTests(unittest.IsolatedAsyncioTestCase):
                         except ProcessLookupError:
                             break
                         await asyncio.sleep(0.01)
-                await self.busy(successor, "run_code", kernel=REPORT, code="Path('too-early').touch()")
+                await self.busy(successor, "run", kernel=REPORT, code="Path('too-early').touch()")
                 self.assertFalse((self.root / "too-early").exists())
             finally:
                 os.kill(kernel_pid, signal.SIGCONT)
             async with asyncio.timeout(10):
                 while True:
                     args = {"code": "(base, pending_sale)"}
-                    reply = await successor.call_tool("run_code", {**args, "kernel": REPORT})
+                    reply = await successor.call_tool("run", {**args, "kernel": REPORT})
                     if not reply.isError:
                         break
                     self.assertIn("in use", reply.content[0].text.lower())
@@ -146,7 +146,7 @@ class ProcessOwnershipTests(unittest.IsolatedAsyncioTestCase):
             async with asyncio.timeout(10):
                 while True:
                     args = {"code": "confirmed"}
-                    reply = await successor.call_tool("run_code", {**args, "kernel": REPORT})
+                    reply = await successor.call_tool("run", {**args, "kernel": REPORT})
                     if not reply.isError:
                         break
                     self.assertIn("in use", reply.content[0].text.lower())
@@ -187,7 +187,7 @@ class ProcessOwnershipTests(unittest.IsolatedAsyncioTestCase):
                 while not (self.root / "booting").exists():
                     await asyncio.sleep(0.01)
             async with self.server(good) as contender:
-                await self.busy(contender, "run_code", kernel=REPORT, code="Path('early').touch()")
+                await self.busy(contender, "run", kernel=REPORT, code="Path('early').touch()")
             self.assertFalse((good / "early").exists())
             opening.cancel()
             with self.assertRaises(asyncio.CancelledError):
@@ -246,5 +246,5 @@ class ProcessOwnershipTests(unittest.IsolatedAsyncioTestCase):
         async with self.server() as owner, self.server() as contender:
             result = await self.cell(owner, code)
             self.assertEqual(ast.literal_eval(result["result"]), ("False", [False, True], True))
-            await self.busy(contender, "run_code", kernel=REPORT, code="Path('unexpected').touch()")
+            await self.busy(contender, "run", kernel=REPORT, code="Path('unexpected').touch()")
 

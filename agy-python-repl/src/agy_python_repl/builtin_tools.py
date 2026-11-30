@@ -300,23 +300,68 @@ class _EditResult(_ToolResult):
         return f"── edit {results[0]['path']} · applied={len(results)} · {replacements} replacements ──"
 
 
-def _head_tail_excerpt(text: str, head_limit: int, tail_limit: int) -> tuple[str, str, int]:
-    """Return newline-aligned head and tail slices plus omitted character count."""
-    n = len(text)
-    head_end = head_limit
-    if head_end < n:
-        nl = text.rfind("\n", max(0, head_limit - 120), head_limit)
-        if nl > head_limit // 2:
-            head_end = nl
+_UNITTEST_FAIL_RE = re.compile(r"^={20,}\n(?:FAIL|ERROR):", re.M)
+_PYTEST_FAIL_RE = re.compile(r"^={3,}\s*(?:FAILURES|ERRORS|short test summary info)\s*={3,}", re.M)
+_PYTEST_SUMMARY_RE = re.compile(r"^={3,}\s*short test summary info\s*={3,}", re.M)
+_DIAGNOSTIC_LINE_RE = re.compile(
+    r"(?:^|\s)(?:FAIL(?:ED)?|ERROR|ERR!|✖|not ok|error TS\d+|error\[E\d+\]|--- FAIL:|panicked at|"
+    r"AssertionError|TypeError|ValueError|SyntaxError|ReferenceError|RuntimeError|ImportError|ModuleNotFoundError)[:\s\b]"
+)
 
-    tail_start = max(head_end + 1, n - tail_limit)
-    if tail_start < n:
-        nl = text.find("\n", tail_start, min(n, tail_start + 120))
-        if nl != -1 and nl + 1 < n:
-            tail_start = nl + 1
 
-    omitted = max(0, tail_start - head_end)
-    return text[:head_end].removesuffix("\n"), text[tail_start:].removesuffix("\n"), omitted
+def _cap_error_text(text: str, max_chars: int) -> str:
+    text = text.strip()
+    limit = max(64, int(max_chars))
+    if len(text) <= limit:
+        return text
+    # Keep the end where exception messages and summary counts live.
+    return "…\n" + text[-(limit - 2) :].lstrip("\n")
+
+
+def _extract_bash_errors(stdout: str, stderr: str, max_chars: int = 1500) -> str:
+    """Extract only precise failure blocks or diagnostic error lines from command output."""
+    combined = "\n".join(part for part in (stdout, stderr) if part).strip()
+    if not combined:
+        return ""
+
+    # 1. unittest FAIL / ERROR blocks
+    m_unit = _UNITTEST_FAIL_RE.search(combined)
+    if m_unit:
+        return _cap_error_text(combined[m_unit.start() :], max_chars)
+
+    # 2. pytest FAILURES / ERRORS / short test summary info
+    m_pytest = _PYTEST_FAIL_RE.search(combined)
+    if m_pytest:
+        block = combined[m_pytest.start() :]
+        if len(block) > max_chars:
+            m_sum = _PYTEST_SUMMARY_RE.search(block)
+            if m_sum:
+                block = block[m_sum.start() :]
+        return _cap_error_text(block, max_chars)
+
+    # 3. Python Traceback
+    for stream in (stderr, stdout):
+        idx = stream.rfind("Traceback (most recent call last):")
+        if idx != -1:
+            return _cap_error_text(stream[idx:], max_chars)
+
+    # 4. Generic error lines + 1 line of context each
+    lines = combined.splitlines()
+    picked: list[str] = []
+    seen_idx: set[int] = set()
+    for i, line in enumerate(lines):
+        if _DIAGNOSTIC_LINE_RE.search(line):
+            for j in (i, i + 1):
+                if j < len(lines) and j not in seen_idx and lines[j].strip():
+                    seen_idx.add(j)
+                    picked.append(lines[j])
+    if picked:
+        return _cap_error_text("\n".join(picked), max_chars)
+
+    # 5. Fallback: tail of stderr, else tail of stdout
+    tail_src = stderr if stderr.strip() else stdout
+    tail_lines = [ln for ln in tail_src.splitlines() if ln.strip()][-20:]
+    return _cap_error_text("\n".join(tail_lines), max_chars)
 
 
 class _BashResult(_ToolResult):
@@ -348,6 +393,29 @@ class _BashResult(_ToolResult):
             return parts[0][1]
         return "\n".join(f"[{label}]\n{chunk}" for label, chunk in parts)
 
+    def errors(self, max_chars: int = 1500) -> str:
+        """Return only precise failure diagnostics when non-ok, else empty string."""
+        if self.ok:
+            return ""
+        return _extract_bash_errors(
+            (self.get("stdout") or {}).get("text", ""),
+            (self.get("stderr") or {}).get("text", ""),
+            max_chars=max_chars,
+        )
+
+    def summary(self, max_chars: int = 1500) -> str:
+        """Return 'ok' on success or compact status + precise error block on failure."""
+        if self.ok:
+            return "ok"
+        status = [f"exit={self.get('exitCode')}"]
+        if self.get("signal"):
+            status.append(f"signal={self['signal']}")
+        if self.get("timedOut"):
+            status.append(f"TIMED OUT after {self.get('timeoutMs')}ms")
+        header = " ".join(status)
+        err = self.errors(max_chars=max_chars)
+        return f"{header}\n{err}" if err else header
+
     def _render(self) -> str:
         status = [f"exitCode={self['exitCode']}"]
         if self.get("signal"):
@@ -356,10 +424,15 @@ class _BashResult(_ToolResult):
             status.append(f"TIMED OUT after {self.get('timeoutMs')}ms")
         body: list[str] = []
         notices: list[str] = []
-        for label in ("stdout", "stderr"):
-            stream = self.get(label)
-            if not isinstance(stream, dict):
-                continue
+        streams: list[tuple[str, dict[str, Any]]] = [
+            (label, stream)
+            for label in ("stdout", "stderr")
+            if isinstance((stream := self.get(label)), dict)
+        ]
+        total_untruncated_len = sum(len(s["text"]) for _label, s in streams if not s["truncated"])
+        any_truncated = any(s["truncated"] for _label, s in streams)
+
+        for label, stream in streams:
             truncated = stream["truncated"]
             if truncated:
                 kept = stream.get("keptBytes", _BASH_MAX_BYTES)
@@ -385,20 +458,24 @@ class _BashResult(_ToolResult):
                     body.extend([f"[{label}]", excerpt])
                     if len(text) > limit:
                         body.append(f"[… {len(text) - limit} more prefix characters in .{label}.text]")
-                elif len(text) > 4000:
-                    head_limit, tail_limit = (800, 3200) if self.get("exitCode") != 0 else (1500, 2500)
-                    head_part, tail_part, omitted = _head_tail_excerpt(text, head_limit, tail_limit)
-                    if omitted > 0:
-                        body.extend([
-                            f"[{label}]",
-                            head_part,
-                            f"[… {omitted} chars omitted in .{label}.text — showing head + tail]",
-                            tail_part,
-                        ])
-                    else:
-                        body.extend([f"[{label}]", text.removesuffix("\n")])
-                else:
+                elif any_truncated or total_untruncated_len <= 600:
                     body.extend([f"[{label}]", text.removesuffix("\n")])
+                elif self.ok:
+                    non_empty = [ln for ln in text.splitlines() if ln.strip()]
+                    tail_lines = non_empty[-5:]
+                    tail_chunk = "\n".join(tail_lines)
+                    if len(tail_chunk) > 360:
+                        tail_chunk = "…\n" + tail_chunk[-358:].lstrip("\n")
+                    line_count = len(text.splitlines())
+                    body.extend([
+                        f"[{label}]",
+                        tail_chunk,
+                        f"[ok · {line_count} lines ({len(text)} chars) in .{label}.text — inspect in Python only if needed]",
+                    ])
+        if not any_truncated and total_untruncated_len > 600 and not self.ok:
+            err = self.errors(max_chars=1500)
+            if err:
+                body.extend(["[errors]", err, "[full output in .stdout.text / .stderr.text]"])
         if not body and not notices:
             body.append("(no output on stdout or stderr)")
         return "\n".join([f"── bash · {' · '.join(status)} (view of a dict) ──", *notices, *body])

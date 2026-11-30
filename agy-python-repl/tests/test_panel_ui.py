@@ -60,7 +60,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
                         return reply.structuredContent
 
                     code = 'sample = "<mark> & text"'
-                    await call("run_code", kernel="sample", cwd=folder, code=code)
+                    await call("run", kernel="sample", cwd=folder, code=code)
                     overview = await call("app_kernel_overview")
                     self.assertEqual(await call("open_kernel_panel"), overview)
                     initial_kernel = overview["kernels"][0]
@@ -68,7 +68,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("fixture_dependency", initial_kernel["skills_failed"]["fixture_reader"])
                     self.assertEqual(overview["history"][0]["code_preview"], code)
                     (skill / "src" / "fixture_dependency.py").touch()
-                    await call("run_code", kernel="sample", code="await skills.retry('fixture-reader')")
+                    await call("run", kernel="sample", code="await skills.retry('fixture-reader')")
                     refreshed = (await call("app_kernel_overview"))["kernels"][0]
                     self.assertIn("fixture_reader", refreshed["skills_loaded"])
                     self.assertNotIn("skills_failed", refreshed)
@@ -78,17 +78,17 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
                     stopped = await call("kernel_state", kernel="inactive", action="restart")
                     self.assertEqual(stopped["status"], "error")
                     self.assertFalse(stopped["original_kept"])
-                    await call("run_code", kernel="sample", code="blocked = (x for x in [7])")
+                    await call("run", kernel="sample", code="blocked = (x for x in [7])")
                     refused = await call("app_kernel_action", kernel="sample", action="restart")
                     self.assertEqual(refused["status"], "error")
                     self.assertTrue(refused["original_kept"])
                     self.assertIn("blocked", [item["name"] for item in refused["skipped"]])
-                    self.assertEqual((await call("run_code", kernel="sample", code="next(blocked)"))["result"], "7")
-                    await call("run_code", kernel="sample", code="del blocked\nprevious_pid = os.getpid()")
+                    self.assertEqual((await call("run", kernel="sample", code="next(blocked)"))["result"], "7")
+                    await call("run", kernel="sample", code="del blocked\nprevious_pid = os.getpid()")
                     restarted = await call("app_kernel_action", kernel="sample", action="restart")
                     self.assertEqual(restarted["status"], "ok")
                     self.assertIn("sample", restarted["restored"])
-                    checked = await call("run_code", kernel="sample", code="(previous_pid != os.getpid(), sample)")
+                    checked = await call("run", kernel="sample", code="(previous_pid != os.getpid(), sample)")
                     self.assertEqual(checked["result"], str((True, "<mark> & text")))
                     await call("app_kernel_action", kernel="sample", action="reset")
                     self.assertEqual((await call("app_kernel_overview"))["kernels"], [])
@@ -350,15 +350,15 @@ assert.doesNotMatch(rendered[1], /output truncated/);
                         self.assertFalse(reply.isError, reply.content)
                         return reply.structuredContent
 
-                    await call("run_code", kernel="saved_only", cwd=folder, code="s_var = 1")
+                    await call("run", kernel="saved_only", cwd=folder, code="s_var = 1")
                     await call("kernel_state", kernel="saved_only", action="snapshot")
                     await manager.shutdown_all()
                     manager._history.clear()
                     manager._recorded_kernels.clear()
 
-                    await call("run_code", kernel="A", cwd=folder, code="a_var = 'hit_A'")
+                    await call("run", kernel="A", cwd=folder, code="a_var = 'hit_A'")
                     for i in range(21):
-                        await call("run_code", kernel="B", cwd=folder, code=f"b_{i} = {i}")
+                        await call("run", kernel="B", cwd=folder, code=f"b_{i} = {i}")
 
                     ov_default = await call("app_kernel_overview")
                     self.assertEqual(len(ov_default["history"]), 20)
@@ -378,7 +378,7 @@ assert.doesNotMatch(rendered[1], /output truncated/);
                     self.assertFalse(ov_saved["history_filter_recorded"])
 
                     for i in range(21, 121):
-                        await call("run_code", kernel="B", cwd=folder, code=f"b_{i} = {i}")
+                        await call("run", kernel="B", cwd=folder, code=f"b_{i} = {i}")
                     ov_a_evicted = await call("app_kernel_overview", kernel="A")
                     self.assertEqual(ov_a_evicted["history"], [])
                     self.assertTrue(ov_a_evicted["history_filter_recorded"])

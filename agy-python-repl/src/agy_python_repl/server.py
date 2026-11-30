@@ -56,9 +56,10 @@ def _reply(receipt: dict[str, Any], text: str) -> CallToolResult:
 
 
 @mcp.tool(
+    name="run",
     title="Run Python Code",
     description=(
-        "Default tool for Python, file/search inspection, data analysis, and non-daemon shell/test/build commands "
+        "Default tool for Python, multi-file search/outline/batch-read, data analysis, and non-daemon shell/test/build commands "
         "(via prebound glob, grep, read, bash, and repl.*). Persistent state across turns; pass `timeout_seconds` when a cell needs more than 60s."
     ),
 )
@@ -76,7 +77,7 @@ async def run_code(
 ) -> ToolReply:
     effective_kernel, work_dir = resolve_execution_context(
         _manager.data_dir,
-        "run_code",
+        "run",
         {"code": code, "timeout_seconds": timeout_seconds, "cwd": cwd, "kernel": kernel},
         managed=_conversation_service,
     )

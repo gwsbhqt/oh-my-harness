@@ -99,7 +99,7 @@ async def call_bridge(
             "error_code": "sidecar-unavailable" if not wrote else "bridge-disconnected",
             "error": (
                 f"无法连接 AGY App Sidecar ({sock}): {err}。"
-                "请确认 Antigravity App 正在运行并已启用 agy-python-repl/app-bridge Sidecar。"
+                "请确认 Antigravity App 正在运行并已启用 repl/app-bridge Sidecar。"
             ),
         }
     finally:

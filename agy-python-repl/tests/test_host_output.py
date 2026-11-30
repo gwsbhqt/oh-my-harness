@@ -48,7 +48,7 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
             yield root, client
 
     async def cell(self, client: ClientSession, code: str, **arguments) -> tuple[dict, str]:
-        return await self.tool(client, "run_code", code=code, **arguments)
+        return await self.tool(client, "run", code=code, **arguments)
 
     async def tool(self, client: ClientSession, name: str, **arguments) -> tuple[dict, str]:
         reply = await client.call_tool(name, arguments)
@@ -206,7 +206,7 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_silent_assignment_stdout_and_expression_keep_their_literal_text(self) -> None:
         async with self.server() as (_, client):
-            tool, = (tool for tool in (await client.list_tools()).tools if tool.name == "run_code")
+            tool, = (tool for tool in (await client.list_tools()).tools if tool.name == "run")
             self.assertEqual(tool.outputSchema["type"], "object")
             self.assertTrue(tool.outputSchema["additionalProperties"])
             self.assertEqual(await self.cell(client, "answer = 6 * 7"), ({"status": "ok"}, ""))
@@ -232,7 +232,7 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("Execution timed out.", text)
             self.assertIn("0.1s cell limit", text)
             self.assertIn("`timeout_seconds`", text)
-            self.assertIn("`run_code`", text)
+            self.assertIn("`run`", text)
             self.assertIn("started", text)
             self.assertIn("KeyboardInterrupt", text)
             self.assertEqual((await self.cell(client, "1 + 1"))[1], "2")
@@ -244,11 +244,11 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(sub_to["status"], "ok")
             self.assertEqual(sub_text, "(True, None)")
             self.assertNotIn("Execution timed out.", sub_text)
-            self.assertNotIn("run_code", sub_text)
+            self.assertNotIn("`run`", sub_text)
 
     async def test_kernel_exit_and_missing_snapshot_report_lost_state(self) -> None:
         async with self.server() as (_, client):
-            lost = await client.call_tool("run_code", {"code": "unsaved = 7\n__import__('os')._exit(0)"})
+            lost = await client.call_tool("run", {"code": "unsaved = 7\n__import__('os')._exit(0)"})
             self.assertTrue(lost.isError)
             self.assertIn("Kernel process exited", lost.content[0].text)
             recovered, text = await self.cell(client, "'unsaved' in globals()")
@@ -333,10 +333,10 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
             return json.loads(result.stdout)
 
         async def routed_cell(client, code):
-            call = {"name": f"mcp_{SERVER_NAME}_run_code", "args": {"code": code}}
+            call = {"name": f"mcp_{SERVER_NAME}_run", "args": {"code": code}}
             routed = hook("inject_session.py", toolCall=call)
             self.assertEqual(routed["decision"], "allow", routed)
-            return await self.tool(client, "run_code", **(call["args"] | routed.get("overwrite", {})))
+            return await self.tool(client, "run", **(call["args"] | routed.get("overwrite", {})))
 
         self.assertIn("injectSteps", hook("session_start.py", "--pre-invocation"))
         async with self.server(root, "--conversation") as (_, client):
@@ -494,7 +494,7 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
             module.write_text("class Record: pass\n", encoding="utf-8")
             await self.cell(client, "from fixture_record import Record as read\nsample = read()\nimport glob\nkept = 9")
             module.unlink()
-            lost = await client.call_tool("run_code", {"code": "__import__('os')._exit(0)"})
+            lost = await client.call_tool("run", {"code": "__import__('os')._exit(0)"})
             self.assertTrue(lost.isError)
             partial, text = await self.tool(client, "kernel_state", action="restore")
             self.assertEqual(partial["status"], "partial")
