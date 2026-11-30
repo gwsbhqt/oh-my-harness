@@ -119,6 +119,7 @@ dsh-use models --json
 dsh-use pick normal --json
 # 以下写操作须已有相应授权：
 dsh-use rename 会话编号 "新标题" --json
+dsh-use fork 会话编号 --json          # 复制至最近完成轮次继续并行支线；可加 --at-seq N
 dsh-use model 会话编号 --model provider/model --force --json
 ```
 
@@ -134,7 +135,7 @@ dsh-use new example-workspace --model provider/model --effort high
 dsh-use sessions --ungrouped --include-blank --limit 0 --json
 ```
 
-取消存档、重命名、分叉、换目录、目标与提醒管理、装卸插件、改配置及通用接口写入前，必须遵守 [权限边界](references/common.md#权限边界)。不熟悉的接口先查描述并按真实 schema 调用；Hermes 等外部 agent 按本技能的命令行用法接入；安装见 [插件说明](../../README.md)。已授权把后台服务挂到原会话时，先按 [检查与重启](references/common.md#检查与重启) 核对原命令、工作目录并精确停止旧任务，再用 `monitor` 挂上并实测端口；它只确认进程已启动，不保证服务已就绪。
+取消存档、重命名、分叉、换目录、目标与提醒管理、装卸插件、改配置及通用接口写入前，必须遵守 [权限边界](references/common.md#权限边界)。跨阶段切换时，优先写简短交接摘要并用 `new` 开启干净新会话，避免单会话反复压缩；中途派生并行支线时用 `fork`（见 [阶段交接与分叉](../dsh-supervise/references/handoff.md)）。不熟悉的接口先查描述并按真实 schema 调用；Hermes 等外部 agent 按本技能的命令行用法接入；安装见 [插件说明](../../README.md)。已授权把后台服务挂到原会话时，先按 [检查与重启](references/common.md#检查与重启) 核对原命令、工作目录并精确停止旧任务，再用 `monitor` 挂上并实测端口；它只确认进程已启动，不保证服务已就绪。
 
 ## 检查与重启
 

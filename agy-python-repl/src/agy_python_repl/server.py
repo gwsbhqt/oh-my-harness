@@ -59,20 +59,20 @@ def _reply(receipt: dict[str, Any], text: str) -> CallToolResult:
     name="run",
     title="Run Python Code",
     description=(
-        "Default tool for Python, multi-file search/outline/batch-read, data analysis, and non-daemon shell/test/build commands "
-        "(via prebound glob, grep, read, bash, and repl.*). Persistent state across turns; pass `timeout_seconds` when a cell needs more than 60s."
+        "Execute a persistent Python cell (default for Python, multi-file search/read via prebound glob/grep/read/repl.*, "
+        "data analysis, and non-daemon bash tests/builds). State persists across turns; pass `timeout_seconds` above 60s for long runs."
     ),
 )
 async def run_code(
     code: Annotated[str, Field(description=(
-        "Persistent Python with top-level await. Assign working data silently; stdout and a trailing expression display to the user."
+        "Persistent Python with top-level await. Assign working data silently; stdout and a non-None trailing expression display."
     ))],
     timeout_seconds: Annotated[
         float | SkipJsonSchema[None],
         Field(description=("An explicit limit covers kernel startup and the cell, in seconds. "
                            "If omitted, the cell gets 60 seconds after startup."), json_schema_extra={"default": 60.0}),
     ] = None,
-    cwd: str | None = None,
+    cwd: Annotated[str | None, Field(description="Optional working directory path; defaults to the conversation workspace.")] = None,
     kernel: SkipJsonSchema[str | None] = None,
 ) -> ToolReply:
     effective_kernel, work_dir = resolve_execution_context(
@@ -99,8 +99,11 @@ async def run_code(
     ),
 )
 async def kernel_state(
-    action: Literal["list", "vars", "history", "snapshot", "restore", "restart", "reset"],
-    cwd: str | None = None,
+    action: Annotated[
+        Literal["list", "vars", "history", "snapshot", "restore", "restart", "reset"],
+        Field(description="Kernel management operation to run on this session's Python kernel."),
+    ],
+    cwd: Annotated[str | None, Field(description="Optional working directory path; defaults to the conversation workspace.")] = None,
     kernel: SkipJsonSchema[str | None] = None,
 ) -> ToolReply:
     effective_kernel, work_dir = resolve_execution_context(

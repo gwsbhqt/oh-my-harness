@@ -13,7 +13,7 @@ import { live } from '../../tooling/runtime/live.mjs'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { installRetain, isPresetRegistry, mountedRetain, type PresetRegistry, type RetainState } from './retain.ts'
+import { installRetain, isPresetRegistry, mountedRetain, type ModelPolicyOverride, type PresetRegistry, type RetainPolicy, type RetainState } from './retain.ts'
 import { attachmentText, boundItems, checkOutput, collectUserMessages, condenseInstruction, placesById, rewriteRequest, turnSpan, type Condense, type OutputReport, type Place, type RequestLike } from './summary.ts'
 import { budgetTokens, fitMessages, promptTokens, requestChars } from './fit.ts'
 
@@ -22,6 +22,18 @@ export const name = 'dsh-compaction-bound'
 export const Config = z.object({
   /** 压完原样留下的近期对话，按宿主的估算口径（4 个字符算 1 token），不是模型分词器的精确计数。改了会重挂模式。 */
   retainTokens: z.natural().min(1000).default(12000),
+  /** 可选：转发给基础压缩引擎的默认触发窗口比例（0.1–0.95）。不设则沿用宿主默认。改了会重挂模式。 */
+  thresholdRatio: z.number().min(0.1).max(0.95),
+  /** 可选：转发给基础压缩引擎的触发余量 token（≥ 1）。不设则沿用宿主默认。改了会重挂模式。 */
+  headroomTokens: z.natural().min(1),
+  /** 可选：按 provider/model 精确覆盖压缩策略（如为 1M 窗口模型设 thresholdRatio: 0.5 瞄准 ~500k 触发）。改了会重挂模式。 */
+  modelPolicies: z.array(z.object({
+    provider: z.string().min(1),
+    model: z.string().min(1),
+    thresholdRatio: z.number().min(0.1).max(0.95),
+    headroomTokens: z.natural().min(1),
+    retainTokens: z.natural().min(1000),
+  })),
   /** 写摘要用有界指令；关掉就照宿主原样。 */
   boundSummary: z.boolean().default(true).volatile(),
   /** 模型写的那部分摘要的字数上限，各栏按比例分；超了压短一次，压不下来保留原稿并记在状态文件。不含附上的用户原话。 */
@@ -70,11 +82,25 @@ export function apply(ctx: Context, config: ConfigCells): void {
   let registryRef: PresetRegistry | undefined
   const history = readHistory()
   let lastSummary: Record<string, unknown> | undefined
+  const policyOf = (): RetainPolicy => {
+    const thresholdRatio = live(config.thresholdRatio) as number | undefined
+    const headroomTokens = live(config.headroomTokens) as number | undefined
+    const modelPolicies = live(config.modelPolicies) as readonly ModelPolicyOverride[] | undefined
+    return {
+      ...(thresholdRatio === undefined ? {} : { thresholdRatio }),
+      ...(headroomTokens === undefined ? {} : { headroomTokens }),
+      ...(modelPolicies === undefined || modelPolicies.length === 0 ? {} : { modelPolicies }),
+    }
+  }
   const report = () => {
     try {
+      const policy = policyOf()
       writeStatus({
         updatedAt: new Date().toISOString(),
         retainTokens: live(config.retainTokens),
+        ...(policy.thresholdRatio === undefined ? {} : { thresholdRatio: policy.thresholdRatio }),
+        ...(policy.headroomTokens === undefined ? {} : { headroomTokens: policy.headroomTokens }),
+        ...(policy.modelPolicies === undefined ? {} : { modelPolicies: policy.modelPolicies }),
         retain: { ...state },
         mounted: registryRef === undefined ? [] : mountedRetain(registryRef),
         ...(history.length === 0 ? {} : { lastSummary: history.at(-1), history }),
@@ -94,7 +120,7 @@ export function apply(ctx: Context, config: ConfigCells): void {
       return
     }
     registryRef = registry
-    scoped.effect(() => installRetain(registry, live(config.retainTokens), logger, state, report), 'compaction-bound: retain')
+    scoped.effect(() => installRetain(registry, live(config.retainTokens), logger, state, report, policyOf()), 'compaction-bound: retain')
   })
 
   /**

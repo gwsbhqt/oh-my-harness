@@ -15,13 +15,9 @@ SERVER_NAME = "repl_py"
 
 
 START_GUIDANCE = (
-    f"Default to mcp_{SERVER_NAME}_run instead of run_command for Python, path, and package work "
-    "(first path or package lookup included), multi-file search (glob, grep, read, repl.outline, repl.read_many), "
-    "and tests/builds (bind r = await bash(...) silently; print 'ok' on success or r.summary() on failure, never dump verbose logs). "
-    "Use native read_file/edit_file/write_file for single-file editing; reserve run_command for IsDaemon=True or # host-shell. "
-    f"Use mcp_{SERVER_NAME}_kernel_state for recovery, or call_mcp_tool(ServerName={SERVER_NAME}, ToolName=...). "
-    "Reuse saved variables for follow-up. Check state with repl.vars('name'), repl.preview(v), repl.helpers('name'), "
-    "repl.size(v), or repl.help(). For source reviews, follow any required SKILL.md read_file."
+    f"Use mcp_{SERVER_NAME}_run for Python, multi-file search/read, data analysis, and non-daemon tests/builds; "
+    f"mcp_{SERVER_NAME}_kernel_state for recovery, or call_mcp_tool(ServerName={SERVER_NAME}, ToolName=...). "
+    "Check saved state via repl.vars('name'), repl.preview(v), repl.helpers('name'), repl.size(v), or repl.help()."
 )
 
 

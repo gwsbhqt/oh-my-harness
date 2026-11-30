@@ -69,6 +69,9 @@ Override the existing bundle entry in your profile patch:
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `retainTokens` | `12000` | Estimated recent-text tokens retained by basic compaction; minimum 1000. Changing it remounts presets; restart DSH for restored sessions to use the new generation. |
+| `thresholdRatio` | Unset (host default) | Optional pressure-trigger window fraction (0.1–0.95) forwarded to basic compaction when not already configured on the preset row. Changing it remounts presets. |
+| `headroomTokens` | Unset (host default) | Optional pressure headroom tokens (≥ 1) forwarded to basic compaction. Changing it remounts presets. |
+| `modelPolicies` | `[]` | Optional exact `provider` + `model` overrides (`thresholdRatio`, `headroomTokens`, `retainTokens`) — e.g. set `thresholdRatio: 0.5` on 1M-window models to compact near ~500k tokens without early cache resets. Changing it remounts presets. |
 | `boundSummary` | `true` | Rewrite recognized compaction instructions and attach the user-text appendix. False uses the host's original summary flow. |
 | `summaryChars` | `12000` | Character target for the model summary; minimum 2000, excluding the appendix. Oversize handling is bounded to one shortening attempt. |
 | `userMessageChars` | `8000` | Serialized-line budget for verbatim user messages; minimum 1000. |
@@ -76,7 +79,7 @@ Override the existing bundle entry in your profile patch:
 | `historyReaderHint` | `''` | Optional replacement for the session-history reader sentence. Every `{sessionId}` is replaced literally with the current session ID; the turn-range sentence is still appended. Empty uses the generic host-reader wording. No sentence is emitted when the session ID is unknown. |
 | `fitWindow` | `true` | Fit a compaction request that exceeds the model's context window and resend it, at most twice. False sends the host's request as is. Works independently of `boundSummary`. |
 
-All settings except `retainTokens` are volatile and read for new compaction requests. To disable the entire entry, set `disabled: true` on `id: compaction-bound`. Turning off `boundSummary` alone does not remove the retention adjustment.
+All settings except `retainTokens`, `thresholdRatio`, `headroomTokens`, and `modelPolicies` are volatile and read for new compaction requests. To disable the entire entry, set `disabled: true` on `id: compaction-bound`. Turning off `boundSummary` alone does not remove the retention adjustment.
 
 The plugin writes `$DSH_HOME/plugins/compaction-bound/status.json` (using DSH's default home when the variable is absent). It records mounted retention settings and the most recent 20 summary reports, including appendix counts and `within`, `condensed`, `over-kept`, or `failed` outcomes. A report whose request had to be fitted also has `fit`: the registered window, the input budget, how many attempts overflowed, how the size target was chosen (`reported-usage`, `learned-ratio`, `halve`, or `estimate`), shortened tool results, omitted messages, and the final outcome. These are operational diagnostics, not a billing report.
 

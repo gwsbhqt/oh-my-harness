@@ -38,16 +38,75 @@ function hasRetention(config: unknown): boolean {
   return isRow(config) && (config['retainTokens'] !== undefined || config['retainRatio'] !== undefined)
 }
 
+export interface ModelPolicyOverride {
+  readonly provider: string
+  readonly model: string
+  readonly thresholdRatio?: number
+  readonly headroomTokens?: number
+  readonly retainTokens?: number
+}
+
+export interface RetainPolicy {
+  readonly thresholdRatio?: number
+  readonly headroomTokens?: number
+  readonly modelPolicies?: readonly ModelPolicyOverride[]
+}
+
+function cleanPolicyEntry(entry: ModelPolicyOverride): Row {
+  return {
+    provider: entry.provider,
+    model: entry.model,
+    ...(entry.thresholdRatio === undefined ? {} : { thresholdRatio: entry.thresholdRatio }),
+    ...(entry.headroomTokens === undefined ? {} : { headroomTokens: entry.headroomTokens }),
+    ...(entry.retainTokens === undefined ? {} : { retainTokens: entry.retainTokens }),
+  }
+}
+
+function mergePolicyConfig(config: Row | undefined, retainTokens: number, policy?: RetainPolicy): Row | undefined {
+  const next: Row = { ...(config ?? {}) }
+  let changed = false
+
+  if (!hasRetention(config)) {
+    next['retainTokens'] = retainTokens
+    changed = true
+  }
+  if (policy?.thresholdRatio !== undefined && next['thresholdRatio'] === undefined) {
+    next['thresholdRatio'] = policy.thresholdRatio
+    changed = true
+  }
+  if (policy?.headroomTokens !== undefined && next['headroomTokens'] === undefined) {
+    next['headroomTokens'] = policy.headroomTokens
+    changed = true
+  }
+  if (policy?.modelPolicies !== undefined && policy.modelPolicies.length > 0) {
+    const existing = Array.isArray(next['modelPolicies']) ? next['modelPolicies'] : []
+    const seen = new Set(
+      existing
+        .filter(isRow)
+        .filter((item) => typeof item['provider'] === 'string' && typeof item['model'] === 'string')
+        .map((item) => `${item['provider'] as string}\0${item['model'] as string}`),
+    )
+    const additions = policy.modelPolicies
+      .filter((item) => !seen.has(`${item.provider}\0${item.model}`))
+      .map(cleanPolicyEntry)
+    if (additions.length > 0) {
+      next['modelPolicies'] = [...existing, ...additions]
+      changed = true
+    }
+  }
+  return changed ? next : undefined
+}
+
 /**
- * 给清单里（含嵌套组）每一行压缩引擎补 `retainTokens`。不改入参，没改的行保持原对象。
+ * 给清单里（含嵌套组）每一行压缩引擎补 `retainTokens` 及可选的触发/机型策略。不改入参，没改的行保持原对象。
  * @returns 改写后的清单；没有可补的行返回 undefined
  */
-export function withRetain(rows: readonly unknown[], retainTokens: number): unknown[] | undefined {
+export function withRetain(rows: readonly unknown[], retainTokens: number, policy?: RetainPolicy): unknown[] | undefined {
   let changed = false
   const out = rows.map((row) => {
     if (!isRow(row)) return row
     if (row['group'] === true && Array.isArray(row['config'])) {
-      const children = withRetain(row['config'], retainTokens)
+      const children = withRetain(row['config'], retainTokens, policy)
       if (children === undefined) return row
       changed = true
       return { ...row, config: children }
@@ -55,9 +114,10 @@ export function withRetain(rows: readonly unknown[], retainTokens: number): unkn
     if (row['name'] !== COMPACTION_PACKAGE || touched.has(row)) return row
     const config = row['config']
     if (config !== undefined && !isRow(config)) return row
-    if (hasRetention(config)) return row
+    const merged = mergePolicyConfig(config, retainTokens, policy)
+    if (merged === undefined) return row
     changed = true
-    const next = { ...row, config: { ...(config ?? {}), retainTokens } }
+    const next = { ...row, config: merged }
     touched.set(next, row)
     return next
   })
@@ -136,7 +196,17 @@ function ownOrInherited(target: object, key: string): PropertyDescriptor | undef
 
 export interface RetainState { ok: boolean; message?: string; presets: string[] }
 
-export interface MountedRetain { preset: string; broken?: string; rows: Array<{ retainTokens?: unknown; fiberState?: unknown }> }
+export interface MountedRetain {
+  preset: string
+  broken?: string
+  rows: Array<{
+    retainTokens?: unknown
+    thresholdRatio?: unknown
+    headroomTokens?: unknown
+    modelPolicies?: unknown
+    fiberState?: unknown
+  }>
+}
 
 /** 从每个模式实际挂载的树里读压缩引擎行的生效配置（宿主解析后的值，不是本插件写进记录的值）。 */
 export function mountedRetain(registry: PresetRegistry): MountedRetain[] {
@@ -147,7 +217,15 @@ export function mountedRetain(registry: PresetRegistry): MountedRetain[] {
       for (const entry of tree.entries()) {
         if (entry.options?.group || entry.options?.name !== COMPACTION_PACKAGE) continue
         const config = entry.fiber?.effectiveConfig
-        rows.push({ retainTokens: isRow(config) ? config['retainTokens'] : undefined, fiberState: entry.fiber?.state })
+        rows.push({
+          retainTokens: isRow(config) ? config['retainTokens'] : undefined,
+          ...(isRow(config) && config['thresholdRatio'] !== undefined ? { thresholdRatio: config['thresholdRatio'] } : {}),
+          ...(isRow(config) && config['headroomTokens'] !== undefined ? { headroomTokens: config['headroomTokens'] } : {}),
+          ...(isRow(config) && Array.isArray(config['modelPolicies']) && config['modelPolicies'].length > 0
+            ? { modelPolicies: config['modelPolicies'] }
+            : {}),
+          fiberState: entry.fiber?.state,
+        })
       }
     }
     return { preset: record.config.id, ...(record.broken === undefined ? {} : { broken: record.broken }), rows }
@@ -165,10 +243,11 @@ export function installRetain(
   logger: { info(message: string): void; warn(message: string): void },
   state: RetainState,
   onSettled: () => void = () => undefined,
+  policy?: RetainPolicy,
 ): () => Promise<void> {
   let active = true
   const rewrite = (config: PresetDefinition): PresetDefinition | undefined => {
-    const plugins = withRetain(config.plugins, retainTokens)
+    const plugins = withRetain(config.plugins, retainTokens, policy)
     return plugins === undefined ? undefined : { ...config, plugins }
   }
   const restore = (config: PresetDefinition): PresetDefinition | undefined => {

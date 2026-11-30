@@ -45,8 +45,8 @@ interface Section { title: string; share: number; hint: string }
 const SECTIONS: readonly Section[] = [
   { title: 'Goal and Status', share: 0.08, hint: 'what the user ultimately wants and how far it has got' },
   { title: 'Active User Requirements', share: 0.17, hint: 'the still-valid constraints, corrections, preferences, authorizations, and decisions from the user, one short bullet each; mark any that a later user message replaced or withdrew as superseded, then drop it next time' },
-  { title: 'Key Facts and Decisions', share: 0.2, hint: 'facts, findings, and decisions with their reasons that the next model cannot cheaply rediscover' },
-  { title: 'Files and Code', share: 0.17, hint: 'exact path: why it matters, what changed' },
+  { title: 'Key Facts and Decisions', share: 0.2, hint: 'facts, findings, and verified decisions with their reasons that the next model cannot cheaply rediscover' },
+  { title: 'Files and Code', share: 0.17, hint: 'exact active file paths: why each matters, what changed' },
   { title: 'Errors and Fixes', share: 0.08, hint: 'only unresolved or recurring errors and how they were handled' },
   { title: 'Pending Work', share: 0.12, hint: 'requested work not yet done' },
   { title: 'Current Work and Next Step', share: 0.12, hint: 'what was in progress at this checkpoint and the single next action' },

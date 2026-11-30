@@ -69,6 +69,9 @@ pnpm run check
 | 设置 | 默认值 | 含义 |
 | --- | --- | --- |
 | `retainTokens` | `12000` | 基础压缩保留的近期原文估算 token 数，最小 1000。修改会重新挂载模式；重启 DSH 后，恢复的会话才使用新一代模式。 |
+| `thresholdRatio` | 未设置（沿用宿主默认） | 可选：转发给基础压缩引擎的触发窗口比例（0.1–0.95）。不设则沿用宿主默认。修改会重新挂载模式。 |
+| `headroomTokens` | 未设置（沿用宿主默认） | 可选：转发给基础压缩引擎的触发预留 token（≥ 1）。修改会重新挂载模式。 |
+| `modelPolicies` | `[]` | 可选：按 `provider` + `model` 覆盖压缩参数（`thresholdRatio`、`headroomTokens`、`retainTokens`），例如为 1M 窗口模型设 `thresholdRatio: 0.5` 以瞄准 ~500k 触发（避免过早压缩破坏缓存）。修改会重新挂载模式。 |
 | `boundSummary` | `true` | 改写可识别的压缩指令，并附用户原文。设为 false 使用宿主原有摘要流程。 |
 | `summaryChars` | `12000` | 模型摘要的目标字符数，最小 2000，不含附录。超长时最多压短一次。 |
 | `userMessageChars` | `8000` | 逐字用户原文的额度，按写成序列化行后的长度计，最小 1000。 |
@@ -76,7 +79,7 @@ pnpm run check
 | `historyReaderHint` | `''` | 可选的会话历史读取提示替换句。每个 `{sessionId}` 都按字面替换成当前会话 ID；仍追加轮次范围说明。空值使用通用宿主读取提示。不知道会话 ID 时不写这句话。 |
 | `fitWindow` | `true` | 写摘要请求超出模型窗口时压进窗口重发，最多两次。关掉就照宿主原样发。和 `boundSummary` 互不影响。 |
 
-除 `retainTokens` 外，设置均即时生效，在新压缩请求中读取。禁用整个条目时，在 `id: compaction-bound` 上设 `disabled: true`。只关闭 `boundSummary` 不会撤掉保留量调整。
+除 `retainTokens`、`thresholdRatio`、`headroomTokens` 和 `modelPolicies` 外，设置均即时生效，在新压缩请求中读取。禁用整个条目时，在 `id: compaction-bound` 上设 `disabled: true`。只关闭 `boundSummary` 不会撤掉保留量调整。
 
 插件写入 `$DSH_HOME/plugins/compaction-bound/status.json`；未设置变量时使用 DSH 默认状态目录。文件记录已挂载的保留量和最近 20 次摘要报告，包括附录计数，以及 `within`、`condensed`、`over-kept` 或 `failed` 结果。请求被压过窗的记录还带 `fit`：登记窗口、输入预算、超窗了几次、压到多大的依据（`reported-usage`、`learned-ratio`、`halve` 或 `estimate`）、截了几个工具结果、拿掉几条消息和最终结果。这些用于排查运行情况，不是费用报告。
 

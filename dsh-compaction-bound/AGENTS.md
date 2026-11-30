@@ -1,80 +1,19 @@
 # dsh-compaction-bound
 
-收紧 DSH 自带的上下文压缩（`@deepseek-ai/dsh-compaction-basic`），解决「压完留下太多、摘要越滚越大」。不改触发点、不改窗口、不改模型回复上限。
+收紧 DSH 自带压缩（`@deepseek-ai/dsh-compaction-basic`）：固定压缩后保留的近期原文量、限制模型摘要字数、把用户亲手发的原文附录接在摘要后，并在写摘要超窗时压窗重发。公开使用见 [README.md](README.md)。
 
-## 做了三件事
+## 关键约束（容易踩坑的硬规则）
 
-1. **压完只留少量近期原文。** 本插件给每个模式里的压缩引擎那一行补 `retainTokens`（默认 12000）。这是宿主按每 4 个字符算 1 token 的估算值，不是模型分词器的精确计数；不据此承诺实际 token 或费用。
-2. **模型写的摘要限长，用户原话不经模型。** 写摘要那次请求发出前，把宿主的压缩指令换成分栏限长（默认 12000 字）、在旧摘要上增量改的版本；模型写完后，插件把这段里**用户亲手发的每一条消息**逐字接在摘要后面，上一份检查点附过的原样接上。模型只写其余各栏，不转述也不挑选用户原话。
-3. **写摘要请求超窗时压进窗口重发**（`fitWindow`，默认开，见 `src/fit.ts`）。会话已经长过模型登记的窗口时，宿主写摘要把整段对话重放给模型，这次请求同样超窗：服务商拒收，或 pi-ai 发现回报的输入超过登记窗口、把写完的摘要判成 `CONTEXT_WINDOW_EXCEEDED`。若溢出恢复仍重放相同内容，重试不会消除超窗条件。插件在写摘要请求以 `CONTEXT_WINDOW_EXCEEDED` 结束时丢掉这次结果，按失败那次回报的输入 token（没有回报就砍半）压进窗口重发，最多两次：先截最早的长工具结果，再从最早处整段拿掉消息，切口只在用户消息前、不拆工具调用和结果，系统提示、上一份检查点、最后的指令保留。按模型记住字符和 token 的比例，下次同模型发之前就压好。只改这次请求，不动会话记录；拿掉的用户原话照样进附录。
+- **为什么改模式注册表而非补丁层**：profile 补丁只能整份覆盖模式条目，会切断随 DSH 升级；因此通过包装模式注册表 `register` 在 `retain.ts` 原地补入 `retainTokens` 及可选的 `thresholdRatio`、`headroomTokens`、`modelPolicies`，未显式配置的行/机型才补，卸载时按 `WeakMap` 精确还原。这四项修改会重挂模式，其余选项均 `volatile` 即时生效。
+- **`llm/stream` 钩子约定**：只替换 `purpose: "compaction"` 且末条消息以 `You are now acting as a compaction engine` 开头的压缩指令（保留前缀缓存）；若认不出宿主措辞或请求冻结，原样放行并打 warn，不同步附附录。模型报错、取消或达到回复上限时原样透传。
+- **用户原话附录边界**：只收集 `source.kind === 'user'` 的文本块与既有 `compact-checkpoint` 块（`</compacted-summary>` 前恰好匹配附录格式的一块），不采纳提醒/通知/工具结果里的相似文本；按轮次从 `sessionQuery.observeSession` 取号（禁止用已弃用的 `eventAt`）。
+- **字数上限与压窗重发**：`summaryChars` 只约束模型摘要正文，超限最多发一次独立压短请求（要求栏目不变且 `Active User Requirements` 逐字不变），未过核对则保留原稿并记 `over-kept`。`fitWindow` 捕获写摘要 `CONTEXT_WINDOW_EXCEEDED`（查 `llm.resolveModelInfo` 窗口）后截长工具结果并按用户消息边界删最早段重发（最多两次），不动原会话记录。
+- **核对状态**：宿主日志不落盘，挂载值与最近 20 次摘要/压窗记录写入 `$DSH_HOME/plugins/compaction-bound/status.json`。
 
-### 哪些算用户原话
-
-只看宿主标的消息来源，不看文字长什么样：
-
-- 来源 `user`：用户亲手发的，各文本块逐块原样收（引用格式、换行、首尾空白都不动），图片等非文本块不收。
-- 来源 `compact-checkpoint`（宿主压缩写回的检查点）：只读插件附的那一块，即宿主 `frameSummary` 包出的四块里 `</compacted-summary>` 前面那块，而且整块必须恰好是附录格式。
-- 其他来源（提醒、通知、工具结果、模型回复）里就算出现一模一样的附录文字也不收。
-
-### 附录格式和长度
-
-自成一个文本块：标题行、几行说明、`<user-messages format="json-lines-v2">`、每项一行 JSON、`</user-messages>`。
-
-- 说明行写明原文在哪：会话编号、这次压掉的是第几轮到第几轮，以及由宿主另行提供会话历史读取能力，按轮次读回。本插件不提供读取工具；读取能力不可用时先说明，不猜原文。有降级项时再加一句：清单里的条目用到原话前先按轮次读原文。
-- 每项是三种之一：逐字 `{"turn","time","text"}`；清单 `{"turn","time","chars","head"}`，只留开头 30 字；范围 `{"turns":[起,止],"count"}`，是并掉的最早一段。
-- 长度固定：从最新往前逐字放，放满 `userMessageChars`（默认 8000 字）为止，更早的一律降成清单，不跳着放；清单超过 `userIndexChars`（默认 2000 字），就把最早的清单项并进范围。单条比额度还长的也降成清单。所以整份附录不超过两个额度加说明行，不随会话增长。
-- 降级不丢原话：压缩只在会话记录后面追加检查点，不删原来的事件，原文一直能按轮次读回。代价是旧原话不再自动出现在模型眼前，所以压缩指令要求模型把仍有效的用户要求都留在「Active User Requirements」栏。
-- 轮次用宿主的 `sessionQuery.observeSession` 读会话事件查出来（`turn/start` 的轮号）。没有这个服务或读失败时轮次记 `null`，压缩照常进行；会话的同步读法 `eventAt` 宿主已标弃用，不用它。
-- JSON 会转义换行、引号和反斜线，项目行不会含真换行，也不会恰好等于结束行，逐字还原。已有检查点的两种旧格式（`<m>` 标签、每行一个文本块数组）在接续时照样读，轮次记 `null`。
-
-### 字数上限管到哪
-
-- `summaryChars` 只管**模型写的那部分**。插件收齐输出后核对字数：没超就照用；超了就另发**一次**压短请求，只带这份摘要、不重放对话、不带工具。压短稿要过三条核对才换上：在上限内、栏目一个不少且顺序不变、「Active User Requirements」栏逐字不变。不过核对、请求失败或没写完，就**保留原稿**并在状态文件记 `over-kept`。不截尾，也不重试第二次。所以上限不是硬保证：极端情况下原稿超限照样落地，但能从状态文件查到。宿主没有「写完摘要、写回之前」的公开核对接口（`dsh-compaction-basic` 写完只校验检查点比被压掉的内容小，不满足就整次失败），这一步只能靠插件自己多发一次请求。
-- 模型出错、取消或写到回复上限时原样透传，不附原话、不压短，宿主照常判这次压缩失败。
-
-## 为什么这么接
-
-- **保留量不能写在 profile 补丁里。** 补丁只能整份替换模式的条目清单，够不着模式里的一行；整份覆盖 PTC 模式会让它不再跟着 DSH 升级。因此包住模式注册表的 `register`，改注册表自己的记录再按它的方式重挂。只补没写 `retainTokens` / `retainRatio` 的行，其余键原样保留；卸载时只撤自己补的。已经在跑的会话绑在旧那一代上，新会话（和重启后恢复的会话）才用新值。
-- **摘要走公开的 `llm/stream` 钩子。** 宿主写摘要时 `purpose: "compaction"`，指令是最后一条用户消息。只换这一条，前缀不动，写摘要照样命中会话缓存。指令认不出来（宿主改了措辞）、请求对象被冻结时原样放行并打 warn；只有认出并换掉指令，才在输出后附原话，两件事同进同退。模型出错、取消、写超长时不附，宿主照常判失败。
-- **压窗也只能在 `llm/stream` 里做。** 宿主没有「回合因超窗失败后由插件压缩并续跑」的接口：`agent/request-error` 只能让宿主重试同一请求，`compaction-basic` 已经在这里做溢出恢复，失败点恰恰是它写摘要那一步超窗。插件够得着的只有这一步的请求本身。窗口大小用宿主公开的 `llm.resolveModelInfo` 查登记值；查不到就原样发。
-
-## 配置
-
-条目 id 和设置命名空间都是 `compaction-bound`。
-
-| 选项 | 默认 | 说明 |
-|---|---|---|
-| `retainTokens` | `12000` | 压完留下的近期原文，按宿主的估算口径。改了要重挂模式，等同重启生效 |
-| `boundSummary` | `true` | 关掉就照宿主原样写摘要 |
-| `summaryChars` | `12000` | 模型写的那部分摘要的字数上限，各栏按比例分；超了压短一次，不过核对就保留原稿（见上）。不含附上的用户原话 |
-| `userMessageChars` | `8000` | 附录里逐字原话的额度，按写出来的行长算；放不下的旧原话降成轮次清单 |
-| `userIndexChars` | `2000` | 附录里轮次清单的额度；超了把最早的并成一行范围 |
-| `historyReaderHint` | `''` | 空串使用通用读取说明；非空时替换会话读取说明，所有 `{sessionId}` 按字面换成当前会话编号，再追加轮次说明。不会安装或验证读取工具 |
-| `fitWindow` | `true` | 写摘要请求超出模型登记窗口时压进窗口重发，最多两次；关掉就照宿主原样发。和 `boundSummary` 互不影响 |
-
-## 怎么核对在不在生效
-
-宿主日志不落盘。插件每次模式挂好、每次写摘要后都会改写 `$DSH_HOME/plugins/compaction-bound/status.json`：
-
-- `mounted`：每个模式实际挂载的树里，压缩引擎那一行经宿主 schema 解析后的 `retainTokens`（不是插件写进记录的值）。新会话用的就是这一代。
-- `history`：最近 20 次写摘要的记录，最新的在最后，`lastSummary` 是它的最后一条。插件启动时先读回旧文件里的记录接着记，重启不丢。每条有会话、是否换了指令（`replaced` / `unrecognized`）、逐字 `userMessages` / 清单 `indexed` / 并掉 `merged` 各几条、`turnsKnown`（查到轮次没有）、压掉的轮次 `turns`、附录字数；`output` 是字数核对结果（`within` / `condensed` / `over-kept` / `failed`，附模型原稿字数），压短过的还有 `condenseUsage`。请求压过窗的还有 `fit`：登记窗口、输入预算、超窗几次、目标依据（`reported-usage` / `learned-ratio` / `halve` / `estimate`）、截掉的工具结果数、拿掉的消息数、最终结果（`stop` / `still-over` / `cannot-fit` 等）。
-
-## 依赖的宿主内部结构
-
-- 模式注册表的 `definitions` / `register` / `activate` / `collect`，以及记录上的 `config` / `ready` / `generation`。缺了就不装、打 warn，压缩照宿主默认。
-- 宿主压缩指令以 `You are now acting as a compaction engine` 开头、写摘要请求带 `purpose: "compaction"`。测试直接读安装的 `dsh-compaction-basic` 源码核对，DSH 改了措辞测试先红。
-- 检查点消息来源是 `compact-checkpoint`，内容是 `frameSummary` 的四块（开头说明、模型正文、插件附录、`</compacted-summary>`）。`test/host-chain.test.ts` 用宿主真实的会话存储、计数、模型运行时和压缩引擎连跑 3 次压缩核对；只有模型是假的。超窗测试给假模型一个很小的登记窗口，复现 pi-ai 判溢出和服务商直接拒收两种形状。
-- `llm.resolveModelInfo(provider, model)` 返回的 `context.contextWindow`，以及超窗失败统一用 `CONTEXT_WINDOW_EXCEEDED` 这个 code。
-
-## 删除条件
-
-宿主的压缩引擎提供了摘要长度上限（含超限处理）和「用户原话不经模型转述」的能力，且官方模式里能单独配压缩那一行的保留量、写摘要请求超窗时宿主自己会压进窗口时，整条删除：从 profile 的 `dependencies` 和 `dsh.profile.bundles` 去掉 `dsh-compaction-bound`，重装依赖，删目录，清插件索引里的行，重启 DSH。
-
-## 开发
+## 验证与开发
 
 ```bash
-pnpm install
-pnpm run check   # typecheck + build + test
+pnpm run check   # typecheck + build + 单测 + 真实 DSH 压缩引擎链测试（test/host-chain.test.ts）
 ```
 
-使用公共 npm 源安装依赖；完整公开使用说明见 [README.md](README.md)。
+`test/host-chain.test.ts` 与 `test/compaction-bound.test.ts` 直接校验安装的 `@deepseek-ai/dsh-compaction-basic` 指令前缀与 `frameSummary` 结构；宿主升级若改措辞测试会第一时间红。

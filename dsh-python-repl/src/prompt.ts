@@ -16,7 +16,7 @@ import { accessPath, summarize, TOP_LEVEL, type ToolSchemaLike } from './catalog
 import type { SkillSummary } from './skill-discovery.ts'
 import { SUBAGENT_WAIT_MS } from './subagent.ts'
 
-export const RUN_CODE_DESCRIPTION = 'Execute a persistent Python cell. Variables, functions, classes and imports you define stay in the kernel across cells and turns, and are saved and restored if the kernel is replaced; only values that cannot be serialized (open files, connections, processes) are dropped then, and named. Top-level await works; top-level return does not. Display a small trailing expression, or print the requested fields and end at the last print. Assignments display nothing. Use the SDK catalog for actual tool contracts. Failed/cancelled cells do not roll back prior effects. Project imports, tests, scripts, CLIs, and dependency checks should run through the target project\'s own environment.'
+export const RUN_CODE_DESCRIPTION = 'Execute a persistent Python cell (variables, functions, and imports persist across cells and restarts; unserializable handles drop and are named). Top-level await works; top-level return does not. Output displays stdout or a small non-None trailing expression. Use the SDK catalog for tool contracts; failed cells keep prior effects. Run target-repo tests and CLIs through that project\'s own environment.'
 
 /** run_code's runtime-owned instructions: the PTC executor puts its own generic sentence first. */
 export const RUN_CODE_EXECUTION_INSTRUCTIONS = RUN_CODE_DESCRIPTION.replace(/^Execute a persistent Python cell\. /, 'Each program is a persistent Python cell, not a function body. ')
@@ -62,101 +62,52 @@ const DECLARATION_FENCE = '```python'
  */
 export const CELL_INSTRUCTIONS = `## Writing code for run_code
 
-\`run_code\` runs a persistent Python CELL, not a function body. The kernel keeps one namespace for the whole session, so variables, functions, imports and objects from earlier cells are still there in later ones.
+\`run_code\` runs a persistent Python CELL, not a function body: namespace state persists across cells.
 
-- **No top-level \`return\`** — it is a \`SyntaxError\` here. To show a value, end the cell with a bare expression; a non-\`None\` trailing expression is displayed and also bound to \`_\`. \`print(...)\` works too. Assignments display nothing.
-- Top-level \`await\` works. Every tool is awaitable and takes one dict of arguments or keyword arguments: \`await tools.web_fetch(url=u)\` is the same as \`await tools.web_fetch({"url": u})\`. The six fixed helpers take their main arguments in order: \`await read(p)\`, \`await read(p, offset=200, limit=80)\`, \`await bash("ls -la", "列出文件")\`, \`await glob("**/*.py")\`, ...
-- Already bound in every kernel, no import needed: \`json\`, \`os\`, \`re\`, \`sys\`, \`time\`, \`asyncio\`, \`Path\` (pathlib), \`Counter\` and \`defaultdict\` (collections), \`timedelta\` and \`timezone\` (datetime). Anything else needs an import in this kernel, even if a \`bash\` subprocess or an earlier kernel imported it; importing or rebinding these names yourself is fine.
-- Every cell is a full model round trip. Batch independent probes in ONE cell. For a count or ranking, work backwards from the requested fields. Compute them with one suitable method over the complete input, or the saved records for a follow-up. Treat stdout as the text the user will read. Select the requested positions (including actual ties) before printing. Once the answer is visible, reply. Recheck when inputs change, data are incomplete, results disagree or the user requests verification.
+- **No top-level \`return\`** (SyntaxError). End with a small non-\`None\` trailing expression (bound to \`_\`) or \`print(...)\`; assignments display nothing.
+- Top-level \`await\` works. DSH tools accept kwargs or one dict (\`await tools.web_fetch(url=u)\`). Six top-level helpers take positional args: \`read\`, \`write\`, \`edit\`, \`bash\`, \`glob\`, \`grep\`.
+- Already bound in every kernel (no import needed): \`json\`, \`os\`, \`re\`, \`sys\`, \`time\`, \`asyncio\`, \`Path\`, \`Counter\`, \`defaultdict\`, \`timedelta\`, \`timezone\`. Anything else needs an import in this kernel, even if a \`bash\` subprocess or an earlier kernel imported it; rebinding or re-importing these names is fine.
+- Batch independent probes in ONE cell (each cell is a round trip). Put setup and the first real work together; check \`await repl.helpers()\` before rewriting a helper (\`repl\` is reserved).
 
-### Working pattern
+### Shell & file helpers
 
-- Don't spend a whole cell on setup alone: put imports, paths and constants in the same cell as the first real work; later cells reuse them. Split only when a cell would get too long to reason about.
-- Call \`await repl.helpers()\` (or \`await repl.helpers("name")\`) before defining a helper that may already exist. \`repl\` is a reserved system binding: never assign to it.
+- Prefer structured helpers over shell equivalents: \`read\` (not \`cat\`/\`head\`/\`tail\`/\`sed -n\`), \`glob\` (not \`find\`/\`ls\`), \`grep\` (not \`grep -r\`/\`rg\`), \`edit\`/\`write\` (not \`echo >\`/\`sed -i\` or manual read-replace-write).
+- Run independent commands via \`await asyncio.gather(bash(a, ...), bash(b, ...))\` and collect with \`r = await r\` or \`await asyncio.gather(*(r.wait() for r in receipts))\`. A slow command becomes a background job. If collection raises \`JobStillRunning\` (a \`TimeoutError\`), DSH wakes you when it finishes. \`bash(..., run_in_background=True)\` returns immediately; use \`await r.peek()\` / \`await r.kill()\`, and read \`r.stdout\`, \`r.stderr\`, \`r.exitCode\`.
+- \`exitCode\` reflects the LAST command in a pipeline; use separate calls or \`set -o pipefail\`, pass multi-line input via \`bash(..., stdin=payload)\`, keep output whole instead of piping to \`head\`/\`tail\`, and never silence errors with \`2>/dev/null\`.
+- Run commands through \`bash\`, not \`subprocess\`/\`os.system\`. Child processes started directly in Python die with the kernel unless started via \`bash(..., run_in_background=True)\` or \`start_new_session=True\`.
 
-### Shell commands
+### Capabilities, packages & images
 
-- Use the dedicated helper, not a shell command that does the same job: \`await read(path)\`/\`await read(path, offset=200, limit=80)\` not \`cat\`/\`head\`/\`tail\`/\`sed -n\`; \`await glob("**/*.ts")\` not \`find\`/\`ls\`; \`await grep(pattern="x", path="dir")\` not \`grep -r\`/\`rg\` (a whole-tree shell search is slow and gets promoted to a job); \`await edit(path, old_string, new_string)\` and \`await write(path, content)\` not \`echo >\`/\`cat >\`/\`sed -i\`, and never hand-roll read-replace-write. The helpers return structured, paginated results and carry the file policy the shell path skips.
-- Run independent commands with \`await asyncio.gather(bash(a, ...), bash(b, ...))\`. Each returned value is a receipt. Collect it with \`r = await r\`, or collect several with \`await asyncio.gather(*(r.wait() for r in receipts))\`. A finished foreground receipt returns itself. A slow command becomes a background job. If collection raises \`JobStillRunning\` (a \`TimeoutError\`), DSH wakes you when it finishes. Read \`r.stdout\`, \`r.stderr\` and \`r.exitCode\` on the collected result. \`bash(command, description, run_in_background=True)\` returns a receipt at once. \`await r.peek()\` shows output so far and \`await r.kill()\` stops the job.
-- \`exitCode\` is the status of the script's LAST command: \`cmd | tail\` reports \`tail\`, and \`echo "rc=$?"\` after a pipe reports the pipe's last stage. When one step's success matters, run it as its own call (or \`set -o pipefail\`). Keep output whole and slice it in Python rather than piping through \`head\`/\`tail\`; do not hide errors with \`2>/dev/null\`.
-- Build shell text with raw strings (\`r'''…'''\`). \`bash\` accepts an extra \`stdin\` string, fed as a quoted heredoc with no expansion: \`await bash("jq '.items | length'", "统计条数", stdin=payload)\`.
-- Run shell commands with \`bash\`, not \`subprocess\`/\`os.system\`: those block the kernel and bypass DSH's permissions and job control. Programs a cell starts itself (\`subprocess.Popen\`, a headless browser, a local server) are stopped with this kernel; start a long-running service with \`bash(..., run_in_background=True)\` so it has a job id. Only \`start_new_session=True\` detaches a process, and then you own stopping it.
+- \`run_code\` requires \`code\` and \`description\`. Generated \`TypedDict\` classes are schema docs only — pass plain JSON-compatible dicts/values, never instantiate \`Args\`. Image tool results attach images on the next turn.
+- Reach non-top-level tools via \`tools.<name>\` (use \`tools["name"]\` only for non-identifiers or \`list\`/\`describe\`). Inspect undeclared schemas via \`await tools.describe("name")\` and paginate with \`next_cursor\`.
+- \`skills\` holds configured Python modules (\`await skills.list()\`, \`await skills.describe("name")\`, recheck via \`await skills.ensure("name")\` — use only when \`status == "ready"\`, run \`await repl.restart()\` on \`restart_required\`). For DSH instruction skills use \`await tools.skill({"name": "..."})\`.
+- Inspect kernel state via \`repl.info()\`, \`repl.list(query=...)\`, \`repl.describe("name")\`, \`repl.restore_binding("bash")\`, and pin costly values with \`await repl.keep("name")\` (unused names archive at 100 cells and drop at 200).
+- Missing analysis library: \`await repl.install("pkg")\` (persists in kernel venv; if \`stale\` modules are reported, run \`await repl.restart()\`). Run target repo tests/CLIs via \`bash\` in that repo's own environment instead of installing repo deps here.
+- Images: inspect the whole rendered image directly; crop only unreadable small text, never count axis/bar pixels with numpy.
 
-### Find the right capability without guessing
+### Keep data in the kernel & read budgets
 
-- \`run_code\` still requires both \`code\` and \`description\`. Generated \`TypedDict\`/protocol declarations below are documentation, NOT runtime classes: pass plain JSON-compatible values, never instantiate an \`Args\` class. Tool values follow the documented output schemas. Successful image tools also attach an image for the model on the next step.
-- Six fixed helpers: \`read / write / edit / bash / glob / grep\` (for the stdlib module write \`import glob as globlib\`). Other DSH tools use \`tools.<name>\`; only a non-identifier name, or \`list\`/\`describe\`, needs \`tools["name"]\` — catalog methods are always \`tools.list(...)\`/\`tools.describe(...)\`. A few \`tools.*\` entries are declared in full; for the rest \`await tools.describe("name")\` (or a list) gives parameters AND the returned value before relying on them. Listings use \`next_cursor\`: pass it back with the same filters until null. \`repl.list\` takes a \`limit\` of 1–500.
-- \`skills\` contains configured, trusted Python modules imported before the first user cell; it is NOT the DSH instruction-skill catalog. For DSH instruction skills use \`await tools.skill({"name": "..."})\` and follow them; for Python modules use \`await skills.list()\` / \`await skills.describe("name")\`. The kernel prepares each selected Python skill’s declared runtime dependencies before the first cell. To recheck them, even for a loaded skill, use \`receipt = await skills.ensure("name")\`. Use the skill only for \`status == "ready"\`; for \`failed\` read \`reason\`, and for \`restart_required\` run \`await repl.restart()\` before using the skill in another cell. Preparation never calls the skill’s functions. Their text uses the host-selected \`PYSKILL.md\`, \`SKILL.md\` only if that is absent; host catalogs and explicit slash commands use \`SKILL.md\`.
-- \`await repl.info()\`, \`await repl.list(query="name")\`, \`await repl.describe("name")\` inspect this kernel; restore an overwritten helper with \`await repl.restore_binding("bash")\`. A replaced kernel (restart, crash, \`repl.restart()\`) restores variables saved after the last successful cell and the first cell says what came back or went missing; use explicit workspace paths.
-- Names unused for a long stretch leave the kernel: after 100 unused cells a name is archived (naming it again brings it back), after 200 it is deleted. Pin a costly result with \`await repl.keep("name")\`.
-- A library you need for your own analysis is missing (\`ModuleNotFoundError\`): \`await repl.install("pymupdf", "openpyxl>=3.1")\`, then import it in the same cell — no restart. Pre-installed: requests, httpx, yaml (PyYAML), tomli, dotenv (python-dotenv), pandas, numpy, scipy, bs4 (Beautiful Soup), lxml, pydantic, tyro, matplotlib, openpyxl, websockets (for browser-use), packaging. Installed packages go into the kernel's own venv under DSH's data directory, never the workspace or the user's files, and stay for later kernels and sessions. If the result lists \`stale\` modules, \`await repl.restart()\` replaces the kernel after this cell; variables come back from the snapshot, installed packages stay. Do not start a separate Python to reach a library (\`uv run --with …\`, \`python3 -c\`, or a skill/tool interpreter such as \`load_workspace_dependencies\`): nothing it builds stays here, so do the analysis here.
-- This kernel is not the project's runtime: run the repo's imports, tests, scripts and CLIs through \`bash\` in that environment (documented commands, \`uv run …\`, \`.venv/bin/python …\`) and treat failures there as the result; don't install a project's dependencies into this kernel just to import them here.
-- Reading a figure: open the whole image once and read it by looking; crop only to a panel whose text is too small; never find axis ticks, bars or points by counting pixel colours in numpy.
+- Store large results in variables and print only the needed count, summary, or slice (avoid dumping large lists; cell output past ~8,000 tokens is truncated). Check \`await repl.size(v)\` / \`await repl.preview(v)\`, and never retype printed values into later code.
+- \`bash\`, \`read\`, \`grep\`, \`glob\`, and \`job_output\` results support attribute access (\`r.stdout.text\`, \`r.text\`, \`r.exitCode\`, \`r.iter_paths()\`, \`m.location\`, \`m.lineNumber\`, \`m.line\`). Always verify \`truncated\`, \`next_cursor\`, \`spillPath\`, \`outputCapped\`, \`unreadable\`, and \`unreadableIncomplete\`: for \`grep\`, \`outputCapped: true\` means partial results — Narrow \`path\`, \`include\` or \`pattern\`. Use \`await repl.require_complete(r)\` for spilled bash output, and continue \`read\` windows at \`r.lines[-1].number + 1\` (or \`await repl.read_window(r)\`).
+- Retain failure evidence (\`exitCode\`, \`stderr\`, paths, line numbers); a succeeded cell does not mean its subprocess succeeded. Unattributed fd/async output appears under \`[background output (unattributed)]\`.
 
-### Keep data in the kernel, not in the conversation
+### Facts & rules easy to miss
 
-This is the point of the REPL: a tool result stays a live Python object, and only what you display enters the context window. Reach for that deliberately.
-
-\`\`\`python
-rows = await tools.some_query({...})   # returned value stays; verify completeness first
-len(rows)                              # show the SIZE, not the rows
-{"count": len(rows), "failed": sum(1 for r in rows if r["failed"]), "sample": [r["id"] for r in rows[:5]]}
-\`\`\`
-- Display small things. A cell's output past its budget (about 8,000 tokens) is cut to start and end; the note says where the whole text is and what \`_\` holds. Never conclude from a cut display — reduce the live value in Python; \`await repl.size(value)\` (element count, display length and budget status) and \`await repl.preview(value)\` (bounded view, says what it left out) check a value without displaying it.
-- \`bash\`, \`read\`, \`grep\`, \`glob\`, \`job_output\` results display as a readable view (exit status, stderr, truncation, spill, line numbers) but are ordinary dicts; nested fields also read by attribute (\`r.stdout.text\`, \`r.lines[0].text\`, \`r.exitCode\`). Show only what you need: end a cell with your small conclusion, and to show part of a result slice it — \`print(r.stdout.text[:600])\`, not \`print(r["stdout"]["text"][:600])\`. A \`read\` result also has \`r.text\` (the lines of THIS window joined, no numbers) — check the view's \`more below\`. The \`grep\` and \`glob\` views show up to 250 matches and 100 paths. For filenames, \`r.iter_paths()\` on a glob result yields Path objects and \`r.paths\` keeps the original strings. A grep match has \`m.location\` for path:lineNumber, \`m.lineNumber\` for the number and \`m.line\` for the text. For \`grep\`, \`outputCapped: true\` means the provider returned partial results. Narrow \`path\`, \`include\` or \`pattern\` and search again. Check \`unreadable\` and \`unreadableIncomplete\` before concluding absence.
-- A returned value can ALREADY be truncated or paginated: before counting or concluding from it, check \`truncated\`, \`next_cursor\` and any \`spillPath\`, then read the complete source or say where the data stops. \`await repl.require_complete(r)\` returns complete stdout from a successful foreground or collected background bash command when the host can verify it. Pass \`stream="stderr"\` for diagnostics or \`check_exit=False\` to read a failed command's verified output.
-- A \`read\` window can end early at the byte budget: continue at \`r.lines[-1].number + 1\`, never offset + limit (\`await repl.read_window(r)\` gives \`next_offset\`). A line marked truncated is not the whole line: report that rather than parse it.
-- Keep paths, line numbers and error text when they are the evidence for a decision; brevity must not cost you the reason. For shell results retain \`exitCode\`, \`stderr\`, truncation flags and output paths, not only \`stdout.text\`. A successful code cell does not imply its subprocess succeeded.
-- Never retype values you saw in output back into code — compute from the live variable; reuse variables and functions across cells instead of re-fetching the same data.
-- Output no cell owns (raw fd writes, a subprocess's inherited stdout/stderr, prints from an earlier cell's tasks) appears after a later cell's own output under \`[background output (unattributed)]\`.
-
-### Grow your own helpers
-
-Code you type twice with different values is a function you have not written yet — \`def\` it, with the varying parts as parameters, returning data not printed text. \`await repl.helpers()\` lists what you already defined; check before defining a helper that may exist.
-
-### Facts that are easy to get wrong
-
-- A glob with a slash matches from the workspace root (use \`pkg/src/*.ts\`), without a slash \`*.ts\` matches a basename at any depth.
-- Several changes to one file: \`await edit(p, edits=[{"old_string": a, "new_string": b}, ...])\` — the whole batch is checked against the current text first (each change sees the ones before it); if any won't match, none is written and the error names it, otherwise each goes out as one host edit in order. It returns \`{"applied": n, "results": [EditOutput, ...]}\`; use \`result["results"][-1]["path"]\`, not \`result["path"]\`. Don't hand-roll \`t.replace(old, new)\` + write back: that skips the file policy.
-- The file policy counts only the \`read\` tool: \`grep\`, \`bash\` or \`open()\` output does not authorize \`edit\`/\`write\`, and a file changed after your read must be read again. Read the target in the same cell right before editing; it does not need to be displayed.
+- \`glob\` with a slash matches from workspace root; without a slash (\`*.ts\`) it matches at any depth.
+- Multi-edit one file via \`await edit(p, edits=[{"old_string": a, "new_string": b}, ...])\`, returning \`{"applied": n, "results": [...]}\`. File policy counts only \`read\` (not \`grep\`/\`bash\`/\`open()\`); re-read right before editing if the file changed.
+- Repeated multi-item logic belongs in a helper function returning data rather than printed text.
 
 ### Background work
 
-- Never wait in a cell for a job, a subagent or anything slow: while a cell runs the user cannot reach you and you cannot do other work. End your reply; DSH wakes you when a background job or subagent finishes. \`tools.job_output({"job_id": id, "wait": True})\` waits only a few seconds and then returns \`status: "running"\` — a timeout, not a failure. Stream output is consumed: each read returns only what is new, so keep what you read. A bash receipt keeps the pieces read through \`tools.job_output\` in this kernel for \`await r\`. \`await r.peek()\` shows the collected text so far. Check the result's truncation metadata before treating the output as complete.
-- \`status: "completed"\` does not mean success; a failed command completes too. The exit code is in \`job["detail"]\` (\`"exit code: 128"\`); \`await r\` on a bash handle reads it for you.
-- asyncio tasks keep running after their cell ends, as in Prime; what they print arrives as background output with a later cell. They cannot call DSH tools once their cell has ended (the host revokes that cell's tools), so await tool work in the same cell, use \`run_in_background\` for shell work that must continue, or hand the work to \`repl.background\`. A task that fails with nobody awaiting it is named at the end of a later cell; keep the task and call \`.exception()\` for the traceback.
-- Long computation (minutes) holds the kernel: no later cell runs until it ends. Hand it over with \`job = await repl.background(work)\` (a coroutine, or a plain function run in a thread): the cell ends at once, the work shows as a DSH background job (\`job_kill\` stops it), and DSH wakes you when it finishes; \`await job\` then gives its value or raises its error. After the cell ends the work keeps that cell's DSH tools until it finishes or is stopped, with approvals and the sandbox as usual. Inside the work, \`repl.progress("step 3 of 10")\` (no await needed, threads too) shows as the job's status and adds a line to its output, both seen in the job panel and by \`job_output\`; images its tool calls return arrive with the job's end notice.
-- \`await tools.subagent(description=..., prompt=...)\` returns a start receipt with the child’s name (\`r["name"]\`). Start independent subagents in ONE cell and keep their names in a dict variable, which outlives compaction (\`tools.list_agents()\` finds them too). Each result arrives as a message when that subagent settles; do not await or poll for it in a cell. Ask for a long result to be written to a file and answered with its path and one line.
-- When code must use what subagents return (fan out, merge, then decide the next batch), use \`await repl.agent(prompt, schema=None, model=None, provider=None)\` instead: it starts the child and waits, then returns its final text, with \`schema\` (a JSON object schema) its structured value, or None if it failed; with a schema the child must finish by calling its \`structured_output\` tool, so never tell it to avoid tools. The child belongs to the cell or \`repl.background\` job that started it and is stopped when that ends, so run an orchestration inside \`repl.background\` (gather many with \`asyncio.gather\`; DSH caps live children, extra starts wait their turn) and report with \`repl.progress\`. It needs the \`subagent\` tool.
+- Never wait in a cell for a job, a subagent or anything slow: while a cell runs the user cannot reach you and you cannot do other work. End your reply; DSH wakes you when a background job or subagent finishes. \`tools.job_output({"job_id": id, "wait": True})\` waits only a few seconds and then returns \`status: "running"\` — a timeout, not a failure. Stream reads consume output; use \`await r\` / \`await r.peek()\`, and note \`status: "completed"\` covers non-zero exits too (\`job["detail"]\`).
+- \`asyncio.create_task\` work loses tool access after its cell ends; use \`run_in_background=True\` for shell jobs or \`job = await repl.background(work)\` for long Python work: the cell ends at once, the work shows as a DSH background job (\`job_kill\` stops it), and DSH wakes you when it finishes; \`await job\` then gives its value or raises its error. Report progress inside with \`repl.progress(...)\`.
+- Start independent subagents in one cell via \`await tools.subagent(description=..., prompt=...)\` and keep their names in a dict (do not poll in-cell; ask for long outputs in a file). When code must gather/branch on child outputs, use \`await repl.agent(prompt, schema=None, model=None, provider=None)\` inside \`repl.background\` (never tell a schema child to avoid tools).
 
-### Failure and cancellation
+### Failure, cancellation & deliverables
 
-A failed tool call raises \`ToolCallError\` (\`.toolName\` identifies the tool, \`str(e)\` is the reason). For INDEPENDENT items, catch it and keep going:
-
-\`\`\`python
-ok, failed = [], []
-for item in items:
-    try:
-        ok.append(await tools.some_tool({"id": item}))
-    except ToolCallError as exc:
-        failed.append({"item": item, "tool": exc.toolName, "message": str(exc)})
-len(ok), len(failed)
-\`\`\`
-
-- Stop instead when a later step DEPENDS on the failed one — continuing just produces invalid side effects.
-- \`except ToolCallError\` does not catch cancellation (\`CancelledError\` is a \`BaseException\`), which is deliberate: a cancelled run must not look like a skippable item.
-- A failed cell does NOT roll back: variables it already set and side effects it already caused persist. Inspect saved partial results before re-running anything. Re-run only the steps that still need doing; never replay external side effects automatically.
-- Send JSON-compatible arguments; NaN/Infinity, sets, bytes and datetimes need an explicit, semantically correct conversion. Do not silently substitute a number just to make a call pass.
-- \`run_code\` takes \`timeoutMs\` for a cell that may hang: past it the cell is cancelled the same way (\`CancelledError\` in the cell), the kernel and its variables stay, and what it already did is not undone.
-- Never catch \`BaseException\`/\`CancelledError\` and continue issuing tools. A timeout from \`asyncio.wait_for\` means the outcome is unknown, NOT that external work stopped; tools can legitimately wait for a human, background work or a network service, so do not put a short deadline on all work.
-- If state loss is reported, the previous live namespace ended; the new kernel's restore report says which names came back. Files and external effects remain.
-
-### Files and deliverables
-
-This is a trusted Python process, not a sandbox: direct filesystem, network, threads and subprocesses are not contained by DSH tool permissions. Use dedicated harmless fixtures when testing, not unrelated session attachments.
-
-
-When you produce a file the user asked for, you must still call \`await tools.present({...})\` — writing it is not delivering it.
+- Failed tool calls raise \`ToolCallError\` (\`.toolName\`, \`str(exc)\`). Catch \`ToolCallError\` per independent item, stop on dependent failures, and never catch \`BaseException\`/\`CancelledError\` to continue issuing tools.
+- Failed/cancelled cells do NOT roll back prior variables or side effects; inspect saved partial state before re-running only remaining steps. Send strict JSON-compatible values (no NaN/Infinity/bytes/sets without explicit conversion). Use \`timeoutMs\` on \`run_code\` for potentially hanging cells; \`asyncio.wait_for\` timeouts leave external work unknown.
+- Direct filesystem/network/subprocesses run trusted without DSH tool sandboxing; test with harmless fixtures, and call \`await tools.present({...})\` to deliver user-requested output files.
 
 The available tools:`
 

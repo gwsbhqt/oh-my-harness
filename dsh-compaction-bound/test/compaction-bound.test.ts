@@ -379,6 +379,65 @@ test('附录定长：从最新往前逐字放满额度，更早的降成轮次�
   }
 })
 
+test('可选透传 thresholdRatio、headroomTokens 与 modelPolicies，不覆盖行内既有设定，卸载后干净还原', async () => {
+  const policy = {
+    thresholdRatio: 0.5,
+    headroomTokens: 32768,
+    modelPolicies: [
+      { provider: 'example-provider', model: 'example-1m-model', thresholdRatio: 0.5, headroomTokens: 40000, retainTokens: 16000 },
+    ],
+  }
+  const rows = ptcRows()
+  const out = withRetain(rows, 12000, policy)!
+  assert.deepEqual(compactionRow(out).config, {
+    retainTokens: 12000,
+    thresholdRatio: 0.5,
+    headroomTokens: 32768,
+    modelPolicies: [{ provider: 'example-provider', model: 'example-1m-model', thresholdRatio: 0.5, headroomTokens: 40000, retainTokens: 16000 }],
+  })
+  const EngineConfig = (BasicCompactionEngine as unknown as { Config: (value: unknown) => Record<string, unknown> }).Config
+  const parsed = EngineConfig(compactionRow(out).config)
+  assert.equal(parsed['thresholdRatio'], 0.5)
+  assert.equal(parsed['headroomTokens'], 32768)
+  assert.deepEqual(withoutRetain(out), rows)
+
+  // 行内已写同款键或同 (provider, model) 策略时不覆盖
+  const presetRows = ptcRows()
+  ;(presetRows[1] as { config: Array<Record<string, unknown>> }).config[0]!['config'] = {
+    retainTokens: 8000,
+    thresholdRatio: 0.7,
+    modelPolicies: [{ provider: 'example-provider', model: 'example-1m-model', thresholdRatio: 0.6 }],
+  }
+  const merged = withRetain(presetRows, 12000, policy)!
+  assert.deepEqual(compactionRow(merged).config, {
+    retainTokens: 8000,
+    thresholdRatio: 0.7,
+    headroomTokens: 32768,
+    modelPolicies: [{ provider: 'example-provider', model: 'example-1m-model', thresholdRatio: 0.6 }],
+  })
+
+  // 通过真实 Registry 挂载并写入 status.json，卸载后还原
+  const ctx = new Context()
+  const registry = new Registry(ctx)
+  await settle()
+  await registry.register({ id: 'ptc', plugins: ptcRows() })
+  const fiber = ctx.plugin(plugin as never, { retainTokens: 12000, ...policy } as never)
+  await settle()
+  await registry.definitions.get('ptc')!.ready
+  const status = JSON.parse(readFileSync(plugin.statusPath(), 'utf8')) as {
+    thresholdRatio?: number
+    mounted: Array<{ preset: string; rows: Array<{ retainTokens?: number; thresholdRatio?: number; headroomTokens?: number; modelPolicies?: unknown[] }> }>
+  }
+  assert.equal(status.thresholdRatio, 0.5)
+  assert.equal(status.mounted[0]!.rows[0]!.thresholdRatio, 0.5)
+  assert.equal(status.mounted[0]!.rows[0]!.headroomTokens, 32768)
+  assert.equal(status.mounted[0]!.rows[0]!.modelPolicies?.length, 1)
+  await fiber.dispose()
+  await settle()
+  await registry.definitions.get('ptc')!.ready
+  assert.deepEqual(registry.definitions.get('ptc')!.config.plugins, ptcRows())
+})
+
 test('轮次：按消息编号查第几轮，和会话读取工具同一套号；压掉的范围取首尾', () => {
   const events = [
     { type: 'turn/start', time: 0, data: { turn: 1 } },
