@@ -8,9 +8,9 @@ Default to `mcp_repl_py_run` (`run`) instead of `run_command` for local Python, 
 - **Prebound stdlib**: `Path`, `json`, `os`, `re`, `sys`, `time`, `Counter`, `defaultdict`, `timedelta`, `timezone`.
 - **High-density `repl` helpers** (`sync` or `await`):
   - `await repl.outline(target)` — extract AST/symbol/heading/key outline across files or a directory in one compact view.
-  - `await repl.read_many(paths, limit=200)` — read multiple files concurrently (accepts `glob`/`grep` results).
+  - `await repl.read_many(paths, limit=200)` — read multiple files concurrently (`.files`, `.errors`; accepts `glob`/`grep` results).
   - `repl.profile(value)` — schema, nulls, types, min/median/max, and top values for tables, dicts, lists, or DataFrames.
-  - `repl.vars(query='')`, `repl.helpers(query='')`, `repl.preview(v)`, `repl.size(v, details=False)`, `repl.help(topic='')`.
+  - `repl.vars(query='')`, `repl.helpers(query='')`, `repl.preview(v)`, `repl.size(v, details=False)`, `repl.prune(*names, keep=None, prefix=None)`, `repl.help(topic='')`.
 
 ## Minimal Surgical Output
 

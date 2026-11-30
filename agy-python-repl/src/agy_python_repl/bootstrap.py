@@ -268,8 +268,38 @@ class _SizeDict(dict):
         return _identity().__await__()
 
 
+class _PruneResult(_ToolResult):
+    """Prune summary supporting both sync return and `await repl.prune(...)`."""
+
+    __slots__ = ()
+
+    def __await__(self):
+        async def _identity() -> _PruneResult:
+            return self
+
+        return _identity().__await__()
+
+    def _render(self) -> str:
+        removed = self["removed"]
+        kept = self["kept"]
+        missing = self.get("missing") or []
+        if self.get("dry_run"):
+            preview = ", ".join(removed[:10])
+            if len(removed) > 10:
+                preview += f" (+{len(removed) - 10} more)"
+            line = f"would prune {len(removed)} vars" + (f": {preview}" if preview else "") + f" (remaining: {kept})"
+        else:
+            line = f"pruned {len(removed)} vars (remaining: {kept})"
+        if missing:
+            missing_preview = ", ".join(missing[:10])
+            if len(missing) > 10:
+                missing_preview += f" (+{len(missing) - 10} more)"
+            line += f" · missing: {missing_preview}"
+        return line
+
+
 _LIST_TYPES: tuple[type[list], ...] = (_ReadLineList, _NestedList, _VarList, _HelperList)
-_TOOL_DICT_TYPES: tuple[type[dict], ...] = (*_RESULT_DICT_TYPES, *INSPECT_RESULT_DICT_TYPES, _PreviewResult)
+_TOOL_DICT_TYPES: tuple[type[dict], ...] = (*_RESULT_DICT_TYPES, *INSPECT_RESULT_DICT_TYPES, _PreviewResult, _PruneResult)
 _PREVIEW_DICT_TYPES: tuple[type[dict], ...] = (*_TOOL_DICT_TYPES, _ReadCopyResult, _SaveCopyResult, _SizeDict, _SkillDoc)
 
 
@@ -291,15 +321,16 @@ _HELP_TOPICS: dict[str, str] = {
         "  await read(path, offset=1, limit=2000) -> .lines, .text, .totalLines\n"
         "  await write(path, content) -> .path, .operation, .bytes, .lines\n"
         "  await edit(path, old, new, replace_all=False) or edits=[...] -> .diff, .results\n"
-        "  await bash(cmd, description=None, *, workdir=None, timeoutMs=None, env=None) -> .exitCode, .stdout.text, .stderr.text\n"
+        "  await bash(cmd, description=None, *, workdir=None, timeoutMs=None, env=None) -> .ok, .summary(), .errors(), .tail(), .exitCode, .stdout.text, .stderr.text\n"
         "  await glob(pattern, path=None, *, scope='normal', limit=1000) -> .paths, .iter_paths()\n"
         "  await grep(pattern, path=None, *, include=None, scope='normal', limit=250) -> .matches, .paths"
     ),
     "inspect": (
         "Inspection & high-density primitives:\n"
         "  repl.vars(query='') / repl.helpers(query='') / repl.preview(v) / repl.size(v, details=False)\n"
+        "  repl.prune(*names, keep=None, prefix=None, dry_run=False) -> drop scratch or unlisted user variables\n"
         "  await repl.outline(target, include_private=False, max_files=100) -> AST/symbol/heading/key outline\n"
-        "  await repl.read_many(paths, offset=1, limit=200, concurrency=16) -> concurrent multi-file read\n"
+        "  await repl.read_many(paths, offset=1, limit=200, concurrency=16) -> .files, .errors (concurrent multi-file read)\n"
         "  repl.profile(value, max_cols=30, top_k=5) -> schema, nulls, min/median/max, top values"
     ),
     "recovery": (
@@ -346,7 +377,7 @@ def _restart_step(kernel: str | None = None) -> dict[str, Any]:
 class _ReplHelper:
     """Kernel inspection, helper listing, package installation and recovery copies.
 
-    Sync or await: vars, preview, helpers, size, help, profile.
+    Sync or await: vars, preview, helpers, size, help, profile, prune.
     Async (use await): read_many, outline, require_complete, install, restore_binding,
     save_copy, list_copies, read_copy.
     """
@@ -358,7 +389,8 @@ class _ReplHelper:
     def __repr__(self) -> str:
         return (
             "<repl: sync/await vars(query='') preview(value) helpers(query='') size(value, details=False) "
-            "help(topic='') profile(value); await read_many(paths) outline(target) require_complete(receipt) "
+            "help(topic='') profile(value) prune(*names, keep=None, prefix=None); "
+            "await read_many(paths) outline(target) require_complete(receipt) "
             "install(*specs) restore_binding(name) save_copy(*variable_names) list_copies() read_copy(copy_id)>"
         )
 
@@ -495,6 +527,70 @@ class _ReplHelper:
         from rlm import repl as prime
 
         return _VarList(name for name in prime._list_names(vars(sys.modules["__main__"])) if query in name)
+
+    def prune(
+        self,
+        *names: str,
+        keep: Any = None,
+        prefix: str | None = None,
+        dry_run: bool = False,
+    ) -> _PruneResult:
+        """Sync or await: drop scratch (`_` prefix by default), prefixed, explicit, or unlisted user variables."""
+        from rlm import repl as prime
+
+        for name in names:
+            if not isinstance(name, str):
+                raise TypeError(f"prune variable names must be strings, got {type(name).__name__}")
+        if prefix is not None and not isinstance(prefix, str):
+            raise TypeError(f"prefix must be str or None, got {type(prefix).__name__}")
+        if keep is None:
+            keep_set: set[str] = set()
+        elif isinstance(keep, str):
+            keep_set = {keep}
+        else:
+            keep_list = list(keep)
+            for item in keep_list:
+                if not isinstance(item, str):
+                    raise TypeError(f"keep names must be strings, got {type(item).__name__}")
+            keep_set = set(keep_list)
+
+        ns = vars(sys.modules["__main__"])
+        user_names = prime._list_names(ns)
+        user_set = set(user_names)
+
+        if names:
+            ordered = list(dict.fromkeys(names))
+            removed = [n for n in ordered if n in user_set and n not in keep_set]
+            missing = [n for n in ordered if n not in user_set]
+        elif prefix is not None:
+            removed = [
+                n for n in user_names
+                if n.startswith(prefix) and n != "_" and n not in keep_set and n not in BUILTIN_TOOL_NAMES
+            ]
+            missing = []
+        elif keep is not None:
+            removed = [
+                n for n in user_names
+                if n != "_" and n not in keep_set and n not in BUILTIN_TOOL_NAMES
+            ]
+            missing = []
+        else:
+            removed = [
+                n for n in user_names
+                if n.startswith("_") and not n.startswith("__") and n != "_" and n not in BUILTIN_TOOL_NAMES
+            ]
+            missing = []
+
+        if not dry_run:
+            for name in removed:
+                ns.pop(name, None)
+
+        return _PruneResult({
+            "removed": removed,
+            "kept": len(user_names) - len(removed),
+            "missing": missing,
+            "dry_run": bool(dry_run),
+        })
 
     async def read_many(
         self,

@@ -67,6 +67,8 @@ def _snapshot_hint(data: Path, conversation: str) -> str:
         preview_names = ", ".join(str(n) for n in saved_names[:12])
         more = f" (+{len(saved_names) - 12} more)" if len(saved_names) > 12 else ""
         msg += f" Saved variables include {preview_names}{more}."
+        if len(saved_names) >= 40:
+            msg += " Use repl.prune(keep=[...]) to drop unneeded scratch variables."
         shadowed = sorted(name for name in saved_names if isinstance(name, str) and name in BUILTIN_TOOL_NAMES)
         if shadowed:
             msg += (f" Saved names match built-in helpers ({', '.join(shadowed)}). The first restore receipt will"

@@ -132,6 +132,51 @@ class InspectToolsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reloaded["status"], "ok", reloaded)
         self.assertEqual(reloaded["result"], "(3, 'id', True)")
 
+    async def test_prune_supports_scratch_explicit_prefix_keep_dry_run_and_sync_await(self) -> None:
+        manager = self.new_manager()
+        res = await manager.run_code(
+            "_scratch = 1\n"
+            "keep_me = 2\n"
+            "r_1 = 3\n"
+            "r_2 = 4\n"
+            "drop_me = 5\n"
+            "p_zero = repl.prune()\n"
+            "p_dry = repl.prune(prefix='r_', dry_run=True)\n"
+            "dry_had_r1 = 'r_1' in globals()\n"
+            "p_pref = await repl.prune(prefix='r_')\n"
+            "p_named = repl.prune('drop_me', 'nonexistent')\n"
+            "help_text = repl.help('inspect')\n"
+            "before_keep = (p_zero['removed'], 'keep_me' in globals(), p_dry['removed'], dry_had_r1, "
+            "p_pref['removed'], 'r_1' in globals(), p_named['removed'], p_named['missing'], "
+            "repr(p_dry), repr(p_named))\n"
+            "p_keep = repl.prune(keep=['keep_me', 'help_text', 'before_keep'])\n"
+            "(*before_keep, 'keep_me' in globals(), 'drop_me' in globals(), 'p_zero' in globals(), "
+            "callable(glob), Path is not None, '.files, .errors' in help_text, 'repl.prune(' in help_text)",
+            cwd=self.workspace,
+        )
+        self.assertEqual(res["status"], "ok", res)
+        import ast
+
+        got = ast.literal_eval(res["result"])
+        self.assertEqual(got[0], ["_scratch"])
+        self.assertTrue(got[1])
+        self.assertEqual(got[2], ["r_1", "r_2"])
+        self.assertTrue(got[3])
+        self.assertEqual(got[4], ["r_1", "r_2"])
+        self.assertFalse(got[5])
+        self.assertEqual(got[6], ["drop_me"])
+        self.assertEqual(got[7], ["nonexistent"])
+        self.assertIn("would prune 2 vars: r_1, r_2", got[8])
+        self.assertIn("pruned 1 vars", got[9])
+        self.assertIn("missing: nonexistent", got[9])
+        self.assertTrue(got[10])
+        self.assertFalse(got[11])
+        self.assertFalse(got[12])
+        self.assertTrue(got[13])
+        self.assertTrue(got[14])
+        self.assertTrue(got[15])
+        self.assertTrue(got[16])
+
 
 if __name__ == "__main__":
     unittest.main()

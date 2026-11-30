@@ -308,6 +308,13 @@ class AgyPythonReplTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("snapshot", msg)
         self.assertIn("df, records", msg)
         self.assertIn("await repl.restore_binding('glob')", msg)
+        self.assertNotIn("repl.prune", msg)
+
+        (snap_dir / "conv-xyz.manifest.json").write_text(
+            json.dumps({"savedNames": [f"var_{i}" for i in range(45)]}), encoding="utf-8",
+        )
+        large = self.run_hook("SessionStart", request)
+        self.assertIn("repl.prune(keep=[...])", large["injectSteps"][0]["systemMessage"]["systemMessage"])
 
 
 if __name__ == "__main__":
