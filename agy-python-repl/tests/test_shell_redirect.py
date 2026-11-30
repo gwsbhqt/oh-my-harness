@@ -1,0 +1,147 @@
+"""Tests for the PreToolUse run_command redirect hook."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+HOOK_PATH = ROOT / "hooks" / "redirect_shell.py"
+
+
+def _load_hook_module():
+    spec = importlib.util.spec_from_file_location("redirect_shell_hook", HOOK_PATH)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+REDIRECT = _load_hook_module()
+
+
+def _payload(command_line: str | None = None, *, is_daemon: bool | None = None, tool: str = "run_command") -> dict:
+    args: dict = {}
+    if command_line is not None:
+        args["CommandLine"] = command_line
+    if is_daemon is not None:
+        args["IsDaemon"] = is_daemon
+    return {
+        "conversationId": "conv-test",
+        "toolCall": {
+            "id": "tool-1",
+            "name": tool,
+            "args": args,
+        },
+    }
+
+
+class ShellRedirectHookTests(unittest.TestCase):
+    def test_hooks_json_registers_shell_redirect_and_preserves_session_hook(self) -> None:
+        config = json.loads((ROOT / "hooks.json").read_text(encoding="utf-8"))
+        self.assertIn("agy-python-repl-session", config)
+        self.assertIn("agy-python-repl-shell-redirect", config)
+
+        redirect_group = config["agy-python-repl-shell-redirect"]["PreToolUse"][0]
+        matcher = re.compile(redirect_group["matcher"])
+        self.assertIsNotNone(matcher.search("run_command"))
+        self.assertIsNone(matcher.search("mcp_agy-python-repl_conversation_run_code"))
+        self.assertIsNone(matcher.search("read_file"))
+        self.assertEqual(redirect_group["hooks"][0]["command"], "python3 ./hooks/redirect_shell.py")
+
+    def test_denies_inline_python_with_direct_run_code_guidance(self) -> None:
+        for cmd in (
+            "python3 -c \"print(1)\"",
+            "uv run python - <<'PY'\nprint(1)\nPY",
+            "cd /tmp/work && UV_NO_CACHE=1 uv run --python 3.14 python script.py",
+        ):
+            with self.subTest(cmd=cmd):
+                res = REDIRECT.handle(_payload(cmd))
+                self.assertEqual(res["decision"], "deny")
+                self.assertIn("mcp_agy-python-repl_conversation_run_code", res["reason"])
+                self.assertIn("run Python directly", res["reason"])
+
+    def test_denies_search_and_inspection_commands_with_builtin_guidance(self) -> None:
+        for cmd in (
+            "rg foo src/",
+            "cd /repo && cat notes.txt",
+            "ls -la src",
+            "find . -name '*.py'",
+            "jq .items data.json | head -n 20",
+        ):
+            with self.subTest(cmd=cmd):
+                res = REDIRECT.handle(_payload(cmd))
+                self.assertEqual(res["decision"], "deny")
+                self.assertIn("glob, grep, read, repl.outline, repl.read_many, or repl.profile", res["reason"])
+
+    def test_denies_tests_builds_git_and_general_shell_with_bash_guidance(self) -> None:
+        for cmd in (
+            "uv run python -m unittest discover -s tests -v",
+            "pytest -q",
+            "git status -sb",
+            "pnpm test",
+            "rm -f /tmp/demo.txt",
+        ):
+            with self.subTest(cmd=cmd):
+                res = REDIRECT.handle(_payload(cmd))
+                self.assertEqual(res["decision"], "deny")
+                self.assertIn("await bash(...)", res["reason"])
+                self.assertIn("timeout_seconds=180", res["reason"])
+
+    def test_cat_redirect_into_file_routes_to_shell_instead_of_inspect(self) -> None:
+        res = REDIRECT.handle(_payload("cat template.txt > generated.txt"))
+        self.assertEqual(res["decision"], "deny")
+        self.assertIn("await bash(...)", res["reason"])
+
+    def test_allows_daemons_escape_hatches_and_interactive_commands(self) -> None:
+        self.assertEqual(REDIRECT.handle(_payload("npm run dev", is_daemon=True)), {"decision": "allow"})
+        for cmd in (
+            "git status # host-shell",
+            "AGY_HOST_SHELL=1 pytest -q",
+            "AGY_ACCOUNT=work gdrive ls",
+            "sudo launchctl list",
+            "vim src/app.py",
+            "less README.md",
+            "tmux attach -t dev",
+            "htop",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(REDIRECT.handle(_payload(cmd)), {"decision": "allow"})
+
+    def test_env_opt_out_and_fail_open_inputs(self) -> None:
+        with patch.dict(os.environ, {"AGY_PYTHON_REPL_ALLOW_RUN_COMMAND": "1"}):
+            self.assertEqual(REDIRECT.handle(_payload("pytest -q")), {"decision": "allow"})
+
+        self.assertEqual(REDIRECT.handle(_payload("rg foo", tool="read_file")), {"decision": "allow"})
+        self.assertEqual(REDIRECT.handle(_payload("")), {"decision": "allow"})
+        self.assertEqual(REDIRECT.handle({"toolCall": {"name": "run_command", "args": {}}}), {"decision": "allow"})
+
+    def test_subprocess_cli_handles_valid_and_malformed_stdin(self) -> None:
+        denied = subprocess.run(
+            [sys.executable, str(HOOK_PATH)],
+            input=json.dumps(_payload("git status")),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(json.loads(denied.stdout)["decision"], "deny")
+
+        malformed = subprocess.run(
+            [sys.executable, str(HOOK_PATH)],
+            input="{not-json",
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(json.loads(malformed.stdout), {"decision": "allow"})
+
+
+if __name__ == "__main__":
+    unittest.main()

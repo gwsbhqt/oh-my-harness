@@ -6,7 +6,9 @@ import asyncio
 import hashlib
 import json
 import os
+import shlex
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -1172,3 +1174,65 @@ short_ok = await repl.require_complete(await bash("printf ok"))
         self.assertIn("-c = 3", edited.diff)
         self.assertIn("+c = 30", edited.diff)
         self.assertEqual(edited["diff"], edited.diff)
+
+    async def test_bash_render_shows_head_and_tail_and_helpers(self) -> None:
+        tools = create_builtin_tools(capture_dir=self.data / "captures")
+        ok_script = (
+            "import sys\n"
+            "print('HEAD_START_MARKER')\n"
+            "for i in range(110):\n"
+            "    print(f'PASS test_case_{i:04d} ' + 'x' * 60)\n"
+            "print('TAIL_SUMMARY_OK 110 passed')\n"
+        )
+        ok_res = await tools["bash"](
+            f"{shlex.quote(sys.executable)} -c {shlex.quote(ok_script)}",
+            workdir=self.workspace,
+        )
+        ok_view = str(ok_res)
+        self.assertTrue(ok_res.ok)
+        self.assertIn("HEAD_START_MARKER", ok_view)
+        self.assertIn("showing head + tail", ok_view)
+        self.assertIn("TAIL_SUMMARY_OK 110 passed", ok_view)
+        self.assertEqual(ok_res.tail(2), "PASS test_case_0109 " + ("x" * 60) + "\nTAIL_SUMMARY_OK 110 passed")
+
+        fail_script = (
+            "import sys\n"
+            "print('HEAD_FAIL_RUN')\n"
+            "for i in range(110):\n"
+            "    print(f'PASS test_case_{i:04d} ' + 'x' * 60)\n"
+            "print('FAILED test_final_case')\n"
+            "print('AssertionError: expected 42')\n"
+            "print('err tail line', file=sys.stderr)\n"
+            "sys.exit(1)\n"
+        )
+        fail_res = await tools["bash"](
+            f"{shlex.quote(sys.executable)} -c {shlex.quote(fail_script)}",
+            workdir=self.workspace,
+        )
+        fail_view = str(fail_res)
+        self.assertFalse(fail_res.ok)
+        self.assertIn("HEAD_FAIL_RUN", fail_view)
+        self.assertIn("showing head + tail", fail_view)
+        self.assertIn("FAILED test_final_case", fail_view)
+        self.assertIn("AssertionError: expected 42", fail_view)
+        self.assertEqual(fail_res.tail(2, stream="stdout"), "FAILED test_final_case\nAssertionError: expected 42")
+        self.assertEqual(fail_res.tail(1, stream="stderr"), "err tail line")
+        self.assertEqual(
+            fail_res.tail(1, stream="both"),
+            "[stdout]\nAssertionError: expected 42\n[stderr]\nerr tail line",
+        )
+        with self.assertRaises(ValueError):
+            fail_res.tail(5, stream="invalid")
+
+        manager = self.new_manager()
+        r = await manager.run_code(
+            "res = await bash(\"python3 -c 'print(123)'\")\n(res.ok, res.tail(1))",
+            cwd=self.workspace,
+        )
+        self.assertEqual(r["status"], "ok", r)
+        self.assertEqual(r["result"], "(True, '123')")
+        restarted = await manager.kernel_state("restart", cwd=self.workspace)
+        self.assertEqual(restarted["status"], "ok", restarted)
+        after = await manager.run_code("(res.ok, res.tail(1))", cwd=self.workspace)
+        self.assertEqual(after["status"], "ok", after)
+        self.assertEqual(after["result"], "(True, '123')")

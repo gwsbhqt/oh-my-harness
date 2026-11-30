@@ -58,8 +58,8 @@ def _reply(receipt: dict[str, Any], text: str) -> CallToolResult:
 @mcp.tool(
     title="Run Python Code",
     description=(
-        "Run Python in this persistent kernel with prebound tools and saved state. "
-        "Pass `timeout_seconds` when a cell needs more than 60s."
+        "Default tool for Python, file/search inspection, data analysis, and non-daemon shell/test/build commands "
+        "(via prebound glob, grep, read, bash, and repl.*). Persistent state across turns; pass `timeout_seconds` when a cell needs more than 60s."
     ),
 )
 async def run_code(

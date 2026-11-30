@@ -15,10 +15,13 @@ SERVER_NAME = "agy-python-repl_conversation"
 
 
 START_GUIDANCE = (
-    f"Start Python, path, and package work in mcp_{SERVER_NAME}_run_code (first path or package lookup included); "
-    f"use mcp_{SERVER_NAME}_kernel_state for recovery, or call_mcp_tool(ServerName={SERVER_NAME}, ToolName=...). "
-    "Reuse saved variables for follow-up. Check state with repl.vars('name'), repl.preview(v), repl.helpers('name'), "
-    "repl.size(v), or repl.help(). For source reviews, follow any required SKILL.md read_file."
+    f"Default to mcp_{SERVER_NAME}_run_code instead of run_command for Python, path, and package work "
+    "(first path or package lookup included), file/codebase search (glob, grep, read, repl.outline, repl.read_many), "
+    "and tests/builds (await bash(...) with timeout_seconds=180); reserve run_command for IsDaemon=True background servers "
+    f"or # host-shell escape hatches. Use mcp_{SERVER_NAME}_kernel_state for recovery, or "
+    f"call_mcp_tool(ServerName={SERVER_NAME}, ToolName=...). Reuse saved variables for follow-up. Check state with "
+    "repl.vars('name'), repl.preview(v), repl.helpers('name'), repl.size(v), or repl.help(). "
+    "For source reviews, follow any required SKILL.md read_file."
 )
 
 

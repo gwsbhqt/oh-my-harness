@@ -300,8 +300,53 @@ class _EditResult(_ToolResult):
         return f"── edit {results[0]['path']} · applied={len(results)} · {replacements} replacements ──"
 
 
+def _head_tail_excerpt(text: str, head_limit: int, tail_limit: int) -> tuple[str, str, int]:
+    """Return newline-aligned head and tail slices plus omitted character count."""
+    n = len(text)
+    head_end = head_limit
+    if head_end < n:
+        nl = text.rfind("\n", max(0, head_limit - 120), head_limit)
+        if nl > head_limit // 2:
+            head_end = nl
+
+    tail_start = max(head_end + 1, n - tail_limit)
+    if tail_start < n:
+        nl = text.find("\n", tail_start, min(n, tail_start + 120))
+        if nl != -1 and nl + 1 < n:
+            tail_start = nl + 1
+
+    omitted = max(0, tail_start - head_end)
+    return text[:head_end].removesuffix("\n"), text[tail_start:].removesuffix("\n"), omitted
+
+
 class _BashResult(_ToolResult):
     __slots__ = ()
+
+    @property
+    def ok(self) -> bool:
+        return self.get("exitCode") == 0 and not self.get("timedOut") and not self.get("signal")
+
+    def tail(self, lines: int = 40, stream: str = "stdout") -> str:
+        """Return the last `lines` lines from 'stdout', 'stderr', or 'both'."""
+        count = max(0, int(lines))
+        if stream not in ("stdout", "stderr", "both"):
+            raise ValueError(f"stream must be 'stdout', 'stderr', or 'both', got {stream!r}")
+        if count == 0:
+            return ""
+        if stream != "both":
+            raw = (self.get(stream) or {}).get("text", "")
+            return "\n".join(raw.splitlines()[-count:]) if raw else ""
+
+        parts: list[tuple[str, str]] = []
+        for label in ("stdout", "stderr"):
+            raw = (self.get(label) or {}).get("text", "")
+            if raw:
+                parts.append((label, "\n".join(raw.splitlines()[-count:])))
+        if not parts:
+            return ""
+        if len(parts) == 1:
+            return parts[0][1]
+        return "\n".join(f"[{label}]\n{chunk}" for label, chunk in parts)
 
     def _render(self) -> str:
         status = [f"exitCode={self['exitCode']}"]
@@ -316,7 +361,6 @@ class _BashResult(_ToolResult):
             if not isinstance(stream, dict):
                 continue
             truncated = stream["truncated"]
-            limit = _LINE_SHOW if truncated else 4000
             if truncated:
                 kept = stream.get("keptBytes", _BASH_MAX_BYTES)
                 total = stream.get("totalBytes")
@@ -333,13 +377,28 @@ class _BashResult(_ToolResult):
                                    f"await repl.require_complete(_{stream_arg}{exit_arg})")
             text = stream["text"]
             if text:
-                excerpt = text[:limit].removesuffix("\n")
-                if truncated and len(text) > limit:
-                    excerpt += "…"
-                body.extend([f"[{label}]", excerpt])
-                if len(text) > limit:
-                    unit = "prefix characters" if truncated else "characters"
-                    body.append(f"[… {len(text) - limit} more {unit} in .{label}.text]")
+                if truncated:
+                    limit = _LINE_SHOW
+                    excerpt = text[:limit].removesuffix("\n")
+                    if len(text) > limit:
+                        excerpt += "…"
+                    body.extend([f"[{label}]", excerpt])
+                    if len(text) > limit:
+                        body.append(f"[… {len(text) - limit} more prefix characters in .{label}.text]")
+                elif len(text) > 4000:
+                    head_limit, tail_limit = (800, 3200) if self.get("exitCode") != 0 else (1500, 2500)
+                    head_part, tail_part, omitted = _head_tail_excerpt(text, head_limit, tail_limit)
+                    if omitted > 0:
+                        body.extend([
+                            f"[{label}]",
+                            head_part,
+                            f"[… {omitted} chars omitted in .{label}.text — showing head + tail]",
+                            tail_part,
+                        ])
+                    else:
+                        body.extend([f"[{label}]", text.removesuffix("\n")])
+                else:
+                    body.extend([f"[{label}]", text.removesuffix("\n")])
         if not body and not notices:
             body.append("(no output on stdout or stderr)")
         return "\n".join([f"── bash · {' · '.join(status)} (view of a dict) ──", *notices, *body])

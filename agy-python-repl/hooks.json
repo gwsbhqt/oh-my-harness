@@ -45,5 +45,19 @@
         "timeout": 5
       }
     ]
+  },
+  "agy-python-repl-shell-redirect": {
+    "PreToolUse": [
+      {
+        "matcher": "^run_command$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/redirect_shell.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
   }
 }
