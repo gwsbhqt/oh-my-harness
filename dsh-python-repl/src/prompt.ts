@@ -67,7 +67,7 @@ export const CELL_INSTRUCTIONS = `## Writing code for run_code
 - **No top-level \`return\`** (SyntaxError). End with a small non-\`None\` trailing expression (bound to \`_\`) or \`print(...)\`; assignments display nothing.
 - Top-level \`await\` works. DSH tools accept kwargs or one dict (\`await tools.web_fetch(url=u)\`). Six top-level helpers take positional args: \`read\`, \`write\`, \`edit\`, \`bash\`, \`glob\`, \`grep\`.
 - Already bound in every kernel (no import needed): \`json\`, \`os\`, \`re\`, \`sys\`, \`time\`, \`asyncio\`, \`Path\`, \`Counter\`, \`defaultdict\`, \`timedelta\`, \`timezone\`. Anything else needs an import in this kernel, even if a \`bash\` subprocess or an earlier kernel imported it; rebinding or re-importing these names is fine.
-- Batch independent probes in ONE cell (each cell is a round trip). Put setup and the first real work together; check \`await repl.helpers()\` before rewriting a helper (\`repl\` is reserved).
+- Batch related reads, analysis, and writes in ONE cell (each cell is a round trip). On turn 1 of a new workspace, summarize directory counts (never dump hundreds of paths) and inspect briefs/configs/schemas in 1–2 batched cells; on later turns, read newly delivered briefs and inspect new input files together in the same cell. Check \`await repl.helpers()\` before rewriting a helper (\`repl\` is reserved).
 
 ### Shell & file helpers
 
@@ -87,7 +87,8 @@ export const CELL_INSTRUCTIONS = `## Writing code for run_code
 
 ### Keep data in the kernel & read budgets
 
-- Store large results in variables and print only the needed count, summary, or slice (avoid dumping large lists; cell output past ~8,000 tokens is truncated). Check \`await repl.size(v)\` / \`await repl.preview(v)\`, and never retype printed values into later code.
+- Keep parsed datasets, lookup tables, and parameterized helper functions in persistent kernel variables across turns—never re-read unchanged files from disk, rewrite data-loading code, write standalone temp \`.py\` scripts just to run via \`bash("python3 ...")\`, or rewrite whole existing files from multiline strings (patch with \`await edit(...)\`).
+- Store large results in variables and keep stdout compact (target ≤ 30 lines / ≤ 2 KB per cell; cell output past ~8,000 tokens is truncated): never \`print()\` whole source files, JSON blobs, or full diffs—filter or aggregate in Python and print only minimal final outputs in the same cell instead of adding print-only follow-up cells. Check \`await repl.size(v)\` / \`await repl.preview(v)\`, and never retype printed values into later code.
 - \`bash\`, \`read\`, \`grep\`, \`glob\`, and \`job_output\` results support attribute access (\`r.stdout.text\`, \`r.text\`, \`r.exitCode\`, \`r.iter_paths()\`, \`m.location\`, \`m.lineNumber\`, \`m.line\`). Always verify \`truncated\`, \`next_cursor\`, \`spillPath\`, \`outputCapped\`, \`unreadable\`, and \`unreadableIncomplete\`: for \`grep\`, \`outputCapped: true\` means partial results — Narrow \`path\`, \`include\` or \`pattern\`. Use \`await repl.require_complete(r)\` for spilled bash output, and continue \`read\` windows at \`r.lines[-1].number + 1\` (or \`await repl.read_window(r)\`).
 - Retain failure evidence (\`exitCode\`, \`stderr\`, paths, line numbers); a succeeded cell does not mean its subprocess succeeded. Unattributed fd/async output appears under \`[background output (unattributed)]\`.
 
