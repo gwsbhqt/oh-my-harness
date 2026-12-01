@@ -38,6 +38,13 @@ sorted(errors, key=lambda r: r["latency_ms"], reverse=True)[:3]
 
 ## Measured Impact
 
+### Python REPL Evolution Across Commits
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/repl-evolution-dark.en.svg">
+  <img src="docs/assets/repl-evolution-light.en.svg" alt="Python REPL evolution across commits: top-level tool calls, cache-read tokens, output tokens, and cumulative wall time all improve across iterations">
+</picture>
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmark-impact-dark.en.svg">
   <img src="docs/assets/benchmark-impact-light.en.svg" alt="Four-panel measured impact: DSH 48-turn pass rate and output tokens, Antigravity 48-turn tool calls and cached input, 10K-row data locality, and 10K-message bounded compaction">
@@ -46,7 +53,7 @@ sorted(errors, key=lambda r: r["latency_ms"], reverse=True)[:3]
 | Benchmark | Baseline | With Harness | Delta | Notes |
 | --- | --- | --- | --- | --- |
 | DSH 48-turn suite ([round-002](benchmarks/python-repl/results/round-002/README.md)) | 42/48 (Billing 11/16 · Upgrade 15/16) | **48/48** (16/16 across all 3 tracks) | **+6 turns**, 1st-try pass 1 → 29 | Output tokens **158K → 109K (-31%)**, input **-14%** |
-| Antigravity 48-turn ([round-001](benchmarks/python-repl/results/round-001/README.md)) | 48/48 (273 tool calls · 8 errors) | **48/48** (139 calls · 1 error) | Tool calls **-49%**, steps **-23%**, errors **-88%** | Cached input **18.0M → 10.0M (-44%)** |
+| Antigravity 48-turn ([round-003](benchmarks/python-repl/results/round-003/README.md)) | 48/48 (273 tool calls · 8 errors) | **48/48** (136 calls · **0 errors**) | Tool calls **-50%**, errors **-100%**, wall time **-21% vs v1** | Cached input **18.0M → 9.4M (-48%)**, output **-25%** |
 | 10K-row data locality ([results.json](benchmarks/results.json)) | 494,025 est. tokens raw dump | 87 est. tokens Python summary | **-99.98%** | Deterministic offline estimator |
 | 10K-message compaction ([results.json](benchmarks/results.json)) | Unbounded verbatim grows to 3.62M chars | `dsh-compaction-bound` holds at **~10.6K chars** | Flat cap (~2,650 est. tokens) | Retains recent tail + full user-message index |
 

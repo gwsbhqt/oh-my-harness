@@ -6,7 +6,12 @@
 
 > Persistent Prime Python kernel and side-pane inspector for Antigravity: variables and helpers persist across turns, multi-file search and test runs stay inside local Python, and only compact evidence enters chat.
 
-In Antigravity's 48-turn long-horizon benchmark ([`round-001`](../benchmarks/python-repl/results/round-001/README.md)), both standard tools and Python REPL scored `48/48`, while `agy-python-repl` cut tool calls from `273` to `139` (`-49%`), model steps from `236` to `182` (`-23%`), cached input tokens from `18.0M` to `10.0M` (`-44%`), and tool errors from `8` to `1` (`-88%`).
+In Antigravity's 48-turn long-horizon benchmark (latest [`round-003`](../benchmarks/python-repl/results/round-003/README.md), vs [`round-001`](../benchmarks/python-repl/results/round-001/README.md)), both standard tools and Python REPL scored `48/48`. Across iterations (`714e9ff → df9407e`), `agy-python-repl` cut top-level tool calls from `273` to `136` (`-50%`), cache-read tokens from `18.0M` to `9.40M` (`-48%`), output tokens from `173.3k` to `129.9k` (`-25%`), and tool errors from `8` to **`0` (`-100%`)**, while cutting total wall time by **`-20.7%`** vs the initial baseline (`1,651s → 1,309s`).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../docs/assets/repl-evolution-dark.en.svg">
+  <img alt="AGY Python REPL evolution across commits" src="../docs/assets/repl-evolution-light.en.svg">
+</picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../docs/assets/python-loop-dark.en.svg">

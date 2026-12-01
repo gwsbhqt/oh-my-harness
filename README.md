@@ -38,6 +38,13 @@ sorted(errors, key=lambda r: r["latency_ms"], reverse=True)[:3]
 
 ## 实测数据
 
+### Python REPL 随 Commit 演进（开销与效率）
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/repl-evolution-dark.svg">
+  <img src="docs/assets/repl-evolution-light.svg" alt="Python REPL 随 commit 演进趋势：顶层工具调用、缓存读取 Token、输出 Token 与累计耗时均随迭代持续下降">
+</picture>
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmark-impact-dark.svg">
   <img src="docs/assets/benchmark-impact-light.svg" alt="四面板实测对比：DSH 48 轮交付率与输出 token、Antigravity 48 轮工具调用与缓存读、万行日志数据局部性、万条消息有界压缩">
@@ -46,7 +53,7 @@ sorted(errors, key=lambda r: r["latency_ms"], reverse=True)[:3]
 | 评测维度 | 对照基线 | 启用后 | 变化 | 详情 |
 | --- | --- | --- | --- | --- |
 | DSH 48 轮完整交付（[round-002](benchmarks/python-repl/results/round-002/README.md)） | 42/48（对账 11/16 · 升级 15/16） | **48/48**（三项全部 16/16） | **+6 轮**，首答完整交付 1 → 29 | 输出 token **158K → 109K (-31%)**，输入 **-14%** |
-| Antigravity 48 轮（[round-001](benchmarks/python-repl/results/round-001/README.md)） | 48/48（273 次工具调用 · 8 次报错） | **48/48**（139 次调用 · 1 次报错） | 调用 **-49%**，模型步 **-23%**，报错 **-88%** | 缓存读取 **18.0M → 10.0M (-44%)** |
+| Antigravity 48 轮（[round-003](benchmarks/python-repl/results/round-003/README.md)） | 48/48（273 次工具调用 · 8 次报错） | **48/48**（136 次调用 · **0 次报错**） | 调用 **-50%**，报错 **-100%**，耗时较首版 **-21%** | 缓存读取 **18.0M → 9.4M (-48%)**，输出 **-25%** |
 | 10,000 行日志局部性（[results.json](benchmarks/results.json)） | 原始返回 494,025 est. tokens | Python 聚合后 87 est. tokens | **-99.98%** | 同口径离线固定字符估算 |
 | 10,000 条消息压缩（[results.json](benchmarks/results.json)） | 无界原话随历史涨至 3.62M 字符 | `dsh-compaction-bound` 稳在 **~10.6K 字符** | 附录体积封顶（~2,650 est. tokens） | 保留最近原话与全量用户索引 |
 

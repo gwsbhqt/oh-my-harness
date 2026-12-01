@@ -50,12 +50,19 @@ python3 -m unittest discover -s .
 
 每个会话档案均保存原始宿主事件、题面、首答与终答、工具调用回执、逐请求用量与当轮判分证据；个人路径与账号短名在公开副本中以占位符替换，并通过成员 SHA-256 维持完整溯源。
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/assets/repl-evolution-dark.svg">
+  <img alt="Python REPL 随 commit 演进趋势图" src="../../docs/assets/repl-evolution-light.svg">
+</picture>
+
 ```sh
 python3 records.py verify results/round-001/records.json
 python3 records.py verify results/round-002/records.json
+python3 records.py verify results/round-003/records.json
 python3 dashboard.py results --output results/dashboard.html
+python3 render_evolution.py
 uv run --script render.py --trends results results/trends.png
-uv run --script render.py results/round-002/records.json results/round-002/scores.png
+uv run --script render.py results/round-003/records.json results/round-003/scores.png
 ```
 
 - **计量单位与统计纪律**：一轮测评的独立样本单位是“一项完整 16 轮工作流”，而非 16 个相互依赖的单个回合。单种子批次报告原始实测点与差值；判断后续代码改动是否带来稳定改善，应在固定题包与模型条件下预设关注阈值（如耗时 ±10% 或通过率 ±5 个百分点），再做多种子配对检验。

@@ -6,7 +6,12 @@
 
 > 为 Antigravity 提供持久运行的 Prime Python 内核与侧边栏面板：变量和函数跨轮保留，终端检验与多文件搜索留在本地 Python 里算完，只把精简结论送回对话。
 
-在 Antigravity 48 轮长程对照测试（[`round-001`](../benchmarks/python-repl/results/round-001/README.md)）中，标准工具与 Python REPL 均拿到 `48/48` 全通过，启用 `agy-python-repl` 后顶层工具调用从 `273` 降到 `139`（`-49%`），模型步数从 `236` 降到 `182`（`-23%`），缓存输入从 `18.0M` 降到 `10.0M`（`-44%`），工具错误从 `8` 降到 `1`（`-88%`）。
+在 Antigravity 48 轮长程对照测试（最新 [`round-003`](../benchmarks/python-repl/results/round-003/README.md)，对照 [`round-001`](../benchmarks/python-repl/results/round-001/README.md)）中，标准工具与 Python REPL 均拿到 `48/48` 全通过；经过持续迭代（`714e9ff → df9407e`），启用 `agy-python-repl` 后顶层工具调用从 `273` 降到 `136`（`-50%`），缓存读取从 `18.0M` 降到 `9.40M`（`-48%`），输出 Token 从 `173.3k` 降到 `129.9k`（`-25%`），工具错误从 `8` 降至 **`0`（`-100%`）**，累计耗时较首版降低 **`-20.7%`**（`1,651s → 1,309s`）。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../docs/assets/repl-evolution-dark.svg">
+  <img alt="AGY Python REPL 随 commit 演进趋势图" src="../docs/assets/repl-evolution-light.svg">
+</picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../docs/assets/python-loop-dark.svg">
