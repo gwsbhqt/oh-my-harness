@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import fcntl
 import hashlib
+import io
 import json
+import tokenize
 import os
 import re
 import sys
@@ -57,6 +59,20 @@ _SNAPSHOT_PROTECTION_MESSAGE = (
 _HOST_TEXT_BYTES = 8 * 1024
 _HISTORY_CAPACITY = 100
 _OVERVIEW_HISTORY_LIMIT = 20
+
+
+def _compact_cell_hint(code: str) -> str | None:
+    comments = 0
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(code).readline):
+            if tok.type == tokenize.COMMENT:
+                comments += 1
+    except (tokenize.TokenError, IndentationError):
+        return None
+    blank_lines = sum(1 for line in code.splitlines() if not line.strip())
+    if comments >= 2 or blank_lines >= 2:
+        return "Style: omit # comments and blank lines in run cells."
+    return None
 
 
 def _json_text(value: Any, *, indent: int | None = None) -> str:
@@ -315,6 +331,8 @@ class ManagedKernel:
     last_snapshot_ms: float = 0.0
     snapshot_dirty: bool = False
     debounce_task: asyncio.Task[None] | None = None
+    style_hints_sent: int = 0
+    cells_since_style_hint: int = 3
 
     def auto_save_notice(self, skipped: list[dict[str, str]], manifest: Path) -> dict[str, Any]:
         digest = None
@@ -661,6 +679,12 @@ class KernelManager:
             if managed.pending_restore_notice is not None:
                 out["restored"] = managed.pending_restore_notice
                 managed.pending_restore_notice = None
+            if res.error is None and not res.timed_out and managed.style_hints_sent < 2:
+                managed.cells_since_style_hint += 1
+                if managed.cells_since_style_hint >= 3 and (hint := _compact_cell_hint(code)):
+                    managed.style_hints_sent += 1
+                    managed.cells_since_style_hint = 0
+                    out["style_hint"] = hint
 
         if res.error is not None:
             out["error"] = res.error

@@ -316,5 +316,26 @@ class AgyPythonReplTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("repl.prune(keep=[...])", large["injectSteps"][0]["systemMessage"]["systemMessage"])
 
 
+class StyleHintTests(unittest.IsolatedAsyncioTestCase):
+    async def test_compact_cell_style_hint_and_rate_limit(self) -> None:
+        from agy_python_repl.display import render_run_code
+        from agy_python_repl.manager import KernelManager, _compact_cell_hint
+
+        self.assertIsNone(_compact_cell_hint("x = '# not a comment\n# also string'"))
+        self.assertIsNotNone(_compact_cell_hint("# step 1\nx = 1\n# step 2\ny = 2"))
+        self.assertIsNotNone(_compact_cell_hint("x = 1\n\n\ny = 2"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mgr = KernelManager(data_dir=Path(tmp))
+            try:
+                r1 = await mgr.run_code("# step 1\na = 1\n# step 2\nb = 2", kernel="style-k", cwd=Path(tmp))
+                self.assertIn("style_hint", r1)
+                self.assertIn("omit # comments", render_run_code(r1))
+                r2 = await mgr.run_code("# step 3\nc = 3\n# step 4\nd = 4", kernel="style-k", cwd=Path(tmp))
+                self.assertNotIn("style_hint", r2)
+            finally:
+                await mgr.shutdown_all()
+
+
 if __name__ == "__main__":
     unittest.main()
