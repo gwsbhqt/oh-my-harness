@@ -22,6 +22,10 @@ MILESTONES = {
         "zh": "短工具名·合cell·内核态",
         "en": "Batch cells · in-kernel state",
     },
+    "f3dba25": {
+        "zh": "15s防抖·快照瘦身",
+        "en": "15s debounce · lean snapshots",
+    },
 }
 
 THEMES = {
@@ -339,16 +343,16 @@ def render_svg(evo: dict, theme_name: str, lang: str) -> str:
             by = map_y(base[key])
             out.append(f'<line x1="{px0}" y1="{by:.1f}" x2="{px1}" y2="{by:.1f}" stroke="{c["baseline"]}" stroke-width="1.5" stroke-dasharray="5,4"/>')
             blbl = f"{'标准' if zh else 'Std'} {fmt_val(key, base[key])}"
-            blbl_y = by - 18 if key != "elapsed_s" else by + 4
-            out.append(f'<rect x="{px1 - 94}" y="{blbl_y:.1f}" width="94" height="16" rx="4" fill="{c["baseline_bg"]}" stroke="{c["baseline_border"]}" stroke-width="0.8"/>')
-            out.append(f'<text x="{px1 - 47}" y="{blbl_y + 8:.1f}" fill="{c["baseline"]}" font-family="{FONT_MONO}" font-size="9.5" font-weight="700" text-anchor="middle" dominant-baseline="central">{esc(blbl)}</text>')
+            blbl_y = by - 20 if key != "elapsed_s" else by + 5
+            out.append(f'<rect x="{px0 + 4}" y="{blbl_y:.1f}" width="94" height="16" rx="4" fill="{c["baseline_bg"]}" stroke="{c["baseline_border"]}" stroke-width="0.8"/>')
+            out.append(f'<text x="{px0 + 51}" y="{blbl_y + 8:.1f}" fill="{c["baseline"]}" font-family="{FONT_MONO}" font-size="9.5" font-weight="700" text-anchor="middle" dominant-baseline="central">{esc(blbl)}</text>')
 
         # X positions for commit points
         n = len(pts)
         if n == 1:
             xs = [px0 + pw * 0.5]
         else:
-            pad_x = pw * 0.18
+            pad_x = pw * 0.14
             xs = [px0 + pad_x + i * (pw - 2 * pad_x) / (n - 1) for i in range(n)]
         ys = [map_y(p["metrics"][key]) for p in pts]
 
@@ -368,7 +372,7 @@ def render_svg(evo: dict, theme_name: str, lang: str) -> str:
 
             # X-axis commit & round label
             out.append(f'<text x="{x:.1f}" y="{py1 + 16:.1f}" fill="{c["title"]}" font-family="{FONT_MONO}" font-size="11" font-weight="700" text-anchor="middle">{esc(pt["commit"])}</text>')
-            sub_x = f"{pt['round']} · {pt['metrics']['passed']}/{pt['metrics']['total']} · {pt['metrics']['tool_errors']} err"
+            sub_x = f"{pt['round']} · {pt['metrics']['passed']}/{pt['metrics']['total']}"
             out.append(f'<text x="{x:.1f}" y="{py1 + 31:.1f}" fill="{c["muted"]}" font-family="{FONT_MONO}" font-size="9.5" text-anchor="middle">{esc(sub_x)}</text>')
 
     # Footer milestone strip
