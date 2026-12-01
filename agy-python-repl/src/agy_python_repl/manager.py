@@ -53,8 +53,9 @@ _SNAPSHOT_PROTECTION_MESSAGE = (
 )
 
 
-# AGY adds a hook/timestamp prefix and clips tool text around 10 KiB.
+# Keep inline tool replies compact so large file dumps stay local instead of inflating chat cache.
 _HOST_TEXT_BYTES = 8 * 1024
+_SNAPSHOT_BLOAT_HINT_BYTES = 25 * 1024 * 1024
 _HISTORY_CAPACITY = 100
 _OVERVIEW_HISTORY_LIMIT = 20
 
@@ -315,6 +316,7 @@ class ManagedKernel:
     last_snapshot_ms: float = 0.0
     snapshot_dirty: bool = False
     debounce_task: asyncio.Task[None] | None = None
+    cells_since_bloat_hint: int = 4
 
     def auto_save_notice(self, skipped: list[dict[str, str]], manifest: Path) -> dict[str, Any]:
         digest = None
@@ -383,7 +385,7 @@ class KernelManager:
         auto_snapshot: bool = True,
         heavy_snapshot_bytes: int = 2 * 1024 * 1024,
         heavy_snapshot_ms: float = 50.0,
-        auto_snapshot_debounce_s: float = 5.0,
+        auto_snapshot_debounce_s: float = 15.0,
         idle_timeout_s: float | None = 1800.0,
         snapshot_ttl_days: float = 14.0,
         max_snapshot_disk_bytes: int = 512 * 1024 * 1024,
@@ -658,6 +660,14 @@ class KernelManager:
                 else:
                     managed.snapshot_dirty = True
                     self._schedule_debounce(key, managed)
+                if managed.last_snapshot_bytes >= _SNAPSHOT_BLOAT_HINT_BYTES:
+                    managed.cells_since_bloat_hint += 1
+                    if managed.cells_since_bloat_hint >= 4:
+                        managed.cells_since_bloat_hint = 0
+                        mb = managed.last_snapshot_bytes / (1024 * 1024)
+                        out["snapshot_bloat_hint"] = (
+                            f"Snapshot is {mb:.0f} MB; keep large scratch data local inside functions or call repl.prune(keep=[...])."
+                        )
             if managed.pending_restore_notice is not None:
                 out["restored"] = managed.pending_restore_notice
                 managed.pending_restore_notice = None
