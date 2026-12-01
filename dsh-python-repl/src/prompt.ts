@@ -96,7 +96,7 @@ export const CELL_INSTRUCTIONS = `## Writing code for run_code
 
 - \`glob\` with a slash matches from workspace root; without a slash (\`*.ts\`) it matches at any depth.
 - Multi-edit one file via \`await edit(p, edits=[{"old_string": a, "new_string": b}, ...])\`, returning \`{"applied": n, "results": [...]}\`. File policy counts only \`read\` (not \`grep\`/\`bash\`/\`open()\`); re-read right before editing if the file changed.
-- Repeated multi-item logic belongs in a helper function returning data rather than printed text.
+- Rule of Two: the second time you repeat a print/slice/check/parse snippet, extract a named kernel helper returning data (use \`await read(path, offset, limit)\` for numbered slices) and reuse it.
 
 ### Background work
 
