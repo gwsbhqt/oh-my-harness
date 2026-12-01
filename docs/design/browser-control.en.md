@@ -1,34 +1,51 @@
 [中文](browser-control.md) | English
 
-# Two tabs have the same URL. Which one gets the click?
+# Two Tabs Share a URL. Which One Gets the Click?
 
-Use the ID returned when the tab opens to tell which page received a click. In the archived browser-use experiment, the same fictional notebook checklist was opened twice in a separate Chrome instance. Only the first tab received a click. Both had the same title and URL, but the first counter read 1/3 and the second 0/3. The capture below comes from that archived version. [Original steps and capture](../browser-use.en.md#two-tabs)
+Open the same local checklist twice in Chrome: identical titles, identical URLs. Check one item in the first tab, then read both counters back. The first tab reads `1/3`; the second still reads `0/3`.
 
-![Two tabs showing the same local checklist. The first has one item checked and reads 1/3. The second reads 0/3.](../assets/two-tabs.png)
+![Two tabs showing the same local checklist: the first reads 1/3 and the second reads 0/3](../assets/two-tabs.png)
 
-## Why page control and debugging have separate APIs
+If an automation tool targets tabs by active focus, title, or URL prefix, a user switching tabs—or two workers inspecting the same site—sends clicks to the wrong page. Worse, if a click to “Add item” lands right before the reply drops, clicking again creates a duplicate row. [Original steps and capture](../../skills/browser-use/README.en.md#two-tabs)
 
-An existing agent already knows which page to read or which control to click. With browser-use it can write the same page call for either browser, such as `page_snapshot(tabId=...)`. Cra runs it through its official MCP. For Chrome the adapter translates the same arguments into Google’s Chrome DevTools MCP operations. To inspect network requests on either browser, call `debug_network(tabId=...)`. Both use Google’s tools and require a debugging endpoint for the selected browser. [Python and CLI examples](../browser-use.en.md)
+## Bind Actions to `tabId` and Separate Page Control from Debugging
 
-Each browser also has its own features. Cra owns its sidebar, spaces, and pinned tabs. Use `capabilities` to check support before relying on a browser-specific action. Chrome connects to the running instance named by the caller’s debugging endpoint and uses that profile’s login state.
+[`browser-use`](../../skills/browser-use/README.en.md) enforces two rules:
 
-## Keep each tab ID on its connection
+1. **Keep the `tabId` on one connection**: In Python, open tabs on a single `Browser` instance (or hold a stdio connection via the `mcp` subcommand), save each returned `tabId`, pass it to every snapshot, click, or network read, and close only the tabs your task created.
+2. **Separate page control from DevTools inspection**: `page_snapshot(tabId=...)` routes through Cra's native MCP on Cra and translates to Google Chrome DevTools MCP on Chrome. Network and console debugging (`debug_network(tabId=...)`) routes through Chrome DevTools MCP on both (requiring an active debugging endpoint on the selected browser).
 
-In Python, keep one `Browser` object, open the tab, save the returned `tabId`, and pass it to the page and debugging calls that follow. An MCP client can keep a connection open with the `mcp` subcommand. If you open the same URL twice, keep both IDs and close only the tabs your task created.
+```python
+async with skills.browser_use.chrome as browser:
+    tab = await browser.tab_open("https://example.com/checklist")
+    tab_id = tab["tabId"]
+    # Even if another tab shares this URL, every call targets tab_id
+    snap = await browser.page_snapshot(tabId=tab_id)
+    requests = await browser.debug_network(tabId=tab_id)
+```
 
-Suppose an agent clicks “Add checklist item.” The site might add the row just before the reply is lost. Clicking again could add a second row. Read the list in the original tab first. If that tab cannot be identified, resolve its identity before taking another action. The [archived design](https://github.com/gwsbhqt/oh-my-harness/blob/archive/browser-use-before-mcp/docs/design/browser-control.en.md) describes the previous background service, SSH routing, and page recovery logic.
+Browser-specific features stay explicit rather than flattened: Cra owns its sidebar, spaces, and pinned tabs, so callers check `capabilities` before invoking browser-specific actions.
 
-## Choosing a tool
+## Read First After a Lost Reply
 
-**For a task you want a model to plan and carry out, consider the open-source Browser Use agent.** The separate `browser-use/browser-use` project’s 1.0 `Agent` writes Python in a persistent interpreter, uses `browser-harness` helpers or calls the Chrome DevTools Protocol (CDP) directly, and reads the result before choosing another step. The same team also offers the underlying Browser Harness to existing coding agents. For direct control of a signed-in Chrome, upstream recommends the Browser Use CLI. It can attach to Chrome with remote debugging enabled or connect to an explicit CDP endpoint. Browser Use Cloud covers a different need. It can host the browser while your own Playwright or other CDP client drives it.
+Suppose a click on “Add checklist item” succeeds on the server just before the tool response times out. Never re-click blindly. Read `page_snapshot(tabId=...)` on the original tab first to verify whether the row already appeared; if that tab ID can no longer be confirmed, stop and re-resolve target identity. (The legacy daemon, SSH router, and page-recovery design is preserved under tag [`archive/browser-use-before-mcp`](https://github.com/gwsbhqt/oh-my-harness/blob/archive/browser-use-before-mcp/docs/design/browser-control.en.md).)
 
-**For a known sequence, a CLI or a testing library may already fit.** Vercel’s `agent-browser` accepts exact tab target IDs and can reuse its daemon across shell commands. For regression tests on each code change, Playwright provides role and label locators, waits for elements to become actionable, and can load saved authentication state into a fresh test context. It can also attach to an existing Chromium-based browser over CDP. Its documentation notes that some advanced operations work better over Playwright’s own protocol.
+## Choosing the Right Browser Tool
 
-**Use this repository’s tool when one script needs to drive both Cra and Chrome.** The browsers share page and debugging APIs. Keep the tab ID returned on the chosen connection to match an action with the page that received it. Tabs in the same profile share login state, so signing out can affect someone using another tab.
+| Tool | Best Fit | Key Strength |
+| --- | --- | --- |
+| **This repo's `browser-use`** | One script driving **both Cra and Chrome** | Shared page + DevTools debugging API against live local profiles |
+| **`browser-use/browser-use`** | Autonomous model-planned web tasks | Built-in 1.0 `Agent`, direct CDP, and hosted Cloud browsers |
+| **Vercel `agent-browser`** | Scripted shell sequences | Exact target IDs with a reusable background daemon |
+| **Playwright** | Deterministic CI regression tests | Role/label locators, actionability waits, and isolated auth state |
 
-## Source and upstream documentation
+## Tradeoffs & Boundaries
 
-- Follow the browser selection and dispatch for page and debugging calls. [Python entry point](../../skills/browser-use/src/browser_use/browser.py) · [Page and debugging examples](../browser-use.en.md) · [Task isolation beyond the browser](task-isolation.en.md)
-- Check the operations available in each upstream interface. [Official Cra MCP](https://github.com/VictorKildahl/cra/blob/v0.1.53/docs/mcp.md) · [Chrome DevTools MCP](https://github.com/ChromeDevTools/chrome-devtools-mcp)
-- Browser Use documents the agent, browser choices, CLI and programmable cloud browsers separately. [Agent](https://docs.browser-use.com/open-source/agent) · [Underlying Browser Harness](https://github.com/browser-use/browser-harness) · [Browsers and existing logins](https://docs.browser-use.com/open-source/browsers) · [Browser Use CLI](https://docs.browser-use.com/open-source/browser-use-cli) · [Direct cloud browser connections](https://docs.browser-use.com/cloud/browser/playwright-puppeteer-selenium)
-- Other options for scripts and tests. [Vercel agent-browser release README](https://github.com/vercel-labs/agent-browser/blob/v0.39.0/README.md) · [Playwright locators](https://playwright.dev/python/docs/locators) · [Reusing authentication state](https://playwright.dev/python/docs/auth) · [Connecting over CDP](https://playwright.dev/python/docs/api/class-browsertype#browser-type-connect-over-cdp)
+- **Shared profile means shared login state**: `tabId` isolates page actions, not cookies or local storage. Signing out in one tab signs out every other tab using that browser profile; true account isolation requires launching a separate browser instance with its own profile directory.
+- **Debugging requires an explicit endpoint**: Network and console inspection only work when the chosen browser instance exposes a debugging endpoint.
+
+## Sources & Upstream References
+
+- Implementation & isolation: [browser-use README](../../skills/browser-use/README.en.md) · [`browser.py`](../../skills/browser-use/src/browser_use/browser.py) · [task isolation boundaries](task-isolation.en.md)
+- Upstream MCPs: [Official Cra MCP](https://github.com/VictorKildahl/cra/blob/v0.1.53/docs/mcp.md) · [Chrome DevTools MCP](https://github.com/ChromeDevTools/chrome-devtools-mcp)
+- Ecosystem alternatives: [Browser Use Agent](https://docs.browser-use.com/open-source/agent) · [Browser Harness](https://github.com/browser-use/browser-harness) · [Browser Use CLI](https://docs.browser-use.com/open-source/browser-use-cli) · [Browser Use Cloud](https://docs.browser-use.com/cloud/browser/playwright-puppeteer-selenium) · [Vercel agent-browser](https://github.com/vercel-labs/agent-browser/blob/v0.39.0/README.md) · [Playwright Locators](https://playwright.dev/python/docs/locators) · [Playwright Auth](https://playwright.dev/python/docs/auth)

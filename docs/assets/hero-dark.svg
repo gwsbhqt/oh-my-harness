@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="560" viewBox="0 0 1200 560" role="img" aria-label="oh-my-harness overview">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 2 L 8 5 L 1 8 z" fill="#6E7681"/>
+    </marker>
+    <marker id="arr-em" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 2 L 8 5 L 1 8 z" fill="#10B981"/>
+    </marker>
+    <marker id="arr-in" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 2 L 8 5 L 1 8 z" fill="#6366F1"/>
+    </marker>
+    <marker id="arr-am" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 2 L 8 5 L 1 8 z" fill="#F59E0B"/>
+    </marker>
+  </defs>
+<rect x="0" y="0" width="1200" height="560" rx="16" fill="#0D1117"/>
+<text x="40" y="44" fill="#34D399" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11" font-weight="700" letter-spacing="1.8">AGENT HARNESS EXTENSIONS · DUAL-HOST ARCHITECTURE</text>
+<text x="40" y="82" fill="#F0F6FC" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="32" font-weight="800">oh-my-harness</text>
+<text x="40" y="108" fill="#B1BAC4" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="14">为 DeepSeek Harness 与 Antigravity 补齐持久 Python 内核、多会话协作、有界上下文与设备操控</text>
+<rect x="40" y="132" width="546" height="114" rx="12" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+<rect x="40" y="146" width="4" height="86" rx="2" fill="#34D399"/>
+<text x="60" y="160" fill="#34D399" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10.5" font-weight="700" letter-spacing="0.8">HOST 01 · CORDIS PLUGIN BUNDLES</text>
+<text x="60" y="186" fill="#F0F6FC" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="19" font-weight="700">DeepSeek Harness (DSH)</text>
+<text x="60" y="208" fill="#B1BAC4" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="12.5">宿主维护会话、模型循环、工具审批与持久化目标</text>
+<rect x="60" y="218" width="160.79999999999998" height="20" rx="10" fill="#0D261E" stroke="#065F46" stroke-width="1"/>
+<text x="140.39999999999998" y="228.5" fill="#34D399" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="600" text-anchor="middle" dominant-baseline="central">run_code (ptcRuntime)</text>
+<rect x="228.79999999999998" y="218" width="120.0" height="20" rx="10" fill="#0D261E" stroke="#065F46" stroke-width="1"/>
+<text x="288.79999999999995" y="228.5" fill="#34D399" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="600" text-anchor="middle" dominant-baseline="central">Cordis Services</text>
+<rect x="356.79999999999995" y="218" width="147.2" height="20" rx="10" fill="#0D261E" stroke="#065F46" stroke-width="1"/>
+<text x="430.4" y="228.5" fill="#34D399" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="600" text-anchor="middle" dominant-baseline="central">Goal &amp; Stream Hooks</text>
+<rect x="614" y="132" width="546" height="114" rx="12" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+<rect x="614" y="146" width="4" height="86" rx="2" fill="#818CF8"/>
+<text x="634" y="160" fill="#818CF8" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10.5" font-weight="700" letter-spacing="0.8">HOST 02 · MCP + SIDECAR + HOOKS</text>
+<text x="634" y="186" fill="#F0F6FC" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="19" font-weight="700">Antigravity (AGY)</text>
+<text x="634" y="208" fill="#B1BAC4" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="12.5">桌面与 CLI 宿主提供 MCP 通道、Sidecar 会话桥与前置 Hook</text>
+<rect x="634" y="218" width="120.0" height="20" rx="10" fill="#1B1E38" stroke="#3730A3" stroke-width="1"/>
+<text x="694.0" y="228.5" fill="#818CF8" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="600" text-anchor="middle" dominant-baseline="central">mcp_repl_py_run</text>
+<rect x="762.0" y="218" width="147.2" height="20" rx="10" fill="#1B1E38" stroke="#3730A3" stroke-width="1"/>
+<text x="835.6" y="228.5" fill="#818CF8" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="600" text-anchor="middle" dominant-baseline="central">bridge.sock Sidecar</text>
+<rect x="917.2" y="218" width="147.2" height="20" rx="10" fill="#1B1E38" stroke="#3730A3" stroke-width="1"/>
+<text x="990.8000000000001" y="228.5" fill="#818CF8" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="600" text-anchor="middle" dominant-baseline="central">Shell Redirect Hook</text>
+<line x1="313" y1="246" x2="313" y2="266" stroke="#6E7681" stroke-width="1.6"/>
+<line x1="887" y1="246" x2="887" y2="266" stroke="#6E7681" stroke-width="1.6"/>
+<line x1="172" y1="266" x2="1028" y2="266" stroke="#6E7681" stroke-width="1.6"/>
+<line x1="172.5" y1="266" x2="172.5" y2="283" stroke="#6E7681" stroke-width="1.6" marker-end="url(#arr)"/>
+<rect x="40" y="286" width="265" height="186" rx="12" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+<rect x="40" y="286" width="265" height="4" rx="2" fill="#34D399"/>
+<rect x="56" y="304" width="34" height="20" rx="10.0" fill="#0D261E" stroke="#065F46" stroke-width="1"/>
+<text x="73.0" y="315.0" fill="#34D399" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10.5" font-weight="600" text-anchor="middle" dominant-baseline="central">01</text>
+<text x="98" y="318" fill="#F0F6FC" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="15.5" font-weight="700">持久 Python 核心</text>
+<text x="56" y="344" fill="#34D399" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="600">dsh-python-repl · agy-python-repl</text>
+<text x="56" y="358" fill="#34D399" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="600">python-repl-core</text>
+<line x1="56" y1="370" x2="289" y2="370" stroke="#21262D" stroke-width="1"/>
+<circle cx="61" cy="380" r="2.5" fill="#34D399"/>
+<text x="71" y="384" fill="#B1BAC4" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="11.8">Prime 持久内核 + 顶层 await</text>
+<circle cx="61" cy="408" r="2.5" fill="#34D399"/>
+<text x="71" y="412" fill="#B1BAC4" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="11.8">大对象留内核，对话只收摘要</text>
+<circle cx="61" cy="436" r="2.5" fill="#34D399"/>
+<text x="71" y="440" fill="#B1BAC4" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="11.8">逐格工具租约 + 防抖快照恢复</text>
+<line x1="457.5" y1="266" x2="457.5" y2="283" stroke="#6E7681" stroke-width="1.6" marker-end="url(#arr)"/>
+<rect x="325" y="286" width="265" height="186" rx="12" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+<rect x="325" y="286" width="265" height="4" rx="2" fill="#818CF8"/>
+<rect x="341" y="304" width="34" height="20" rx="10.0" fill="#1B1E38" stroke="#3730A3" stroke-width="1"/>
+<text x="358.0" y="315.0" fill="#818CF8" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10.5" font-weight="600" text-anchor="middle" dominant-baseline="central">02</text>
+<text x="383" y="318" fill="#F0F6FC" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="15.5" font-weight="700">多会话与事件唤醒</text>
+<text x="341" y="346" fill="#818CF8" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="600">dsh-use · agy-use · dsh-monitor</text>
+<line x1="341" y1="362" x2="574" y2="362" stroke="#21262D" stroke-width="1"/>
+<circle cx="346" cy="372" r="2.5" fill="#818CF8"/>
+<text x="356" y="376" fill="#B1BAC4" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="11.8">派单留回执（sessionId / since）</text>
+<circle cx="346" cy="400" r="2.5" fill="#818CF8"/>
+<text x="356" y="404" fill="#B1BAC4" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="11.8">wait --settled 与 done-watch 验收</text>
+<circle cx="346" cy="428" r="2.5" fill="#818CF8"/>
+<text x="356" y="432" fill="#B1BAC4" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="11.8">事件流直接唤醒，零 LLM 轮询</text>
+<line x1="742.5" y1="266" x2="742.5" y2="283" stroke="#6E7681" stroke-width="1.6" marker-end="url(#arr)"/>
+<rect x="610" y="286" width="265" height="186" rx="12" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+<rect x="610" y="286" width="265" height="4" rx="2" fill="#FBBF24"/>
+<rect x="626" y="304" width="34" height="20" rx="10.0" fill="#271C0B" stroke="#92400E" stroke-width="1"/>
+<text x="643.0" y="315.0" fill="#FBBF24" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10.5" font-weight="600" text-anchor="middle" dominant-baseline="central">03</text>
+<text x="668" y="318" fill="#F0F6FC" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="15.5" font-weight="700">有界上下文与稳态</text>
+<text x="626" y="344" fill="#FBBF24" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="600">dsh-compaction-bound · dsh-guard</text>
+<text x="626" y="358" fill="#FBBF24" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="600">dsh-doctor</text>
+<line x1="626" y1="370" x2="859" y2="370" stroke="#21262D" stroke-width="1"/>
+<circle cx="631" cy="380" r="2.5" fill="#FBBF24"/>
+<text x="641" y="384" fill="#B1BAC4" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="11.8">压缩附录锁死 ~10.6K 字符上限</text>
+<circle cx="631" cy="408" r="2.5" fill="#FBBF24"/>
+<text x="641" y="412" fill="#B1BAC4" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="11.8">流式拦截复读、空回与超大参数</text>
+<circle cx="631" cy="436" r="2.5" fill="#FBBF24"/>
+<text x="641" y="440" fill="#B1BAC4" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="11.8">前缀缓存对齐、图片卫生与自检</text>
+<line x1="1027.5" y1="266" x2="1027.5" y2="283" stroke="#6E7681" stroke-width="1.6" marker-end="url(#arr)"/>
+<rect x="895" y="286" width="265" height="186" rx="12" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+<rect x="895" y="286" width="265" height="4" rx="2" fill="#38BDF8"/>
+<rect x="911" y="304" width="34" height="20" rx="10.0" fill="#0E2233" stroke="#075985" stroke-width="1"/>
+<text x="928.0" y="315.0" fill="#38BDF8" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10.5" font-weight="600" text-anchor="middle" dominant-baseline="central">04</text>
+<text x="953" y="318" fill="#F0F6FC" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="15.5" font-weight="700">设备与验证技能</text>
+<text x="911" y="344" fill="#38BDF8" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="600">browser-use · computer-use</text>
+<text x="911" y="358" fill="#38BDF8" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="600">remote-host · shot-sheet</text>
+<line x1="911" y1="370" x2="1144" y2="370" stroke="#21262D" stroke-width="1"/>
+<circle cx="916" cy="380" r="2.5" fill="#38BDF8"/>
+<text x="926" y="384" fill="#B1BAC4" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="11.8">Cra / Chrome 共用网页与 CDP 接口</text>
+<circle cx="916" cy="408" r="2.5" fill="#38BDF8"/>
+<text x="926" y="412" fill="#B1BAC4" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="11.8">macOS 窗口绑定、定向键鼠与读回</text>
+<circle cx="916" cy="436" r="2.5" fill="#38BDF8"/>
+<text x="926" y="440" fill="#B1BAC4" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="11.8">SSH 任务回执、传输校验与拼图</text>
+<rect x="40" y="492" width="1120" height="46" rx="10" fill="#12171E" stroke="#30363D" stroke-width="1"/>
+<text x="58.0" y="520" fill="#34D399" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5" font-weight="800">48/48</text>
+<text x="113.5" y="519" fill="#B1BAC4" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="11.5">DSH 48 轮交付（标准 42/48）</text>
+<line x1="320.0" y1="502" x2="320.0" y2="528" stroke="#21262D" stroke-width="1"/>
+<text x="338.0" y="520" fill="#34D399" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5" font-weight="800">-49%</text>
+<text x="384.0" y="519" fill="#B1BAC4" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="11.5">AGY 工具调用（273 → 139）</text>
+<line x1="600.0" y1="502" x2="600.0" y2="528" stroke="#21262D" stroke-width="1"/>
+<text x="618.0" y="520" fill="#34D399" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5" font-weight="800">-99.98%</text>
+<text x="692.5" y="519" fill="#B1BAC4" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="11.5">1 万行日志筛选 token 估算</text>
+<line x1="880.0" y1="502" x2="880.0" y2="528" stroke="#21262D" stroke-width="1"/>
+<text x="898.0" y="520" fill="#FBBF24" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5" font-weight="800">~10.6K</text>
+<text x="963.0" y="519" fill="#B1BAC4" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="11.5">1 万条消息压缩附录字符上限</text>
+</svg>

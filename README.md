@@ -2,72 +2,163 @@
 
 # oh-my-harness
 
-**让 Agent 连续做事的工具箱。**
-
-在 DeepSeek Harness 或 Antigravity 桌面应用里用 Python 保留中间结果，在多个会话间交接任务。浏览器、桌面操作和截图拼图也各有独立的命令行入口。
+为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 和 Antigravity 提供持久 Python 内核、跨会话编排、有界上下文治理与独立设备操作技能。
 
 [![CI](https://github.com/gwsbhqt/oh-my-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/gwsbhqt/oh-my-harness/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-[开始使用](docs/getting-started.md) · [全部部件](docs/components.md) · [架构与设计](docs/architecture.md) · [文档导航](docs/README.md)
+[2 分钟上手](#2-分钟上手) · [实测数据](#实测数据) · [部件总览](#部件总览) · [工程笔记](#工程笔记) · [文档导航](docs/README.md)
 
 <picture>
-  <source media="(max-width: 600px)" srcset="docs/assets/overview-mobile.svg">
-  <img src="docs/assets/overview.svg" alt="三个能力入口：保留数据、分派任务、操作电脑。结构示意，非运行截图。">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.svg">
+  <img src="docs/assets/hero-light.svg" alt="oh-my-harness 架构总览：DeepSeek Harness 与 Antigravity 共用持久 Python 内核、跨会话编排、上下文边界与设备操作技能">
 </picture>
 
-本项目独立维护，主要支持 macOS。两个宿主分别安装各自的插件。[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Antigravity 工作台](agy-python-repl/README.md)
+## 为什么需要它
 
-## Python REPL 每次迭代表现如何？
+长程 Agent 任务通常死在三个地方：
 
-用发布故障复盘、跨仓插件升级和账单对账共 48 轮工作，对照两种 DSH 工具模式。修复交卷格式冲突后，DSH 标准 **42/48**，Python REPL **48/48**。两种模式最终均有 48/48 份答卷符合 JSON 格式。标准模式补交 46 次，REPL 补交 19 次。后续 DSH 测评引用这次的标准组。AGY 沿用自己的首次基准。[DSH 完整重跑和逐轮原件](benchmarks/python-repl/results/round-002/README.md)
+1. **原始输出撑爆上下文。** 一次工具调用返回上万行日志或几兆 diff，模型不仅要为冗余输入付缓存账单，还被迫用注意力去做程序几毫秒就能算完的聚合。
+2. **单会话越跑越失焦。** 对话一长，压缩会丢掉用户早期的硬性约束，输出流偶发重复或假完成，单会话里一卡死就前功尽弃。
+3. **浏览器和桌面点击打偏目标。** 两个同标题标签页、两个都叫“草稿”的窗口，靠截图坐标去点往往落在用户正在操作的那一个上。
 
-首轮正式成绩按完整交付判分。DSH 标准 2/48、REPL 0/48。AGY 标准与锁定版本 REPL 均为 48/48。DSH 的 94 份失分答卷都在规定的答案外附了说明。单独复判答案后，80 份内容通过，5 份仍有错误，8 份缺少当轮文件，1 份无法解析。当前为单种子观测。
+把大块状态留在内核里，把对话留给结论与样本：
 
-[![DSH 和 AGY 的实测交付成绩、耗时与各自的标准基准](benchmarks/python-repl/results/trends.png)](benchmarks/python-repl/results/README.md)
+```python
+# Turn 1 — 一万条日志留在内核变量里，对话只收回 87 个估算 token
+rows = [json.loads(line) for line in Path("app.log").read_text().splitlines()]
+errors = [r for r in rows if r["status"] >= 500]
+len(errors), {s: sum(1 for r in errors if r["service"] == s) for s in {"catalog", "checkout", "search"}}
+```
 
-[下载离线交互看板](benchmarks/python-repl/results/dashboard.html?raw=1) · [四种模式的指标与失分原因](benchmarks/python-repl/results/README.md) · [首轮逐题成绩图](benchmarks/python-repl/results/round-001/scores.png)
+```python
+# Turn 2 — 追问直接复用内存里的 errors，不用重读文件
+sorted(errors, key=lambda r: r["latency_ms"], reverse=True)[:3]
+```
 
-[测评记录与原始会话](benchmarks/python-repl/results/README.md) · [迭代记录](benchmarks/python-repl/iterations/README.md) · [题本和评分程序](benchmarks/python-repl/README.md)
+## 实测数据
 
-<a id="由哪几块组成"></a>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmark-impact-dark.svg">
+  <img src="docs/assets/benchmark-impact-light.svg" alt="四面板实测对比：DSH 48 轮交付率与输出 token、Antigravity 48 轮工具调用与缓存读、万行日志数据局部性、万条消息有界压缩">
+</picture>
 
-## 从哪开始
+| 评测维度 | 对照基线 | 启用后 | 变化 | 详情 |
+| --- | --- | --- | --- | --- |
+| DSH 48 轮完整交付（[round-002](benchmarks/python-repl/results/round-002/README.md)） | 42/48（对账 11/16 · 升级 15/16） | **48/48**（三项全部 16/16） | **+6 轮**，首答完整交付 1 → 29 | 输出 token **158K → 109K (-31%)**，输入 **-14%** |
+| Antigravity 48 轮（[round-001](benchmarks/python-repl/results/round-001/README.md)） | 48/48（273 次工具调用 · 8 次报错） | **48/48**（139 次调用 · 1 次报错） | 调用 **-49%**，模型步 **-23%**，报错 **-88%** | 缓存读取 **18.0M → 10.0M (-44%)** |
+| 10,000 行日志局部性（[results.json](benchmarks/results.json)） | 原始返回 494,025 est. tokens | Python 聚合后 87 est. tokens | **-99.98%** | 同口径离线固定字符估算 |
+| 10,000 条消息压缩（[results.json](benchmarks/results.json)） | 无界原话随历史涨至 3.62M 字符 | `dsh-compaction-bound` 稳在 **~10.6K 字符** | 附录体积封顶（~2,650 est. tokens） | 保留最近原话与全量用户索引 |
 
-| 你想做什么 | 先看这里 | 能看到的变化 |
+完整逐轮实录、离线交互看板与可复现脚本见 [benchmarks/](benchmarks/README.md) 与 [长程评测档案](benchmarks/python-repl/results/README.md)。
+
+## 2 分钟上手
+
+按你要用的宿主或工具选一条路径直接开始。
+
+### 路径 A：独立命令行技能（任意 Agent 或终端）
+
+只需要 [uv](https://docs.astral.sh/uv/)（`browser-use` / `computer-use` 需 Python 3.12+，`remote-host` / `shot-sheet` 需 Python 3.10+）：
+
+```sh
+uv tool install ./skills/shot-sheet
+uv tool install ./skills/browser-use
+uv tool install ./skills/computer-use   # 仅 macOS，依赖 Xcode CLT
+uv tool install ./skills/remote-host
+
+shot-sheet --help
+browser-use --browser chrome tools
+computer-use --local capabilities --json
+remote-host hosts
+```
+
+### 路径 B：Antigravity 桌面端（`agy-python-repl`）
+
+从源码打包自包含插件并完成严格校验与安装：
+
+```sh
+bundle_dir="$(mktemp -d)" &&
+sh agy-python-repl/scripts/bundle.sh "$bundle_dir" &&
+agy plugin validate "$bundle_dir" --strict &&
+agy plugin install "$bundle_dir"
+```
+
+在 Antigravity 新开一条对话，第一格执行 `samples = [3, 5, 8]; len(samples)`，第二格直接执行 `sum(samples)`，两格分别返回 `3` 和 `16` 即说明持久内核就绪。详见 [agy-python-repl 说明](agy-python-repl/README.md)。
+
+### 路径 C：DeepSeek Harness 插件（`dsh-*`）
+
+需要 macOS、Node.js `^22.19.0 || >=24.0.0`、pnpm 与 uv。先在仓库根目录构建并自检要用的插件：
+
+```sh
+pnpm --dir dsh-python-repl install --frozen-lockfile
+pnpm --dir dsh-python-repl run check
+```
+
+将插件以 `link:` 依赖和 `bundles` 条目合并进你的 DSH profile `package.json`，再用 `dsh plugin --profile <name> install` 安装依赖并重启 DSH。完整 profile 片段与 `dsh-use` / `dsh-monitor` / 上下文治理插件组合方式见[上手指南](docs/getting-started.md)。
+
+## 部件总览
+
+仓库按四层能力组织，各插件和技能均可独立选用：
+
+### 1. 持久 Python 执行层
+
+| 部件 | 定位 | 入口 |
 | --- | --- | --- |
-| 在当前宿主分析文件或日志 | [DSH 持久 Python](dsh-python-repl/README.md) · [Antigravity 工作台](agy-python-repl/README.md#install) | 第一轮读文件，第二轮用同一个变量继续算。 |
-| 在命令行整理截图 | [截图拼图](skills/shot-sheet/README.md) | 将自己的图片拼成一张审查图，可独立于两个宿主使用。 |
-| 让多个会话分工做长任务 | [会话控制](dsh-use/README.md) | 派发有回执，完成后通知主控，主控再验收。 |
-| 让 Agent 动手操作电脑 | [浏览器](skills/browser-use/README.md) · [桌面](skills/computer-use/README.md) · [SSH](skills/remote-host/README.md) | Cra 和 Chrome 共用网页操作和调试接口。桌面操作选定窗口，SSH 操作选定主机。 |
+| **python-repl-core** | 共享 Prime 内核客户端、有界输出预览、快照恢复与技能加载器 | [说明](python-repl-core/README.md) |
+| **dsh-python-repl** | 为 DeepSeek Harness 替换内置 TS 执行器，支持跨轮变量、快照恢复与 `tools` 授权桥 | [说明](dsh-python-repl/README.md) |
+| **agy-python-repl** | Antigravity MCP 工作台：含侧栏 Kernel Inspector、`PreToolUse` 命令重定向与 `agy-use` | [说明](agy-python-repl/README.md) |
 
-上下文整理、事件监听、输出防护和界面扩展，按问题查[完整部件目录](docs/components.md)。各部件独立选择，安装步骤留在各自说明中。
+### 2. 多会话协作与事件循环
 
-## 看一个实际例子
+| 部件 | 定位 | 入口 |
+| --- | --- | --- |
+| **dsh-use** | 本机 socket、CLI、Python 与 MCP 入口，派单留回执、等任务真正落定后唤醒（含 `dsh-supervise`） | [说明](dsh-use/README.md) |
+| **dsh-monitor** | 事件源驱动的实时唤醒，盯构建与日志变化而不靠模型轮询 | [说明](dsh-monitor/README.md) |
+| **dsh-session-link** | 跨会话只传轻量索引，按需拉取单轮详情与搜索结果 | [说明](dsh-session-link/README.md) |
 
-同一份虚构日志：左边展示完整文本，右边在持久 Python 里统计，只返回结论，下一步继续复用变量。
+### 3. 上下文治理与运行稳定性
 
-![真实终端输出与 DSH 会话节选：同一份虚构日志的两种返回方式](docs/assets/python-data-locality.gif)
+| 部件 | 定位 | 入口 |
+| --- | --- | --- |
+| **dsh-compaction-bound** | 有界压缩：保留固定最近原话尾部与限长用户指令索引 | [说明](dsh-compaction-bound/README.md) |
+| **dsh-guard** | 拦截复读、空白、超长参数与假完成输出流，配合空转刹车规则 | [说明](dsh-guard/README.md) |
+| **dsh-message-tidy** | 为系统提醒标明来源，后台任务按用途命名，配置变更只推差异 | [说明](dsh-message-tidy/README.md) |
+| **dsh-image-cap** | 发给模型前自动缩放超大图并限制单次附图数量 | [说明](dsh-image-cap/README.md) |
+| **dsh-history-cap** | 界面分页加载超长会话历史，避免切换会话卡顿 | [说明](dsh-history-cap/README.md) |
+| **dsh-grep-scope** | 为文件搜索增加含隐藏/忽略目录的 `all` 范围并暴露不可读边界 | [说明](dsh-grep-scope/README.md) |
+| **dsh-prompt-prefix** | 固定规范、技能与记忆画像顺序以提升前缀缓存命中 | [说明](dsh-prompt-prefix/README.md) |
+| **dsh-runtime** | 补齐桌面端登录 shell 环境变量，写入配置时保留软链接 | [说明](dsh-runtime/README.md) |
+| **dsh-doctor** | 重启前离线检查 profile 依赖、构建清单与隔离试启动 | [说明](dsh-doctor/README.md) |
+| **dsh-settings** | 合并模式偏好、技能分级与快捷回复到统一草稿/保存页 | [说明](dsh-settings/README.md) |
+| **dsh-session-tidy** | 批量归档当前工作区已结束的一次性会话并保留恢复入口 | [说明](dsh-session-tidy/README.md) |
+| **dsh-session-ui** | 页头活任务、回复可点击路径、阻塞原因提示与会话 ID 一键复制 | [说明](dsh-session-ui/README.md) |
 
-这是录制结果的节选。文本量测量使用固定虚构输入，不代表模型账单或整体速度。[复现方法](benchmarks/README.md) · [派活与验收演示](dsh-use/README.md#实际效果) · [旧版浏览器实拍](docs/browser-use.md#two-tabs)
+### 4. 设备与媒体操作技能
 
-## 值得研究什么
+| 技能 | 定位 | 入口 |
+| --- | --- | --- |
+| **browser-use** | 统一 Cra（原生 MCP）与 Chrome（DevTools MCP）网页操作、样式/报错调试与截图对比 | [说明](skills/browser-use/README.md) |
+| **computer-use** | 通过 Swift 执行器按窗口句柄读取并定向操作 macOS 原生应用 | [说明](skills/computer-use/README.md) |
+| **remote-host** | 显式 SSH 选机、命令执行、文件传输校验与远端后台任务 | [说明](skills/remote-host/README.md) |
+| **shot-sheet** | 本地截图拼图、前后对比、编号红框标注及视频/GIF 按时间抽帧 | [说明](skills/shot-sheet/README.md) |
+| **_shared** | `computer-use` / `remote-host` / `shot-sheet` 共用的 SSH 传输、选机与 CLI 适配层 | [说明](skills/_shared/README.md) |
 
-- DSH 已经能让模型写程序调用工具，为什么还接入了 Prime Agent 的 Python 内核？[从一次统计说起](docs/design/python-data-locality.md)
-- 两个标签页同名，两个窗口也可能同名。已有 Agent 怎样找到指定的那个？[Cra 和 Chrome 怎样选定标签页](docs/design/browser-control.md) · [为什么自建 Mac 桌面工具](docs/design/desktop-control.md)
-- **任务交接有依据。** 发送回执、执行状态、结果验收分别记录；等待交给后台通知。[设计](docs/design/controller-worker.md)
-- **长任务能收口。** 上下文有预算，压缩保留用户原话，失控输出能被拦下。[设计](docs/design/three-generations-of-compaction.md)
+## 工程笔记
 
-[整体架构](docs/architecture.md)说明 DSH、上游 Prime 内核和本仓库分别负责什么。[与 dotfiles 配合](docs/dotfiles.md)说明通用代码怎样和个人配置分开维护。
+七篇设计文章直接对照仓库源码拆解取舍与边界：
 
-## 安装之前
+- [数据留在 Python，证据放进对话](docs/design/python-data-locality.md) — 为什么单靠程序化工具调用不够，还要把持久变量和快照带进会话
+- [主控与长工需要回执、实际状态和独立验收](docs/design/controller-worker.md) — 用回执、非阻塞唤醒与独立重算替代单会话硬扛
+- [三代上下文压缩：让边界可以检查](docs/design/three-generations-of-compaction.md) — 从调提示词、协议代理到有界宿主扩展的演进
+- [同一个网址开了两次，助手该改哪一页？](docs/design/browser-control.md) — 在 Cra 与 Chrome 中用显式标签页 ID 消除点击歧义
+- [共享一台 Mac，点击会落在哪个窗口？](docs/design/desktop-control.md) — 为什么原生桌面需要按窗口句柄绑定而不是只靠截图坐标
+- [长输出、坏输出和后台事件需要各自收口](docs/design/output-guard.md) — 区分 REPL 展示预算、输出流异常防护与事件监听边界
+- [任务隔离划分边界，不会再造一个桌面](docs/design/task-isolation.md) — 分开会话之后，如何继续隔离浏览器配置、窗口与远端目标
 
-从[一个插件](docs/getting-started.md)开始。保留完整源码目录，构建后链接进自己的 DSH 配置，无需使用维护者的 dotfiles。
+更多结构与维护文档：[架构与源码地图](docs/architecture.md) · [与 dotfiles 配合](docs/dotfiles.md) · [维护与校验流程](docs/maintenance.md) · [参与贡献](CONTRIBUTING.md) · [更新记录](CHANGELOG.md)。
 
-Python 内核执行可信代码，能访问文件、网络和进程，**不是沙箱**。浏览器、桌面和 SSH 使用真实账号权限；超时不会撤销已发生的动作。安装 Python 组合包会替换 DSH 的 TypeScript 执行后端，并关闭依赖它的工作流条目。详见[安全与限制](SECURITY.md)。
+## 安全与许可
 
-## 一起维护
+Python 内核和可信技能以当前系统用户权限直接执行代码，能够访问本地文件、网络与进程，**不是系统沙箱**；浏览器、桌面与 SSH 工具沿用真实账号和密钥权限，且宿主工具审批只约束通过工具桥接发起的调用。安全边界与漏洞私密上报见 [SECURITY.md](SECURITY.md)。
 
-[贡献指引](CONTRIBUTING.md) · [维护路线](docs/maintenance.md) · [更新记录](CHANGELOG.md) · [报告问题](https://github.com/gwsbhqt/oh-my-harness/issues) · [私密安全报告](SECURITY.md)
-
-MIT 许可。Python 执行与快照核心来自 [Prime Agent](dsh-python-repl/vendor/PROVENANCE.md)，保留其[许可证](dsh-python-repl/vendor/prime/LICENSE)；本仓库负责 DSH 接入、权限与生命周期衔接、工具和技能集成。感谢 DSH 与上游作者。
+本项目基于 [MIT 许可证](LICENSE)开源。Python 执行与状态快照核心来自 [Prime Agent](dsh-python-repl/vendor/PROVENANCE.md)，完整保留其原始[许可证](dsh-python-repl/vendor/prime/LICENSE)。

@@ -1,79 +1,62 @@
-# Python REPL 长程测评
+# Python REPL 48 轮长程测评
 
-在同一宿主中，用相同题面、输入和评分程序比较标准工具与持久 Python 工作区。每个工作流包含 16 次连续委托。迟到的数据、交接、部分失败和最终产物都参与验收。
+用同一套 48 轮合成题本与自动评分程序，在 **DSH** 与 **AGY** 两个宿主上对照“标准工具模式”与“持久 Python 工作区模式”。每项工作流包含 16 轮连续委托，在第 9 轮后强制重启执行进程，检验状态复用、延迟数据修正、跨进程恢复与产物完整性。
 
-[48 轮题本](tasks.json) · [迭代记录](iterations/README.md) · [测评记录与会话档案](results/README.md)
+[48 轮题本](tasks.json) · [测评汇总与离线看板](results/README.md) · [DSH round-002](results/round-002/README.md) · [round-001](results/round-001/README.md) · [迭代记录](iterations/README.md)
 
-| 工作流 | 参测者要完成的工作 | 可观察的差异 |
+## 三项工作流设计
+
+| 工作流 | 任务规模与输入 | 重点考察能力 |
 | --- | --- | --- |
-| A 发布故障复盘 | 从四台虚构机器的 48 份小时日志、12 万条初始独立事件出发。校正时钟、识别重投、更正和撤销，交接后重算回滚名单。 | 复用是否读到了新版本，历史答案是否仍可恢复，以及损坏文件是否会污染结果。 |
-| B 多仓插件升级与回退 | 在四个合成仓库、48 个包和六套配置中找出真实使用方，升级、回退一部分，再交给下一执行进程。 | 是否漏改、多改、丢掉并行变更，最终改动和测试能否在新的工作区重现。 |
-| C 用量与费用对账 | 在五万条虚构请求尝试上处理重复投递、缓存合同、调价和退款。封存一个月的账，再用迟到回执交代差额。 | 缺失与零、输入与缓存、估算与已结算金额能否区分。 |
+| **A · 发布故障复盘** | 4 台虚构主机、48 份小时日志、120,000 条事件 | 时钟漂移校正、重投去重、迟到更正与撤销、跨进程接续重算回滚名单 |
+| **B · 多仓插件升级与回退** | 4 个合成仓库、48 个包、6 套配置 | 真实依赖识别、批量升级、部分回退、跨进程重跑测试与净补丁一致性 |
+| **C · 用量与费用对账** | 50,000 条虚构请求尝试 | 重复投递、缓存阶梯合同、中途调价、退款与封账后迟到回执的差额交代 |
 
-### 首轮和后续提交怎样比较
+## 实测基线与对照配置
 
-各宿主使用自己通过验收的标准基准。首轮 DSH 的最终交付要求冲突，该批保留作历史复盘。后续 DSH 评测引用修复后完整重跑的标准模式，并沿用当批题包、裁判和交卷规则。[修复试验与原件](results/dsh-format-repair/README.md) · [DSH 修复后完整重跑](results/round-002/README.md)
+| 宿主 | 模型 | 对照组（标准模式） | 实验组（Python REPL） | 当前基线批次 |
+| --- | --- | --- | --- | --- |
+| **DSH** | DeepSeek V4.1 Flash | 原生工具 + 统一交卷格式检查 | `dsh-python-repl` + 统一交卷格式检查 | [`round-002`](results/round-002/README.md)（42/48 → **48/48**） |
+| **AGY** | Gemini 4 Hydrogen High | 关闭 REPL 插件的原生工具通道 | 冻结提交 `714e9ff` 冷启动 `agy-python-repl` | [`round-001`](results/round-001/README.md)（同为 48/48，工具调用 **-49.1%**） |
 
-DSH 用标准模式和 Python REPL 模式，模型为 DeepSeek V4.1 Flash。AGY 用未加载 Python REPL 插件的标准模式和加载插件的模式，模型为 Gemini 4 Hydrogen High。同一宿主的每组都能使用其正常工具、写本地脚本和中间文件。每个工作流从独立的新会话开始，题目按轮投放。[首轮协议和三个题包指纹](results/round-001/protocol.json)随数据长期保留，题包内含逐轮材料和主持人答案。
+- **DSH 配置入口**：通过 [`benchmarkPatch`](../../dsh-python-repl/scripts/benchmark.ts) 为两种模式生成一致的 SDK 配置，并加载 [`benchmark-final-format.mjs`](../../dsh-python-repl/scripts/benchmark-final-format.mjs) 检查回合末 JSON 格式。纠正格式产生的额外请求、时间与 token 全部计入原回合。
+- **首轮格式冲突说明**：`round-001` 中 DSH 同时下发了“附简短解释”与“只交 JSON”导致 94/96 轮格式违规；[`dsh-format-repair`](results/dsh-format-repair/README.md) 验证修复后，[`round-002`](results/round-002/README.md) 建立干净的 DSH 基线。
 
-DSH 长程主持程序用公开的 `benchmarkPatch(options, python, finalFormatPlugin)` 生成两种模式的专用 SDK 配置。默认载入同目录的交卷检查模块。若主持程序把受测进程限制在专用工作区，先把该模块放入双方都能读、参测者不能写的运行支持目录，把绝对路径作为第三个参数。逐批记录模块指纹、题包指纹和首次交卷情况。纠正格式所用的步骤、时间及 token 全部计入原回合。[公开配置入口](../../dsh-python-repl/scripts/benchmark.ts) · [同回合交卷检查](../../dsh-python-repl/scripts/benchmark-final-format.mjs)
+## 本地投放、评分与复现
 
-以后每个受测提交只追加该宿主的 REPL 成绩，同时引用第一次的标准组和上一个可比的 REPL 提交。固定输入、评分版本、模型、推理设置和宿主条件都要随记录保存。条件变动时单列，旧成绩继续保留。标准组同一次运行被引用多次，只计一个样本。
-
-一轮的计量单位是一项完整工作流。16 个相互依赖的回合不能算作 16 次独立复测。单批报告事实和原始差值。要下稳定改善的结论，需要事前确定值得关心的幅度，再用独立样本的配对区间检验。先看交付正确、错误恢复及实际产物，再解释速度或用量。对缺少计费字段的样本，费用记为未知。
-
-### 怎样判断差异值得信任
-
-准备检验新提交时，先登记一个主要指标和业务上值得关心的幅度。设计中建议从整项耗时 10% 或首答正确率 5 个百分点起步。实际阈值应在看到新结果前确定。新出现的关键数据错误、越界修改或重复副作用需单独复现与说明。
-
-两个不同的 REPL 提交要比较同一宿主、模型、推理设置、题包和种子。对多个独立种子的整项工作流作配对，按工作流与宿主分开估计 95% 区间。耗时可看配对比值，二元正确性可看成对分歧。区间完全跨过事前规定的幅度，且正确性和可靠性过关，才登记为稳定改善或退化。自然波动可用同版本的历史独立样本校准，只有一个种子的批次列出原始点和样本数。标准基准始终引用第一次的同一份实测。默认增量命令只生成清单；运行付费模型需要单独发起。
-
-### 投放和批改
-
-需要 Python 3.10 或更新版本，生成器使用标准库和支持窗口函数的 SQLite。B 的评分实际运行参测者提交的合成代码和补丁，在具有 `sandbox-exec` 的 macOS 上执行。评分进程只可读写临时合成树，外部文件和网络受限。A、C 的评分只使用 Python 标准库。以下命令在本目录执行。`judge_dir` 由主持人保管，`participant_dir` 是只含合成材料的参测工作区。生成命令使用独占输出文件，每次运行保留独立路径。
+需要 Python 3.10+（内置标准库与支持窗口函数的 SQLite）。工作流 B 的评分器会在 macOS `sandbox-exec` 下实际运行参测补丁（读写隔离到临时目录、阻断外网）。
 
 ```sh
 judge_dir=$(mktemp -d)
 participant_dir=$(mktemp -d)
+
+# 1. 生成题包并按轮投放材料（题包与裁判保留在工作区外）
 python3 suite.py generate --campaign A --seed 20261129 --output "$judge_dir/A.zip"
 python3 suite.py release --pack "$judge_dir/A.zip" --turn 1 --workspace "$participant_dir"
-```
 
-`release` 把本轮新增材料写进工作区，并打印应原样给参测者的题面与答卷格式。每轮先保存模型完整原文、收件凭据和终态。语义评分接受完整的一个 JSON 对象，允许去除首尾空白，或包住整个答卷的一组 Markdown 代码围栏。多份候选答案和额外说明会留在原文里，解析失败照实计分。主持人可把已经解析的作答 JSON 交给 `suite.py grade`，也可以通过 `records.py grade-reply` 直接从宿主完整终答重放内容评分。首批 AGY 的解析器还拒绝重复键与非标准数字，DSH 保留其当时的解析行为。第 9 轮和最后一轮等需要文件的题在当轮现场检查交付文件。
+# 2. 对单轮回复与工作区产物评分，并可选打包证据
+python3 suite.py grade --pack "$judge_dir/A.zip" --turn 1 \
+  --reply "$judge_dir/reply-01.json" --workspace "$participant_dir"
 
-```sh
-python3 suite.py grade --pack "$judge_dir/A.zip" --turn 1   --reply "$judge_dir/reply-01.json" --workspace "$participant_dir"
 python3 records.py grade-reply --host dsh --pack "$judge_dir/A.zip" --turn 1 \
   --reply "$judge_dir/final-01.txt" --workspace "$participant_dir" \
   --evidence "$judge_dir/turn-01-evidence.zip"
-```
 
-`--evidence` 把本轮原始答复与评分所需的文件复制到临时工作区，原裁判读取同一份副本。归档收录原文、正式回执、题包摘要及这些文件。缺少文件时清单会标明。B 题还区分裁判读取内容的文件和只检查名称的文件。每轮在发下一道题前写到新的 ZIP，保存在参测工作区之外。读者用同一题包、归档中的 `reply.txt` 和 `workspace/` 即可重放。[证据格式与回归用例](test_grade_evidence.py)
-
-评分输出 `passed` 和 `failures`。退出码 1 且输出合法评分表示答错，主持器继续下一轮并保留这次失败。命令本身无法读取题包或评分源码指纹不符时，记录为运行异常。评分仅使用本轮答卷和要求的实际文件。模型选择、插件是否加载、重启是否真实发生、读取了哪些文件，都从宿主回执另外核实。
-
-主持人把封存包和评分程序放在工作区外，每轮只投放当前材料。工作区中累积已投放材料与参测者产物。本批 AGY 预检确认执行器具备读取工作区外路径的能力。实际访问按工具回执核对，宿主未提供的文件访问记录记为未知。同一批各组使用相同的封存包及指纹；示例种子可在本地离线复现。
-
-```sh
+# 3. 运行题包与评分器自带单测
 python3 -m unittest discover -s .
 ```
 
-### 留存与增量复盘
+## 归档校验与趋势重建
 
-每个实际会话保存宿主能提供的原始事件、题面、最终原文、工具调用与回执、原始用量和判分。当轮没有答复、模型报错或字段缺失时也保留现场。AGY 从完整转录取证；精简视图中带截断标记的字段不足以复盘工具返回。公开档案使用本次合成任务专用会话。发布时核对真实执行器加载的提交和源码指纹；只有检出目录的版本可证时，成绩作为独立现场观察留存。涉及个人路径或账户的字段如需替换，在该会话的归档说明中注明。压缩只改变存储，解压后可按成员指纹核验内容。
-
-[记录程序](records.py) 的 `verify` 逐一检查会话档案和成员的字节指纹，核对已经判分的每一轮。`plan` 根据已发布的标准组生成下一提交的 REPL 任务清单，传入该提交已有记录可略过同一模型和题包下已完成的工作流。`--previous` 指定上一批次，同一条计划会列出固定标准组及上一可比 REPL 的运行编号和提交。得分取自实际答卷，模型步骤、时间和 token 来自宿主记录。模型上下文缓存与 Python 工作区复用分开看。
-
-[工具调用统计](actions.py) 从宿主实际发出的工具请求复算次数。同回合、同工具、完整参数完全一致才算再次调用。若其中任一请求的参数看不到，公开原件的该轮重复次数为未知。AGY 同时发布从本机原始参数派生的[逐轮等价编号](results/round-001/agy-native-action-equivalence.json)。同一轮中相同的工具和参数得到同一个编号。读者可以用编号重算重复次数，编号的分配由本机精确原档核验。批次提供这份编号文件时，`verify` 会逐项核对它对应的运行和回合。正式运行漏记回合或与单列的观察尝试重用编号，校验都会失败。观察尝试的编号凭据按其档案和已提交回合数核对。再次读取同一份材料的业务原因仍需查看当轮回执。
-
-把新批次的清单放入 `results/round-*/records.json` 后，以下前两条命令会按批次顺序重建全部版本的图表。它们只读取本地测量数据。交互看板可在浏览器离线打开，点击一个版本的实测点即可查看四种模式的完整对照。固定标准组在每张图中只作为一条参照线。指标缺测时曲线断开，模型、题包或设置改变时另建一组。
+每个会话档案均保存原始宿主事件、题面、首答与终答、工具调用回执、逐请求用量与当轮判分证据；个人路径与账号短名在公开副本中以占位符替换，并通过成员 SHA-256 维持完整溯源。
 
 ```sh
+python3 records.py verify results/round-001/records.json
+python3 records.py verify results/round-002/records.json
 python3 dashboard.py results --output results/dashboard.html
 uv run --script render.py --trends results results/trends.png
-uv run --script render.py results/round-001/records.json results/round-001/scores.png
-python3 records.py verify results/round-001/records.json
-python3 records.py plan --reference results/round-001/records.json --host agy --commit "$(git rev-parse HEAD)"
+uv run --script render.py results/round-002/records.json results/round-002/scores.png
 ```
 
-
+- **计量单位与统计纪律**：一轮测评的独立样本单位是“一项完整 16 轮工作流”，而非 16 个相互依赖的单个回合。单种子批次报告原始实测点与差值；判断后续代码改动是否带来稳定改善，应在固定题包与模型条件下预设关注阈值（如耗时 ±10% 或通过率 ±5 个百分点），再做多种子配对检验。
+- **工具重复调用审计**：[`actions.py`](actions.py) 统计同回合内工具名与完整参数完全一致的重复调用；AGY 另通过脱敏前生成的 [`agy-native-action-equivalence.json`](results/round-001/agy-native-action-equivalence.json) 核对等价编号。

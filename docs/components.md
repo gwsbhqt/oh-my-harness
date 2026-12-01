@@ -2,58 +2,58 @@
 
 # 按问题找部件
 
-[← 首页](../README.md) · [文档导航](README.md) · [开始安装](getting-started.md)
+[← 首页](../README.md) · [文档导航](README.md) · [上手指南](getting-started.md)
 
-DSH 和 Antigravity 各有配套插件。独立技能也可在命令行使用。各部件说明列出安装步骤与平台要求。[仓库结构](architecture.md#目录为什么这样放)
+DSH 与 Antigravity 插件各自独立安装，设备与图片技能也可以直接在终端运行。每个部件的 `README` 包含完整的安装方式、配置字段与平台要求。
 
-## 执行与协作
+## 1. 持久 Python 执行
 
-| 部件 | 解决什么问题 | 接着读 |
+| 部件 | 解决什么问题 | 说明与设计 |
 | --- | --- | --- |
-| [dsh-python-repl](../dsh-python-repl/README.md) | 在同一 Python 进程里连续调工具，保留结果、函数和可恢复的状态。 | [教程](dsh-python-repl.md) · [设计](design/python-data-locality.md) |
-| [Antigravity 工作台](../agy-python-repl/README.md) | 在同一桌面对话连续执行 Python，重启内核后可恢复已保存的变量。 | [打包和安装](../agy-python-repl/README.md#install) |
-| [dsh-use](../dsh-use/README.md) | 从 CLI、Python 或 MCP 接上正在运行的 DSH；派活、保留回执、等结果、发通知。 | [教程](dsh-use.md) · [协作技能](../dsh-use/skills/dsh-supervise/SKILL.md) |
-| [dsh-monitor](../dsh-monitor/README.md) | 把后台程序的事件送进会话，变化发生时再唤醒 Agent。 | [教程](dsh-monitor.md) |
-| [dsh-guard](../dsh-guard/README.md) | 发现复读、空输出等异常，限制重试，并帮助长期目标停止空转。 | [教程](dsh-output-guard.md) |
+| **python-repl-core** | 共享 Prime 内核客户端、有界输出预览、快照恢复与 Python 技能加载器 | [说明](../python-repl-core/README.md) |
+| **dsh-python-repl** | 将 DSH 内置 TypeScript 执行器替换为跨轮持久 Python，支持快照与每格工具授权 | [说明](../dsh-python-repl/README.md) · [设计](design/python-data-locality.md) |
+| **agy-python-repl** | Antigravity MCP 工作台，附侧栏 Kernel Inspector、`PreToolUse` 命令重定向与 `agy-use` | [说明](../agy-python-repl/README.md) |
 
-## 操作电脑
+## 2. 多会话协作与事件循环
 
-| 技能 | 目标与能力 | 接着读 |
+| 部件 | 解决什么问题 | 说明与设计 |
 | --- | --- | --- |
-| [browser-use](../skills/browser-use/README.md) | Cra 和 Chrome 共用一套网页操作。Cra 通过官方 MCP 执行，Chrome 通过 Google 的 Chrome DevTools MCP 执行。两端的调试都由 Google 工具提供。 | [教程](browser-use.md) |
-| [computer-use](../skills/computer-use/README.md) | macOS 原生应用和窗口：读界面、定向输入、截图与核对。 | [教程](computer-use.md) |
-| [remote-host](../skills/remote-host/README.md) | 通过 SSH 在明确的目标主机执行、传输和核对结果。 | [教程](remote-host.md) |
+| **dsh-use** | 通过本机 socket、CLI、Python 与 MCP 控制运行中的 DSH：派单留回执、等任务落定、跨端通知 | [说明](../dsh-use/README.md) · [监督技能](../dsh-use/skills/dsh-supervise/SKILL.md) · [设计](design/controller-worker.md) |
+| **dsh-monitor** | 监听后台命令输出流，有事件到达再唤醒会话，消除无效轮询 | [说明](../dsh-monitor/README.md) · [设计](design/output-guard.md) |
+| **dsh-session-link** | 引用其他会话时只放轻量索引，按需拉取概览、单轮或搜索命中 | [说明](../dsh-session-link/README.md) |
 
-computer-use 和 remote-host 共用[传输与选机代码](../skills/_shared/README.md)。本仓库的 browser-use 与同名的开源项目分别维护。[Browser Use 项目](https://github.com/browser-use/browser-use)
+## 3. 上下文治理
 
-## 验证与演示
-
-| 工具 | 能做什么 | 使用入口 |
+| 部件 | 什么时候用 | 说明 |
 | --- | --- | --- |
-| [shot-sheet](../skills/shot-sheet/README.md) | 把多张截图拼成审查图，从 GIF 或视频抽帧，制作前后对比与标注。 | [Python 与命令行示例](../skills/shot-sheet/README.md#常用操作) |
+| **dsh-compaction-bound** | 长对话压缩后需要保留最近原文尾部与限长的用户原话索引 | [说明](../dsh-compaction-bound/README.md) · [设计](design/three-generations-of-compaction.md) |
+| **dsh-guard** | 拦截复读、大段空白、超长参数与只有思考的假完成，并约束目标空转 | [说明](../dsh-guard/README.md) · [设计](design/output-guard.md) |
+| **dsh-message-tidy** | 为系统提醒标明来源，后台任务按用途命名，配置变更只推送差异 | [说明](../dsh-message-tidy/README.md) |
+| **dsh-image-cap** | 发给模型前自动压缩超大图并限制单次附图数量 | [说明](../dsh-image-cap/README.md) |
+| **dsh-history-cap** | 长会话在界面端分页加载，避免切换会话卡顿（不影响发给模型的上下文） | [说明](../dsh-history-cap/README.md) |
+| **dsh-grep-scope** | 为文件搜索增加 `all` 范围以包含隐藏与被忽略文件，并标明不可读边界 | [说明](../dsh-grep-scope/README.md) |
+| **dsh-prompt-prefix** | 固定工作规范、技能目录与记忆画像排列顺序，稳定前缀缓存命中 | [说明](../dsh-prompt-prefix/README.md) |
 
-## 上下文与检索
+## 4. 宿主运行维护与界面
 
-| 部件 | 什么时候用 |
-| --- | --- |
-| [dsh-compaction-bound](../dsh-compaction-bound/README.md) | 对话太长需要压缩，同时保留用户原话和有长度上限的清单。 |
-| [dsh-message-tidy](../dsh-message-tidy/README.md) | 系统提示重复、来源不清；想减少自动注入的噪声。 |
-| [dsh-image-cap](../dsh-image-cap/README.md) | 截图多，需要限制发给模型的图片大小和张数。 |
-| [dsh-history-cap](../dsh-history-cap/README.md) | 长会话打开慢，需要界面分页加载。它不减少模型上下文。 |
-| [dsh-session-link](../dsh-session-link/README.md) | 想按需读另一个会话的概览、单轮或搜索结果。 |
-| [dsh-grep-scope](../dsh-grep-scope/README.md) | 需要连隐藏和被忽略的文件一起搜，并看清无法读取的范围。 |
-| [dsh-prompt-prefix](../dsh-prompt-prefix/README.md) | 固定的工作规范、技能目录和记忆画像需要稳定排列，便于前缀缓存复用。 |
+| 部件 | 什么时候用 | 说明 |
+| --- | --- | --- |
+| **dsh-runtime** | 桌面端启动时补全登录 shell 环境变量，保存配置时保留软链接并归一 patch 写法 | [说明](../dsh-runtime/README.md) |
+| **dsh-doctor** | 重启前离线检查 profile 依赖、本地构建清单与隔离试启动 | [说明](../dsh-doctor/README.md) |
+| **dsh-settings** | 把模式偏好、技能分级与快捷回复合并到统一的草稿/保存侧栏页 | [说明](../dsh-settings/README.md) |
+| **dsh-session-tidy** | 一键归档工作区里已结束的一次性任务会话（可撤销，跳过运行中与子代理） | [说明](../dsh-session-tidy/README.md) |
+| **dsh-session-ui** | 页头显示活任务、回复中真实路径可点击、阻塞提示与一键复制会话 ID | [说明](../dsh-session-ui/README.md) |
 
-## 界面与运行维护
+## 5. 设备与媒体技能
 
-| 部件 | 什么时候用 |
-| --- | --- |
-| [dsh-runtime](../dsh-runtime/README.md) | 桌面启动找不到命令，或需要保留软链接的配置写入。 |
-| [dsh-doctor](../dsh-doctor/README.md) | 重启前核对配置、依赖、构建产物和隔离试启动结果。 |
-| [dsh-settings](../dsh-settings/README.md) | 统一编辑模式偏好、技能和快捷回复，使用一致的草稿与保存操作。 |
-| [dsh-session-tidy](../dsh-session-tidy/README.md) | 批量归档工作区里已经结束的会话，并保留恢复入口。 |
-| [dsh-session-ui](../dsh-session-ui/README.md) | 看清正在跑的任务、当前阻碍、会话统计，并打开回复中的真实文件路径。 |
+| 技能 | 目标与能力 | 说明与设计 |
+| --- | --- | --- |
+| **browser-use** | Cra（原生 MCP）与 Chrome（Google DevTools MCP）共用的网页操作、样式/报错调试与截图对比 | [说明](../skills/browser-use/README.md) · [设计](design/browser-control.md) |
+| **computer-use** | macOS 原生应用与窗口：按窗口句柄读界面、定向键鼠输入、截图核对 | [说明](../skills/computer-use/README.md) · [设计](design/desktop-control.md) |
+| **remote-host** | 通过系统 SSH 在指定远端主机执行命令、传输校验文件与管理后台任务 | [说明](../skills/remote-host/README.md) · [设计](design/task-isolation.md) |
+| **shot-sheet** | 本地截图拼图、前后对比、编号红框标注及视频/GIF 抽帧 | [说明](../skills/shot-sheet/README.md) |
+| **_shared** | `computer-use` / `remote-host` / `shot-sheet` 共用的 SSH 传输、选机与 CLI 适配层 | [说明](../skills/_shared/README.md) |
 
-## 学习与维护材料
+## 相关入口
 
-[架构与源码地图](architecture.md) · [设计文章](README.md#按场景读) · [可复现测量](../benchmarks/README.md) · [与 dotfiles 配合](dotfiles.md) · [维护路线](maintenance.md)
+[架构与源码地图](architecture.md) · [与 dotfiles 配合](dotfiles.md) · [可复现测量](../benchmarks/README.md) · [维护指南](maintenance.md)

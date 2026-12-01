@@ -2,25 +2,37 @@
 
 # dsh-runtime
 
-[← oh-my-harness](../README.en.md#components)
+[← oh-my-harness](../README.en.md)
 
-**In short:** A host hook that takes effect at DSH startup — it fills in the login shell environment, and on save writes through symlinks and normalizes the patch layer's YAML style. No UI, no configuration.
+Startup host hook for DeepSeek Harness: hydrates the host process with the user's login-shell environment and proxy settings, redirects atomic saves through symlinks so dotfiles links stay intact, and normalizes `cordis.patch.*.yml` formatting.
 
-## What it does
+When DSH is launched from Dock or a launcher, it often inherits only `/usr/bin:/bin:/usr/sbin:/sbin`, breaking CLI lookups and proxy routing. Meanwhile, DSH saves config via temp-file atomic `rename`, replacing dotfiles symlinks (such as `.credentials.yaml -> .credentials.main.yaml`) with plain files and leaving cosmetic YAML diffs in the GUI.
 
-1. **Login environment.** When DSH is launched from Dock, a script, or another program, the environment it inherits differs. This plugin runs the account's login shell once with `-l -c 'env -0'` and merges the result into the host process, and lets the host's launch snapshot (used to read keys and find external apps) prefer it. The host network proxy is reinstalled from the login shell's proxy variables.
-2. **Write-through + normalization.** dotfiles manages per-machine credentials and profile patch layers with symlinks (`.credentials.yaml -> .credentials.main.yaml`). DSH saves by writing a temp file then renaming it over the target; when the target is a symlink, the link itself is replaced. This plugin redirects such a rename to the file the link finally names, and normalizes `cordis.patch.*.yml` (quotes, inline-array spacing, `\U` emoji escapes) before writing, so purely cosmetic differences are not shown as changes in the GUI.
+## How it works
 
-## Requirements and installation
+1. **Login-shell environment & proxy sync (`applyLoginEnvironment`, skipped on `win32`)**:
+   - Runs the account's registered login shell (`os.userInfo().shell`) once with `-l -c 'env -0'` from a clean base plus `launchctl getenv` proxy variables.
+   - Merges missing or updated variables into `process.env`, drops launcher-only proxy vars, patches the host `launchEnvironment` snapshot, and reinstalls `@deepseek-ai/dsh-http-proxy` from login-shell proxy settings. `DSH_*`, `ELECTRON_*`, and transient shell vars are left untouched.
+2. **Symlink write-through & patch normalization (`applyConfigWrite` + `applyPatchWatcher`)**:
+   - Wraps `node:fs/promises.rename` (calling `syncBuiltinESMExports()`). When a DSH temp save (`<name>.*.tmp` or `.<name>.*.tmp`) targets a symlink, resolves the link chain (copying across filesystems if `EXDEV`) and renames onto the underlying target file so the symlink stays intact.
+   - Before writing `cordis.patch.*.yml` — and on startup / directory watch for out-of-band writes — runs an idempotent line-level normalizer (`dshVolatile`) that strips redundant quotes, normalizes flow-sequence spacing, and expands `\U` emoji escapes while preserving comments, tags, and block scalars.
 
-Requires a compatible DeepSeek Harness (DSH), Node.js `^22.19.0 || >=24.0.0`, and pnpm. Keep the shared `tooling/` directory alongside this plugin; this source directory is not a standalone build project. From this plugin directory:
+## Boundaries
+
+- Login environment is probed once at plugin load; on failure it logs a warning and keeps the launcher environment.
+- Symlink write-through wraps `node:fs/promises.rename` only (not sync or callback variants).
+- Normalization lives solely in this plugin with no accompanying git filter; manual edits while DSH is stopped are normalized on next startup.
+
+## Installation and configuration
+
+Requires a compatible DeepSeek Harness installation, Node.js `^22.19.0 || >=24.0.0`, and pnpm, keeping the shared `tooling/` directory alongside this plugin.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm run check
 ```
 
-Merge a linked dependency and bundle into your DSH profile's package manifest (replace the example path with one relative to your profile):
+Add to your profile's `package.json`:
 
 ```json
 {
@@ -35,33 +47,16 @@ Merge a linked dependency and bundle into your DSH profile's package manifest (r
 }
 ```
 
-The bundle already registers its entry; do not insert a duplicate. Install the profile's dependencies with the pnpm version DSH supports, validate the profile, then restart DSH.
-
-## Behavior and relationship to DSH
-
-- The login environment is read once at plugin load; on failure it logs one warning and leaves the launcher environment as is. `DSH_*`, `ELECTRON_*`, and the probe shell's own session variables are untouched.
-- Write-through only handles `node:fs/promises` `rename`; sync and callback variants are not changed. Multi-level links are resolved to the end; a missing target file is created. If the temp file and target are on different disks, it copies next to the target first.
-- Normalization only applies to `cordis.patch.*.yml`. **The rules are maintained only here; no git filter shares them.**
-- **Known trade-off:** there is no commit-time fallback. Only DSH saves that go through this plugin's `rename` wrapper are normalized; saves before the plugin loads, and files edited and committed by hand, are not processed.
-
-## Configuration
-
-The bundle entry ID is `runtime`. There are **no runtime configuration fields**. Disable it:
+The bundle entry ID is `runtime`, with no runtime configuration options. To disable it:
 
 ```yaml
 - id: runtime
   disabled: true
 ```
 
-Code changes require rebuilding and restarting DSH. Reopening a page alone does not reload the host plugin.
+## Verification
 
-## Development and verification
-
-```sh
-pnpm run check      # typecheck + build + tests
-```
-
-Tests cover login-environment parsing and snapshot takeover, proxy-source precedence; write-through across the two temp-file naming schemes, multi-level and dangling links, cycles, and unload restoration; normalization of the original samples, idempotence, and preservation of block scalars and comments.
+`pnpm run check` runs typechecking, build, and unit tests covering login-env parsing, snapshot and proxy precedence, write-through across multi-level/dangling/cyclic symlinks and `EXDEV` fallbacks, unload restoration, and idempotent YAML normalization with watcher backoff.
 
 ## License
 

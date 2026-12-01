@@ -2,60 +2,54 @@
 
 # remote-host
 
-[← oh-my-harness](../../README.en.md#components) · [Tutorial](../../docs/remote-host.en.md)
+[← oh-my-harness](../../README.en.md)
 
-**In short:** Runs commands, copies files, and manages background jobs on another machine over SSH. If the other side lacks a tool, it fails instead of quietly running locally.
-
-Execute explicit payloads over the system SSH client, inspect configured hosts, transfer and verify files, and manage remote jobs, application commands and screenshots. The asynchronous Python skill and the command line interface share the same routing and transport behavior.
-
+Execute commands, manage background jobs, copy and verify directory trees, capture remote screenshots, and forward a task-scoped HTTP proxy over system SSH on an explicitly selected destination. Missing remote tools or unreachable targets fail loudly instead of falling back to localhost.
 
 ## See it work
 
-These are real recordings using fictional data and local example pages. No accounts are signed in.
-
-**Remote receipt:** a read-only SSH command whose result was checked independently.
+A read-only SSH execution whose receipt and digest were checked independently:
 
 ![Receipt of a read-only SSH operation with an independently checked digest](../../docs/assets/remote-host.png)
 
 ## Requirements and installation
 
-The supported calling platform is macOS with Python 3.10 or newer and the system SSH tools. Unix SSH destinations support the full relevant command set when their required interpreters and utilities are installed. Windows SSH destinations support limited explicit PowerShell payload execution; that does not provide Windows desktop or browser control.
+macOS calling host with Python 3.10+ and system `ssh`. Unix destinations support the full command set (using pre-installed interpreters and tools); Windows SSH targets support explicit PowerShell payload execution only, with no desktop or browser automation.
 
-Keep this directory alongside `_shared` for source use and put `scripts/remote-host` on PATH. Alternatively, `uv tool install ./remote-host` installs the console entry point; its wheel bundles the shared library. Expose this directory through the agent's configured skill search path. Python skill kernels read [PYSKILL.md](PYSKILL.md) and use `skills.remote_host`; other agents read [SKILL.md](SKILL.md).
+- **Install CLI**: `uv tool install ./skills/remote-host` (the wheel bundles `_shared/agentkit`). Running from source requires the sibling `skills/_shared` directory and `scripts/remote-host` on `PATH`.
+- **Agent discovery**: Expose this directory via the host's skill search path. Python kernels read [PYSKILL.md](PYSKILL.md) (`skills.remote_host`); CLI agents read [SKILL.md](SKILL.md).
 
 ```sh
 remote-host hosts
-remote-host -H alpha run 'uname -a'
+remote-host -H example-target run 'uname -a'
 ```
 
 ```python
-result = await skills.remote_host.run("uname -a", host="alpha", quiet=True)
+result = await skills.remote_host.run("uname -a", host="example-target", quiet=True)
 ```
 
-`alpha` is an example SSH alias, not a built-in machine. Configure real destinations in your own SSH configuration. Host listing uses its native output; there is no `hosts --json` interface.
+`example-target` stands for an alias configured in your `~/.ssh/config` (`remote-host hosts` reads native SSH config and has no JSON mode).
 
-## Configuration and remote behavior
+## Execution modes and failure boundaries
 
-Authentication, users, ports, address families and jumps follow the system SSH configuration. The tool does not contain a personal host inventory. Pinning a host, interpreter and working directory uses the per-tool `pin.json` under `${XDG_STATE_HOME:-~/.local/state}/remote-host`; one tool's machine choice does not select another tool's machine.
+- **Bounded runs vs managed jobs vs persistent shells**: Use `run` for bounded commands (payloads stream over `stdin` without local shell expansion). Use `job start/list/wait/follow/tail/kill` for long-running work so you hold a job ID and real exit status. Use `send` / `peek` / `reset` (requires remote `tmux`) only when shell state must persist across calls.
+- **Transfers & verification**: `copy` stages and verifies file contents by default; `verify` and `manifest` compare trees or emit full manifests (`--quick` checks sizes only).
+- **Unknown outcomes**: If a mutation times out or SSH drops (e.g., exit `255`), closing the local client does not prove remote work stopped. `Result.remote_unknown` and `Result.outcome` (`"unknown"` vs `"exited"`) expose this explicitly—inspect the destination or job before retrying.
+- **Per-tool pins**: `use` persists default host/interpreter/cwd in `${XDG_STATE_HOME:-~/.local/state}/remote-host/pin.json`; each tool keeps its own machine selection.
 
-Optional network labels are read from `${XDG_CONFIG_HOME:-~/.config}/remote-host/networks.json`, a JSON object mapping CIDRs to descriptive strings. With no file, diagnostics use unlabeled addresses. For example:
+## Proxy and configuration
 
-```json
-{"192.0.2.0/24": "example network"}
-```
+- **LAN & reverse proxy**: Use `-P` / `run(proxy=True)` or `REMOTE_HOST_PROXY=host:port` when the remote host can reach your proxy directly. Across networks, `proxy-run` / `reverse_proxy()` opens a task-scoped SSH reverse tunnel bound strictly to remote loopback (requires remote `sh` and `lsof`, cleans up on exit, leaves SSH config untouched).
+- **Network labels**: Optional diagnostic labels from `${XDG_CONFIG_HOME:-~/.config}/remote-host/networks.json` (e.g., `{"192.0.2.0/24": "example network"}`).
 
-`REMOTE_HOST_PROXY=host:port` overrides the child-process proxy address. Direct proxy borrowing needs a destination that can reach the calling machine. `reverse_proxy` instead creates a private, temporary SSH forwarding connection to an explicitly selected alias; it requires suitable remote `sh` and `lsof` support and does not change the user's SSH configuration or start a proxy service. Read [host and proxy behavior](references/hosts-and-proxy.md) and the [CLI reference](references/cli.md).
+See [CLI reference](references/cli.md), [Python reference](references/python.md), [hosts and proxy](references/hosts-and-proxy.md), and [copy and verify](references/copy-verify.md). Payloads execute with the authenticated account's real permissions; this is not a sandbox.
 
-SSH destinations must already have the required command or interpreter. Remote native desktop control also requires computer-use and its dependencies on the destination. Missing commands fail; there is no fallback to this machine and no automatic tool installation.
+## Tests and license
 
-## Safety and development
-
-Payloads run with the authenticated user's real permissions. This is not a sandbox. Read resolved paths before changing files, preserve symlink destinations, and verify transferred content. A timed-out mutation has an unknown outcome until checked; do not blindly replay it. Desktop screenshots and command output can contain private data. Authentication prompts and permission changes require explicit user action.
-
-From the sibling-directory checkout:
+Run isolated unit tests from `skills/`:
 
 ```sh
 uv run --project remote-host python -m unittest discover -s remote-host/tests -q
 ```
 
-Tests use isolated fixtures and do not prove that a user's SSH destination is reachable. This directory is licensed under [MIT](LICENSE).
+MIT. See [LICENSE](LICENSE).

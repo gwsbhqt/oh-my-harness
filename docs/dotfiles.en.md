@@ -1,64 +1,58 @@
 [中文](dotfiles.md) | English
 
-# Public code, personal configuration
+# Using with Dotfiles
 
-[← Documentation](README.en.md) · [Repository layout](architecture.en.md#why-the-directories-look-this-way)
+[← Docs](README.en.md) · [Repository Layout](architecture.en.md#repository-layout)
 
-oh-my-harness provides reusable code, tests, examples, and documentation. Dotfiles choose components, place entry points, and configure accounts and machines. Use symlinks, your own configuration manager, or manual registration. The maintainer's private repository is not required.
+`oh-my-harness` distributes reusable plugins, skills, tests, and documentation. Your own `dotfiles` and local state directories decide which components are installed, where entry points live, and which machines or model accounts are configured.
 
-## Recommended dependency direction
+## Dependency Direction and Boundaries
 
 ```mermaid
 flowchart LR
     O["oh-my-harness
 Reusable source · tests · docs"] --> B["Local build artifacts"]
     D["Personal dotfiles
-Selections · links · local settings"] --> P["Your DSH profile"]
+Selections · symlinks · local config"] --> P["Your DSH profile"]
     B --> P
     P --> R["Local DSH and skill entry points"]
-    S["Runtime state and credentials
-Tool-specific state directories"] -.-> R
+    S["Runtime state & credentials
+Tool-specific state dirs"] -.-> R
 ```
 
-Public code provides defaults and configuration interfaces. Personal configuration selects and combines them. Public builds and tests must not require private directories, accounts, or network services. Runtime state stays out of the source tree.
+Public builds and tests never read private directories, accounts, or internal services, and runtime state never writes back into the source tree:
 
-| Public repository | Personal configuration or state directories |
+| Lives in `oh-my-harness` | Lives in personal config / state dirs |
 | --- | --- |
-| Reusable plugins, skills, and shared code | Model accounts, keys, and personal preferences |
-| Examples with reserved addresses and fictional accounts | Machine inventories, SSH aliases, private service addresses |
-| Synthetic test inputs and public demos | Real transcripts, screenshots, and browser profiles |
-| Dependencies, licenses, and build checks | Installation choices, entry-point symlinks, runtime caches |
+| Reusable plugins, skills, and shared code | Model accounts, API keys, personal preferences |
+| Examples using reserved addresses and fictional accounts | Host inventories, SSH aliases, private endpoints |
+| Synthetic test fixtures and sanitized demos | Real transcripts, screenshots, browser profiles |
+| Dependency manifests, licenses, build checks | Profile selections, symlinks, runtime caches |
 
-## One source, several entry points
+## One Source, Several Entry Points
 
-Keep oh-my-harness as an independent checkout or a Git submodule in your dotfiles. A submodule records the public URL and a commit. Commit public changes and the parent repository's updated submodule pointer separately.
-
-A fictional layout:
+Use `oh-my-harness` either as a standalone checkout or as a Git submodule inside your dotfiles, committing public changes and the parent submodule pointer separately:
 
 ```text
 workspace/
 ├── oh-my-harness/              Public source
 └── personal-config/
-    ├── profile/               Your DSH configuration
-    └── trusted-skills/        Links only to reviewed skills
+    ├── profile/               Your DSH profile
+    └── trusted-skills/        Symlinks to reviewed skills only
 ```
 
-Here, a profile link dependency can point to `../../oh-my-harness/dsh-python-repl`; trusted skill links point to the corresponding public source directories. Preserve complete skill directories and adjacent shared support. Follow each [component's instructions](components.en.md).
+Here, a profile links plugins via `"link:../../oh-my-harness/dsh-python-repl"` and your skill directory symlinks to `skills/<name>`. Keep one source of truth in `oh-my-harness` rather than copying source files into dotfiles and diverging. Whenever paths move, re-verify profile dependencies, CLI symlinks, and running processes.
 
-Avoid maintaining separate source copies in dotfiles and the public repository. Old entry points can remain as links, with fixes made in the public source. Before moving source, check profile dependencies, command and skill entry points, and running processes. A working-looking interface does not prove a path change reached the final consumer.
+## Optional External Integrations
 
-## Make optional integrations explicit
+`dsh-use` session discovery, dispatch, receipts, and settled waits work standalone, and model selection can read `tiers.normal` / `tiers.fast` from plugin settings or take an explicit model ID. **This repository does not ship a model quota service**: `quota` queries an external compatible provider when present and returns `quota-unavailable` otherwise. See [dsh-use configuration](../dsh-use/README.en.md#configuration).
 
-`dsh-use` session discovery, dispatch, receipts, and waiting work independently. Model selection can use its own `tiers.normal` and `tiers.fast` settings or an explicitly selected model. **This repository does not ship a model quota service implementation.** The `quota` command needs an additional compatible integration and returns `quota-unavailable` without a report. Missing optional data must not be presented as real usage. See [control plugin configuration](../dsh-use/README.en.md#configuration).
+## Moving a Capability Out of Private Dotfiles
 
-## Move one capability out of private configuration
+Before upstreaming a component from personal configuration:
 
-Migrate a complete, verifiable capability. It should meet these criteria:
-
-1. Build and test from a clean checkout without private plugins or unreleased shared directories.
-2. Inject environment differences through explicit arguments or settings; use reserved values such as `127.0.0.1` and `example.com` in examples.
-3. Document licensing, provenance, installation, removal, failures, and limits.
-4. Preserve the original failure shape with fictional fixtures. Review media and Git history separately.
-5. After validating the public version, replace private entry points with links and verify the final consumer loads the public source.
-
-Credentials, real incident logs, and machine-specific settings stay private. Candidates that still need independent dependencies or live acceptance can document those gaps and ship when ready.
+1. Ensure it builds and passes tests from a clean checkout without private directories or unreleased services.
+2. Inject environment specifics via flags or config files; use reserved addresses (`127.0.0.1`, `192.0.2.0/24`, `example.com`) in examples.
+3. Preserve licenses and upstream provenance, and document install, removal, failure modes, and limits.
+4. Preserve the real failure shape using fictional fixtures, and audit media and Git history separately for leaks.
+5. Once verified, replace the private copy with a symlink or submodule pointer to the public component.

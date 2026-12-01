@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="560" viewBox="0 0 1120 560" role="img" aria-label="Compaction Curve">
+<rect x="0" y="0" width="1120" height="560" rx="16" fill="#0D1117"/>
+<text x="40" y="40" fill="#FBBF24" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11" font-weight="700" letter-spacing="1.6">COMPACTION BOUND · BENCHMARKS/RESULTS.JSON</text>
+<text x="40" y="74" fill="#F0F6FC" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="25" font-weight="800">无上限保留 vs dsh-compaction-bound（10 → 10K 条用户消息）</text>
+<text x="40" y="100" fill="#B1BAC4" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="13">直接导入生产限额函数测量：附录在 100 条后保持 ~10.6K UTF-16 码元（~2,650 est. tokens），1 万条时缩减 340 倍</text>
+<rect x="40" y="122" width="690" height="412" rx="12" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+<rect x="122" y="353.4578613785063" width="560" height="11.913334563273281" rx="0" fill="#271C0B" opacity="0.65"/>
+<line x1="122" y1="426.5" x2="682" y2="426.5" stroke="#21262D" stroke-width="1"/>
+<text x="110" y="430.4691358024691" fill="#8B949E" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11" text-anchor="end">1K</text>
+<line x1="122" y1="358.8" x2="682" y2="358.8" stroke="#21262D" stroke-width="1"/>
+<text x="110" y="362.8148148148148" fill="#8B949E" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11" text-anchor="end">10K</text>
+<line x1="122" y1="291.2" x2="682" y2="291.2" stroke="#21262D" stroke-width="1"/>
+<text x="110" y="295.1604938271605" fill="#8B949E" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11" text-anchor="end">100K</text>
+<line x1="122" y1="223.5" x2="682" y2="223.5" stroke="#21262D" stroke-width="1"/>
+<text x="110" y="227.50617283950615" fill="#8B949E" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11" text-anchor="end">1M</text>
+<line x1="122" y1="176.2" x2="682" y2="176.2" stroke="#21262D" stroke-width="1"/>
+<text x="110" y="180.21783180541502" fill="#8B949E" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11" text-anchor="end">5M</text>
+<text x="110" y="150" fill="#8B949E" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10.5" text-anchor="middle">UTF-16 码元 (log)</text>
+<polyline fill="none" stroke="#EF4444" stroke-width="2.6" stroke-dasharray="7,4" points="158.0,422.8 320.7,320.9 483.3,253.4 646.0,185.7"/>
+<polyline fill="none" stroke="#F59E0B" stroke-width="3.2" points="158.0,422.8 320.7,357.0 483.3,357.1 646.0,357.0"/>
+<line x1="158.0" y1="166" x2="158.0" y2="440" stroke="#21262D" stroke-width="1" opacity="0.5"/>
+<text x="158.0" y="462" fill="#F0F6FC" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" font-weight="600" text-anchor="middle">10</text>
+<circle cx="158.0" cy="422.8" r="5" fill="#EF4444" stroke="#161B22" stroke-width="1.8"/>
+<circle cx="158.0" cy="422.8" r="5.5" fill="#F59E0B" stroke="#161B22" stroke-width="1.8"/>
+<text x="168.0" y="426.8261923561686" fill="#B1BAC4" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11" font-weight="700">1,132</text>
+<line x1="320.7" y1="166" x2="320.7" y2="440" stroke="#21262D" stroke-width="1" opacity="0.5"/>
+<text x="320.66666666666663" y="462" fill="#F0F6FC" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" font-weight="600" text-anchor="middle">100</text>
+<circle cx="320.7" cy="320.9" r="5" fill="#EF4444" stroke="#161B22" stroke-width="1.8"/>
+<circle cx="320.7" cy="357.0" r="5.5" fill="#F59E0B" stroke="#161B22" stroke-width="1.8"/>
+<text x="320.66666666666663" y="308.8587252680573" fill="#F87171" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5" font-weight="700" text-anchor="middle">36,394</text>
+<text x="320.66666666666663" y="379.0031451721701" fill="#FBBF24" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5" font-weight="700" text-anchor="middle">10,636</text>
+<line x1="483.3" y1="166" x2="483.3" y2="440" stroke="#21262D" stroke-width="1" opacity="0.5"/>
+<text x="483.3333333333333" y="462" fill="#F0F6FC" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" font-weight="600" text-anchor="middle">1,000</text>
+<circle cx="483.3" cy="253.4" r="5" fill="#EF4444" stroke="#161B22" stroke-width="1.8"/>
+<circle cx="483.3" cy="357.1" r="5.5" fill="#F59E0B" stroke="#161B22" stroke-width="1.8"/>
+<text x="483.3333333333333" y="241.41864097918474" fill="#F87171" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5" font-weight="700" text-anchor="middle">361,296</text>
+<text x="483.3333333333333" y="379.108307960776" fill="#FBBF24" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5" font-weight="700" text-anchor="middle">10,598</text>
+<line x1="646.0" y1="166" x2="646.0" y2="440" stroke="#21262D" stroke-width="1" opacity="0.5"/>
+<text x="646.0" y="462" fill="#F0F6FC" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" font-weight="600" text-anchor="middle">10,000</text>
+<circle cx="646.0" cy="185.7" r="5" fill="#EF4444" stroke="#161B22" stroke-width="1.8"/>
+<circle cx="646.0" cy="357.0" r="5.5" fill="#F59E0B" stroke="#161B22" stroke-width="1.8"/>
+<text x="646.0" y="173.71282223827473" fill="#F87171" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5" font-weight="700" text-anchor="middle">3,619,298</text>
+<text x="646.0" y="378.97829322909394" fill="#FBBF24" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5" font-weight="700" text-anchor="middle">10,645</text>
+<text x="402.0" y="486" fill="#B1BAC4" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle">对话中的用户消息数</text>
+<line x1="624.0" y1="195.7" x2="624.0" y2="347.0" stroke="#10B981" stroke-width="1.6" stroke-dasharray="3,3"/>
+<rect x="550.0" y="259.34555773368436" width="86" height="24" rx="12.0" fill="#0D261E" stroke="#065F46" stroke-width="1"/>
+<text x="593.0" y="272.34555773368436" fill="#34D399" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10.5" font-weight="600" text-anchor="middle" dominant-baseline="central">340× smaller</text>
+<line x1="68" y1="510" x2="96" y2="510" stroke="#EF4444" stroke-width="2.6" stroke-dasharray="6,3"/>
+<text x="104" y="514" fill="#B1BAC4" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="11.5">无上限逐字保留（随消息线性增长）</text>
+<line x1="354" y1="510" x2="382" y2="510" stroke="#F59E0B" stroke-width="3.2"/>
+<text x="390" y="514" fill="#FBBF24" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700">dsh-compaction-bound（稳态 ~10.6K）</text>
+<rect x="750" y="122" width="330" height="174" rx="12" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+<rect x="768" y="138" width="134" height="20" rx="10.0" fill="#271C0B" stroke="#92400E" stroke-width="1"/>
+<text x="835.0" y="149.0" fill="#FBBF24" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="600" text-anchor="middle" dominant-baseline="central">DEFAULT BUDGETS</text>
+<text x="768" y="178" fill="#F0F6FC" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700">生产默认值（results.json）</text>
+<text x="768" y="204" fill="#FBBF24" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11" font-weight="600">userMessageChars</text>
+<text x="908" y="204" fill="#F0F6FC" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11" font-weight="700">8,000</text>
+<text x="966" y="204" fill="#8B949E" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="11">近期用户原话</text>
+<text x="768" y="226" fill="#FBBF24" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11" font-weight="600">userIndexChars</text>
+<text x="908" y="226" fill="#F0F6FC" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11" font-weight="700">2,000</text>
+<text x="966" y="226" fill="#8B949E" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="11">旧消息索引与合并</text>
+<text x="768" y="248" fill="#FBBF24" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11" font-weight="600">summaryChars</text>
+<text x="908" y="248" fill="#F0F6FC" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11" font-weight="700">12,000</text>
+<text x="966" y="248" fill="#8B949E" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="11">模型分节摘要目标</text>
+<text x="768" y="270" fill="#FBBF24" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11" font-weight="600">retainTokens</text>
+<text x="908" y="270" fill="#F0F6FC" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11" font-weight="700">12,000</text>
+<text x="966" y="270" fill="#8B949E" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="11">近期历史保留估算</text>
+<rect x="750" y="312" width="330" height="222" rx="12" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+<rect x="768" y="328" width="130" height="20" rx="10.0" fill="#0D261E" stroke="#065F46" stroke-width="1"/>
+<text x="833.0" y="339.0" fill="#34D399" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="600" text-anchor="middle" dominant-baseline="central">MEASURED CASES</text>
+<text x="768" y="366" fill="#F0F6FC" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700">消息保留与合并明细</text>
+<line x1="768" y1="398" x2="1062" y2="398" stroke="#21262D" stroke-width="1"/>
+<text x="768" y="390" fill="#8B949E" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700">消息数</text>
+<text x="834" y="390" fill="#8B949E" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700">全文</text>
+<text x="882" y="390" fill="#8B949E" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700">索引</text>
+<text x="930" y="390" fill="#8B949E" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700">合并</text>
+<text x="994" y="390" fill="#8B949E" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700">附录 token</text>
+<text x="768" y="422" fill="#F0F6FC" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5" font-weight="700">10</text>
+<text x="834" y="422" fill="#B1BAC4" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5">10</text>
+<text x="882" y="422" fill="#B1BAC4" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5">0</text>
+<text x="930" y="422" fill="#B1BAC4" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5">0</text>
+<text x="994" y="422" fill="#34D399" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5" font-weight="700">283</text>
+<text x="768" y="448" fill="#F0F6FC" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5" font-weight="700">100</text>
+<text x="834" y="448" fill="#B1BAC4" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5">22</text>
+<text x="882" y="448" fill="#B1BAC4" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5">23</text>
+<text x="930" y="448" fill="#B1BAC4" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5">55</text>
+<text x="994" y="448" fill="#34D399" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5" font-weight="700">2,659</text>
+<text x="768" y="474" fill="#F0F6FC" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5" font-weight="700">1,000</text>
+<text x="834" y="474" fill="#B1BAC4" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5">22</text>
+<text x="882" y="474" fill="#B1BAC4" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5">22</text>
+<text x="930" y="474" fill="#B1BAC4" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5">956</text>
+<text x="994" y="474" fill="#34D399" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5" font-weight="700">2,650</text>
+<text x="768" y="500" fill="#F0F6FC" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5" font-weight="700">10,000</text>
+<text x="834" y="500" fill="#B1BAC4" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5">22</text>
+<text x="882" y="500" fill="#B1BAC4" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5">22</text>
+<text x="930" y="500" fill="#B1BAC4" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5">9,956</text>
+<text x="994" y="500" fill="#34D399" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.5" font-weight="700">2,662</text>
+<text x="768" y="522" fill="#8B949E" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="10">注：仅计附录，按 ceil(UTF-16 码元 / 4) 估算</text>
+</svg>

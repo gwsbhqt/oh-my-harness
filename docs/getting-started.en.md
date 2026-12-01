@@ -1,109 +1,154 @@
 [中文](getting-started.md) | English
 
-# Start with one plugin
+# Getting Started
 
-[← Documentation](README.en.md) · [All components](components.en.md)
+[← Docs](README.en.md) · [Component Catalog](components.en.md)
 
-After installing the Antigravity workbench, open a new desktop conversation. In the first cell, define `samples = [3, 5, 8]` and run `len(samples)`. In the second, run only `sum(samples)`. Expand both `run_code` calls in that conversation. Both should have `status="ok"`, with results `3` and `16`. [Install the Antigravity workbench](../agy-python-repl/README.md#install)
+Pick the track that fits your host. No maintainer dotfiles or full-repo install is required.
 
-To upgrade the desktop workbench from source, build the standalone plugin directory, validate it, and install it. Close conversations running the old plugin and open a new one to verify the update. **Restart** in the Kernel Inspector restarts the current conversation’s Python process. An existing conversation may receive updated instructions once the app has loaded the new hooks.
+---
 
-On first launch, uv prepares Python and the locked dependencies for the current OS user. On a new machine or with an empty cache, go online and run the two cells above until you see `3` and `16`. If the plugin is listed as enabled but the startup log reports missing Python or a package, restore download access and retry on the same machine as the same user.
+## Track A: Standalone CLI Skills (Any Shell or Agent)
 
-Once prepared, the local tool can restart with uv in offline mode (`UV_OFFLINE=1`). This setting controls dependency downloads. Desktop conversations using a cloud model still need a connection to the model service.
-
-For project Python skills, set `cwd` to the project directory in the first call to a new kernel. At startup, the workbench looks for Python skills in `.agents/skills/`. To use another project’s skills, start a new kernel in that project. Run `await skills.describe("skill-name")` to read the instructions for a known skill.
-
-To try an independent CLI, make a contact sheet from two of your own images. [Standalone image examples](../skills/shot-sheet/README.en.md#common-operations)
-
-The steps below install persistent Python in DSH.
-
-## 1. Prepare the environment
-
-Follow the [Python plugin requirements](../dsh-python-repl/README.en.md#requirements-and-supported-platforms) for macOS, DSH, Node.js, pnpm, and uv. Use a model with tool calling. uv can manage the interpreter and kernel dependencies; the first launch may download them.
-
-Read the [trust boundaries](../SECURITY.en.md). This bundle replaces DSH's TypeScript execution backend with Python and disables workflow entries that depend on the original backend. It runs trusted code without an operating-system sandbox.
-
-## 2. Clone and check
-
-Keep the full repository. Plugin builds need the adjacent `tooling/`; remote operation skills need `skills/_shared/`.
+All four device and media skills install independently via [uv](https://docs.astral.sh/uv/) (Python 3.12+ for `browser-use` / `computer-use`, Python 3.10+ for `remote-host` / `shot-sheet`):
 
 ```sh
 git clone https://github.com/gwsbhqt/oh-my-harness.git
 cd oh-my-harness
-REV="$(git rev-parse HEAD)"  # Pin this checkout; replace it with a saved full commit to reproduce that version
+
+uv tool install ./skills/shot-sheet
+uv tool install ./skills/browser-use
+uv tool install ./skills/computer-use   # macOS only, requires Xcode Command Line Tools
+uv tool install ./skills/remote-host
+```
+
+Verify the installed entry points offline:
+
+```sh
+shot-sheet --help
+browser-use --browser chrome tools
+computer-use --local capabilities --json
+remote-host hosts
+```
+
+See [shot-sheet README](../skills/shot-sheet/README.en.md) for local contact-sheet, before/after diff, and frame-extraction flags.
+
+---
+
+## Track B: Antigravity Desktop Workbench (`agy-python-repl`)
+
+`agy-python-repl` provides a persistent Prime Python kernel, the Kernel Inspector side pane, a `PreToolUse` hook redirecting shell commands into the kernel, and `agy-use` for cross-session messaging.
+
+### 1. Bundle, validate, and install
+
+From the repository root:
+
+```sh
+bundle_dir="$(mktemp -d)" &&
+sh agy-python-repl/scripts/bundle.sh "$bundle_dir" &&
+agy plugin validate "$bundle_dir" --strict &&
+agy plugin install "$bundle_dir" &&
+agy plugin list --json
+```
+
+`bundle.sh` copies `python-repl-core` and `dsh-python-repl/vendor/prime` into `_bundled/`, producing a self-contained plugin directory with no checkout dependency. On first launch, `scripts/start_mcp.sh` uses `uv` to provision Python 3.14 and locked dependencies under `PLUGIN_DATA`; subsequent launches work with `UV_OFFLINE=1`.
+
+### 2. Verify cross-turn persistence
+
+Open a new conversation in Antigravity and run two cells:
+
+1. Cell 1: `samples = [3, 5, 8]; len(samples)` (returns `3`).
+2. Cell 2: `sum(samples)` (returns `16`).
+
+To discover project-local Python skills under `.agents/skills/`, set `cwd` to that project directory in the first cell; run `await skills.describe("skill-name")` to inspect a skill's API.
+
+### 3. Upgrade
+
+Let active Python calls finish, then re-run `bundle.sh`, `agy plugin validate --strict`, and `agy plugin install`. Reload the Python REPL MCP server under **Customizations → Installed → MCP Servers** and open a new conversation to verify. (**Restart** in the Kernel Inspector restarts only the current conversation's Python process, not the MCP server holding older code.)
+
+---
+
+## Track C: DeepSeek Harness Plugins (`dsh-*`)
+
+The steps below use `dsh-python-repl` as the example. Every other `dsh-*` plugin follows the same workflow.
+
+### 1. Prerequisites
+
+- **Host**: macOS with [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) and PTC enabled.
+- **Toolchain**: Node.js `^22.19.0 || >=24.0.0`, pnpm, and [uv](https://docs.astral.sh/uv/) (provisions Python 3.14 by default; minimum 3.11).
+- **Trust boundaries**: Read [SECURITY.en.md](../SECURITY.en.md) before installing. `dsh-python-repl` replaces DSH's TypeScript PTC engine with Python and disables workflow entries that depend on the TS backend.
+
+### 2. Clone, check, and build
+
+Keep the full repository layout (builds depend on adjacent `tooling/`, `.git`, and `python-repl-core/`):
+
+```sh
+git clone https://github.com/gwsbhqt/oh-my-harness.git
+cd oh-my-harness
+REV="$(git rev-parse HEAD)"
 git checkout --detach "$REV"
-printf 'source commit: %s\n' "$REV"
+
 pnpm run check:public
 pnpm --dir dsh-python-repl install --frozen-lockfile
 pnpm --dir dsh-python-repl run check
 ```
 
-The public check needs only Node.js and Git and checks documentation and repository contracts. The plugin check runs type checking, builds, and tests in the component's development environment. Passing these checks does not install the plugin into DSH.
+You can also inspect or check multiple plugins at once via `node tooling/cli.mjs list` or `node tooling/cli.mjs check dsh-python-repl dsh-use`.
 
-GitHub Source code is only a source snapshot: it contains neither DSH's built `lib/` nor an installable AGY directory, and DSH builds also need `.git`. Keep the full commit above; neither a moving `main` nor a component version uniquely identifies an artifact. See the [maintenance guide](maintenance.en.md) for built artifacts, verification, platform installation, and rollback.
+### 3. Link into your DSH profile
 
-## 3. Link it into your DSH profile
-
-DSH calls a configuration set a profile. **Merge** the link dependency and bundle registration into its package manifest, preserving existing entries. Adjust the relative path from that profile directory to your source checkout:
+Merge the plugin dependency and bundle entry into your DSH profile's `package.json`, adjusting the relative `link:` path to match your checkout:
 
 ```json
 {
   "dependencies": {
-    "dsh-python-repl": "link:../../src/oh-my-harness/dsh-python-repl"
+    "dsh-python-repl": "link:../../path/to/oh-my-harness/dsh-python-repl"
   },
   "dsh": {
-    "profile": { "bundles": ["dsh-python-repl"] }
+    "profile": {
+      "bundles": ["dsh-python-repl"]
+    }
   }
 }
 ```
 
-If your macOS terminal cannot find `dsh`, first add the command bundled with the desktop app to this terminal. Adjust the path if you installed the app outside the standard Applications folder.
+If `dsh` is not in your shell `PATH` on macOS, add the desktop app's bundled CLI:
 
 ```sh
 export PATH="/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin:$PATH"
 dsh --version
 ```
 
-Replace `workbench` with the name of the profile you just edited, then install its dependencies.
+Install the profile dependencies and restart DSH (replace `workbench` with your profile name):
 
 ```sh
 dsh plugin --profile workbench install
 ```
 
-Run DSH's startup check. Once it passes, restart the app and open a new session. The bundle already registers its loader entry; do not add a second insert. See the [component installation guide](../dsh-python-repl/README.en.md#install-from-this-repository) for configuration and removal.
+The bundle already registers its loader entry; do not add a duplicate `insert`. When combining multiple plugins, consider adding [dsh-doctor](../dsh-doctor/README.en.md) to run offline build checks and isolated startup probes before restarting.
 
-**Restart** in the DSH kernel tab restarts the Python process for the current DSH conversation.
+### 4. Verify kernel state
 
-## 4. Verify that a variable survives
+In a fresh DSH session, ask the agent to run two cells:
 
-Ask the agent to run both cells in the same new conversation.
+> In cell 1, define `samples = [3, 5, 8]` and return `len(samples)`. In cell 2, run `sum(samples)` without reassigning `samples`.
 
-> In the first cell, create `samples = [3, 5, 8]` and return only its length. In the second, calculate `sum(samples)` without assigning it again. Report both results.
+Seeing `3` then `16` confirms in-session variable reuse. Serializable objects survive kernel or DSH restarts via automatic snapshots; each new conversation gets its own isolated kernel and snapshot store.
 
-The results should be `3` and `16`. This verifies variable reuse in the current session. It does not verify restart recovery, external service permissions, or real business outcomes.
+---
 
-The kernel saves snapshots automatically. The original conversation can restore variables that were saved successfully before a restart. Each new conversation has its own kernel and snapshot, even if you choose the same kernel name in Antigravity. To continue the calculation there, save the numbers to a JSON file, then read the file in the new conversation and assign the result to `samples`.
+## Layer on More Capabilities
 
-For a larger example, run the [fictional log measurement](../benchmarks/README.en.md) or read the [persistent kernel guide](dsh-python-repl.en.md).
-
-## Add the next capability
-
-| What you want next | Installation entry |
+| Next goal | Start here |
 | --- | --- |
-| Control a running DSH from another agent, dispatch work, and await results | [dsh-use](../dsh-use/README.en.md#install) |
-| Operate a web page or desktop app | [browser-use](../skills/browser-use/README.en.md) · [computer-use](../skills/computer-use/README.en.md) |
-| Work on another machine | [remote-host](../skills/remote-host/README.en.md) |
-| Improve long conversations, background events, or the interface | [Choose by problem](components.en.md) |
+| Control a running DSH, dispatch tasks, wait on receipts | [dsh-use](../dsh-use/README.en.md) |
+| Wake a session from background logs or builds | [dsh-monitor](../dsh-monitor/README.en.md) |
+| Bounded compaction, output guards, image & prompt hygiene | [Component Catalog · Context Hygiene](components.en.md#3-context-hygiene) |
+| Pinned-commit builds, checksums, and rollback | [Maintenance](maintenance.en.md) |
 
-Adding a Python skill to a trusted directory executes its code when imported. See [using dotfiles](dotfiles.en.md) for directory layout, symlinks, and personal configuration.
+## Troubleshooting
 
-## If something fails
-
-- **Build failure:** keep the complete exit status and error; check the component's environment requirements.
-- **No new capability in DSH:** check the active profile's link, bundle registration, and actual restart. Edited source does not replace a loaded module.
-- **Variable missing in the next cell:** check the session, kernel reset state, and any restore-loss report.
-- **To return to a working version**, reinstall the previously verified artifact for the host you use. [Rollback steps](maintenance.en.md)
-- **Uncertain external action:** inspect the original target and receipt before sending or clicking again.
-
-Use fictional reproductions in public issues. Report account data, real logs, or security findings [privately](../SECURITY.en.md).
+- **Build manifest or missing-file errors**: Confirm `.git`, `tooling/`, and `python-repl-core/` are present beside the plugin directory and re-run `pnpm run check`.
+- **Changes not visible in DSH**: Rebuild the linked plugin and restart DSH; editing profile metadata alone does not reload cached Node modules.
+- **Missing variable in cell 2**: Confirm both cells ran in the same session, or check cell 1's restore summary for any unserializable variables skipped across a restart.
+- **Public issues**: Attach only fictional reproductions; report security findings privately via [SECURITY.en.md](../SECURITY.en.md).

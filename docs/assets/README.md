@@ -2,24 +2,35 @@
 
 # 图示与演示素材
 
-首页使用一张可编辑的结构示意图，以及已有日志演示的节选。示意图解释能力分组，不代表运行画面；GIF 和截图来自真实操作，输入使用虚构数据。
+本目录包含适配 GitHub 亮/暗主题（`prefers-color-scheme: dark`）的 SVG 架构与数据图，以及使用虚构输入录制的真实交互截图和 GIF。
 
-下表说明已有素材的内容及再次录制时要保留的证据。原始私人会话和账号资料不随仓库发布。各部件的说明链接到对应录屏和截图。
+## 架构与数据图示（SVG）
 
-| 文件 | 需要录制的真实操作和证据 | 用在哪里 |
+每组图示提供中文（`*-light.svg` / `*-dark.svg`）与英文（`*-light.en.svg` / `*-dark.en.svg`）四个变体，通过 `<picture>` 标签自适应主题：
+
+| 图示组 | 展示内容 | 引用位置 |
 | --- | --- | --- |
-| [overview.svg](overview.svg) · [英文版](overview.en.svg) · [手机](overview-mobile.svg) · [手机英文](overview-mobile.en.svg) | 手写 SVG 结构示意：持久数据、多会话协作、电脑操作。没有性能数值或伪造界面。 | [首页](../../README.md)。 |
-| `python-data-locality.gif` | 把真实终端输出节选与真实 DSH 会话回放放在一起。两边筛选同一份虚构日志，会话中复用内存变量。标明节选，并展示 [results.json](../../benchmarks/results.json) 中两项可重复的文本量估算。 | [dsh-python-repl 部件说明](../../dsh-python-repl/README.md)。 |
-| `controller-worker.gif` | 使用两个已授权的测试会话。主控发送明确任务，记录回执后停止轮询。长工执行任务。展示通知送达、主控检查，以及实际的纠正或验收。不要编造用量或耗时计数。 | [dsh-use 部件说明](../../dsh-use/README.md)。 |
-| [two-tabs.png](two-tabs.png) | 旧版 browser-use 在两份相同的虚构清单中只勾选第一份，两页读回 1/3 和 0/3。图中是当时的实拍。 | [原版步骤与截图](../browser-use.md#two-tabs) · [浏览器设计](../design/browser-control.md)。 |
-| [browser-use.gif](browser-use.gif) | 旧版 browser-use 在本地示例页填写并勾选，再读回结果。 | [归档版本与录像](../browser-use.md#two-tabs)。 |
-| `computer-use.gif` | 已录制并审查：绑定 macOS 文本编辑窗口，使用虚构清单，修改两项，并通过原生文字读回核对。16 秒动图展示八个标有节选说明的截图步骤。 | [computer-use 部件说明](../../skills/computer-use/README.md)。 |
-| `monitor.gif` | 跟随一个本地事件来源，产生已知示例事件。结束 Agent 当前轮次，再发出事件，展示会话被唤醒并采取行动。说明使用哪种投递模式。不能让模型轮询、重复启动监控器或伪造事件到达。 | [dsh-monitor 部件说明](../../dsh-monitor/README.md)。 |
-| `bounded-display.png` | 录下真实的大段虚构输出，包含实际显示的开头、结尾和完整文本保存位置。核对保存内容与保留的 Python 值。它演示交互执行环境 REPL 的输出预算，不是模型输出流防护。 | [dsh-python-repl 部件说明](../../dsh-python-repl/README.md)。 |
-| `remote-host.png` | 使用明确授权的测试目标，进行只读检查或复制虚构样例。展示实际选中的机器和内容核对结果。隐藏账号与网络信息。 | [remote-host 部件说明](../../skills/remote-host/README.md)。 |
+| `hero-{light,dark}{,.en}.svg` | DeepSeek Harness 与 Antigravity 双宿主接入四层能力的总体架构 | [首页](../../README.md) |
+| `benchmark-impact-{light,dark}{,.en}.svg` | 四面板实测对比：DSH 48 轮、Antigravity 48 轮、万行日志局部性与有界压缩 | [首页](../../README.md) · [评测总览](../../benchmarks/README.md) |
+| `architecture-{light,dark}{,.en}.svg` | 宿主、Prime 内核、跨会话编排、上下文治理与设备技能的分层职责 | [架构与源码地图](../architecture.md) |
+| `python-loop-{light,dark}{,.en}.svg` | 传统工具循环与持久 Python 内核（含快照恢复）的对照流程 | [dsh-python-repl](../../dsh-python-repl/README.md) · [agy-python-repl](../../agy-python-repl/README.md) · [数据局部性设计](../design/python-data-locality.md) |
+| `controller-worker-{light,dark}{,.en}.svg` | 主控派单、保存回执、长工执行、非阻塞唤醒与独立验收闭环 | [dsh-use](../../dsh-use/README.md) · [主控与长工设计](../design/controller-worker.md) |
+| `compaction-curve-{light,dark}{,.en}.svg` | 10 / 100 / 1,000 / 10,000 条消息下无界原话与有界压缩体积的对数曲线 | [dsh-compaction-bound](../../dsh-compaction-bound/README.md) · [三代压缩设计](../design/three-generations-of-compaction.md) |
 
-私人窗口、通知、账号数据、机器标识、用户名、私有路径、菜单栏身份信息和凭据都不能进入录制区域。优先只录相关窗口。发布前审查抽取的帧。不要为了让演示更逼真而登录账号。
+## 实拍截图与录屏（PNG / GIF）
 
-素材应紧凑，适合放进部件说明。如果加速播放，要在画面中标明倍速。事件流中断或操作未确认时，必须保留不确定性，不能剪成虚假的成功。素材合入后检查所有写到的路径。某段录制通过审查后，删除相关文档中对应的待录说明。尚未完成的录制仍保留提示。
+所有截图与录屏均在隔离测试环境中以虚构输入完成，不含真实账号、私有地址或主机身份：
 
-[首页](../../README.md)上的 CI 徽章链接到 GitHub Actions，许可徽章链接到 MIT 许可证。
+| 文件 | 内容 | 引用位置 |
+| --- | --- | --- |
+| `python-data-locality.gif` | 对比同一份虚构万行日志：直接输出全量文本 vs 持久 Python 聚合与跨轮复用 | [dsh-python-repl](../../dsh-python-repl/README.md) |
+| `bounded-display.png` | REPL 对 6,000 行虚构输出展示首尾截断并保留完整落盘路径 | [dsh-python-repl](../../dsh-python-repl/README.md) |
+| `controller-worker.gif` | 两个测试会话协作：主控派单留回执后等待，唤醒后独立复算验收 | [dsh-use](../../dsh-use/README.md) |
+| `monitor.gif` | 本地事件源触发后台唤醒并驱动会话推进的完整过程 | [dsh-monitor](../../dsh-monitor/README.md) |
+| `computer-use.gif` | 绑定 macOS 文本编辑窗口写入并修改虚构清单，读回原生文本核对 | [computer-use](../../skills/computer-use/README.md) |
+| `remote-host.png` | 指定 SSH 测试目标执行只读命令并核对回执与校验摘要 | [remote-host](../../skills/remote-host/README.md) |
+| [two-tabs.png](two-tabs.png) · [browser-use.gif](browser-use.gif) | 两个同标题本地清单页仅先开页被勾选（`1/3` vs `0/3`）及页面填写回读录像 | [browser-use](../../skills/browser-use/README.md#two-tabs) · [浏览器设计](../design/browser-control.md) |
+
+仓库另在 `.github/social-preview.png`（1280×640）提供 GitHub OpenGraph 预览图，并在 [benchmarks/python-repl/results/round-002/scores.png](../../benchmarks/python-repl/results/round-002/scores.png) 提供 DSH 重跑逐轮交付图。
+
+重新生成或录制任何素材时，需先渲染检查帧画面与文字对齐，确保无私密信息残留，并运行 `pnpm run check:public` 校验引用。

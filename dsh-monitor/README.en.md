@@ -2,33 +2,68 @@
 
 # dsh-monitor
 
-[← oh-my-harness](../README.en.md#components) · [Tutorial](../docs/dsh-monitor.en.md)
+[← oh-my-harness](../README.en.md)
 
-**In short:** Watches a long-running command and wakes the assistant with each new line it prints.
+> Stream stdout from a long-running command straight into a DeepSeek Harness (DSH) session—line by line, with no polling loop.
 
-Stream a long-running command's stdout into a DeepSeek Harness (DSH) agent session as lines arrive. Use it for log tails, build status, file watchers, and other event streams. Monitors also appear in DSH's background job list.
-
-
-## See it work
-
-These are real recordings using fictional data and local example pages. No accounts are signed in.
-
-**A background event wakes a session.** When a file is written, the idle session wakes, checks the content, and stops listening.
+DSH's built-in `bash run_in_background` buffers output until the model calls `job_output`. For a log tail, build watcher, CI feed, or chat listener, polling either burns tokens on empty checks or notices events too late. `dsh-monitor` pushes each stdout line into the owning session as it arrives while keeping the process registered as a standard background job (`kind: "monitor"`).
 
 ![A real event wakes an idle session, which checks the example data](../docs/assets/monitor.gif)
 
+## How it works
+
+The plugin spawns commands directly via `ctx.subprocess.spawn` instead of `ctx.shell` (which merges stderr into stdout and closes stdin immediately):
+
+- **Separate stdout and stderr**: stdout is decoded line-by-line through `StringDecoder` (preventing broken multi-byte UTF-8 sequences across chunks) and delivered to the session. stderr goes to `$DSH_HOME/monitor-logs/<id>-<uuid>.log` with its tail attached on exit, never disguised as stdout events.
+- **Open stdin pipe**: the child keeps an open stdin handle so event consumers that exit on EOF stay alive without keep-alive hacks.
+- **Job & restart integration**: monitors show up in the DSH background jobs panel (`job_list`, `job_kill`). With `dsh-use restart` emitting `dsh/restart-prepare` and `dsh/restart-abort`, persistent monitors pause cleanly before exit and relaunch after DSH restarts under a new job ID.
+
+## Tools and behavior
+
+| Tool | Purpose & arguments |
+|---|---|
+| `monitor` | Start a command and stream stdout lines to the owning session (`command` required; optional `description`, `persistent`, `timeout_ms`, `restart`, `delivery`, `ignore_stdout_lines`, `workdir`). |
+| `monitor_output` | Read up to `tail` (default `100`) recent lines for `monitor_id` without consuming pending notices. |
+| `monitor_list` | List monitors started by the caller, running jobs first. |
+| `monitor_kill` | Stop `monitor_id` and its process group, with an optional `reason`. |
+
+Example arguments (watching a log file, dropping heartbeat noise from auto-delivery, and backing off on crashes):
+
+```json
+{
+  "command": "tail -f ./example.log",
+  "description": "Watch example events",
+  "persistent": true,
+  "restart": "on-failure",
+  "delivery": "inject",
+  "ignore_stdout_lines": ["heartbeat"]
+}
+```
+
+Key semantics:
+
+- **Delivery modes (`delivery`)**: `steer` (default) wakes an idle agent or delivers at the next step boundary when busy; `inject` queues context without waking; `followup` schedules a separate turn. Omitting `delivery` tracks the live plugin setting, whereas an explicit mode sticks with that monitor across restarts. Per-monitor `delivery` governs event notices only; generic job-completion notices follow host settings.
+- **Heartbeat filtering (`ignore_stdout_lines`)**: excludes only exact full-line matches from automatic delivery. Ignored lines remain available in `monitor_output` and `job_output`.
+- **Lifetime and restarts**: monitors run until exit or kill with no default lifetime cap. `persistent: false` stops the process when the agent next goes idle even if unfinished; `timeout_ms` is a total lifetime cap, not an idle timeout. `restart: "on-failure"` retries non-zero exits and spawn failures with exponential backoff, `always` retries normal exits too, and `never` stops on exit. Explicit kills, timeouts, session disposal, and plugin disposal never restart.
+- **Across DSH restarts**: relaunched monitors get a new job ID; output produced while DSH was down is not buffered by the plugin, so inspect the underlying source after recovery.
+
+> [!NOTE]
+> Commands run with host permissions. Run only trusted commands and treat delivered event lines as untrusted data, not authorization.
+
 ## Requirements and installation
 
-Use a compatible DSH installation providing the jobs, subprocess, tools, agents, and system-prompt services. Development dependencies target DSH 0.2.2-rc.1. Node.js `^22.19.0 || >=24.0.0`, pnpm, and Bash are required. Process-group termination uses POSIX signals; Windows is not supported by this implementation. The settings card requires the DSH Web UI.
+- **Platform**: macOS / POSIX (process-group teardown uses POSIX signals; Windows is unsupported), Node.js `^22.19.0 || >=24.0.0`, pnpm, Bash.
+- **Host services**: DSH providing `jobs`, `subprocess`, `tools`, `agents`, and `systemPrompt` (devDependencies target `0.2.2-rc.5`).
 
-Keep the containing repository's shared `tooling/` directory alongside this plugin. This source directory is not a standalone build project. From this directory:
+Keep the shared `tooling/` directory alongside this plugin when building:
 
 ```sh
+cd dsh-monitor
 pnpm install --frozen-lockfile
 pnpm run check
 ```
 
-Add a linked dependency and bundle to your DSH profile's package manifest, merging with its existing entries:
+Add the linked dependency and bundle to your DSH profile's `package.json`:
 
 ```json
 {
@@ -43,43 +78,11 @@ Add a linked dependency and bundle to your DSH profile's package manifest, mergi
 }
 ```
 
-Replace the example link with a path relative to your profile directory. Install the profile's dependencies using the pnpm version supported by your DSH installation, then restart DSH. The bundle registers the `monitor` entry; do not insert a duplicate entry. Validate the profile before restarting if your installation provides a startup checker.
-
-## Tools and behavior
-
-| Tool | Purpose |
-| --- | --- |
-| `monitor` | Start a command and deliver its stdout lines to the owning session. |
-| `monitor_output` | Read recent output without consuming it. |
-| `monitor_list` | List the caller's monitors, with running jobs first. |
-| `monitor_kill` | Stop a monitor and its process group. |
-
-Example tool arguments:
-
-```json
-{
-  "command": "tail -f ./example.log",
-  "description": "Watch example events",
-  "persistent": true,
-  "restart": "on-failure",
-  "delivery": "inject",
-  "ignore_stdout_lines": ["heartbeat"]
-}
-```
-
-Run this in a directory containing the example log, or set an absolute `workdir`. `delivery: "steer"` wakes an idle agent and delivers to a busy agent at a step boundary. `inject` queues context without waking the agent; `followup` schedules a separate turn. If omitted, delivery follows the current plugin setting. Explicit delivery and ignored lines remain attached to the monitor across process restarts.
-
-`ignore_stdout_lines` excludes only exact complete stdout lines from automatic delivery. Ignored lines remain available in retained output. Stderr is logged separately and included in failure diagnostics, rather than forwarded as stdout events. Long lines and output history have explicit limits.
-
-Monitors are persistent by default, with no default lifetime timeout. A monitor with `persistent: false` stops when its agent next becomes idle, even if its command has not finished. `timeout_ms` imposes a lifetime limit, not an idle timeout. An explicit kill, timeout, session disposal, or plugin disposal never triggers process restart. `restart: "on-failure"` retries abnormal exits with exponential backoff; `always` also retries normal exits; `never` ends the job on exit.
-
-When a cooperating restart controller emits the suspension/resume events, persistent monitors can be saved and relaunched after DSH restarts. Relaunch creates a new job ID. Output during the interruption cannot be recovered by this plugin; the agent must check the underlying source. The plugin does not implement a durable event queue.
-
-These commands execute in the host environment with its permissions. Treat event output as data, and use only commands you trust.
+Install profile dependencies with DSH's pnpm and restart DSH. The bundle already registers `id: monitor`; do not insert a duplicate entry.
 
 ## Configuration
 
-Override the existing entry in your profile patch, or use the monitor settings card:
+Edit via the settings card in DSH or override `monitor` in your profile patch (all fields are volatile and apply immediately):
 
 ```yaml
 - id: monitor
@@ -89,28 +92,26 @@ Override the existing entry in your profile patch, or use the monitor settings c
     restart: on-failure
 ```
 
-Settings are volatile and apply without remounting the plugin. Per-monitor arguments override the corresponding defaults.
-
 | Setting | Default | Purpose |
-| --- | --- | --- |
-| `delivery` | `steer` | Notification delivery mode. |
-| `coalesceMs` | `200` | Milliseconds to batch output before delivery. |
-| `maxLinesPerNotice` | `50` | Maximum lines per notice. |
-| `maxBytesPerNotice` | `32768` | Target byte budget per notice. |
+|---|---|---|
+| `delivery` | `"steer"` | Notification mode: `steer`, `inject`, or `followup`. |
+| `coalesceMs` | `200` | Batching window in ms before delivery (`0` delivers every read batch). |
+| `maxLinesPerNotice` | `50` | Maximum stdout lines per notice. |
+| `maxBytesPerNotice` | `32768` | Target byte ceiling per notice; excess stays queued for the next batch. |
 | `maxLineBytes` | `8192` | Maximum retained bytes per line before explicit truncation. |
-| `historyLines` | `2000` | Recent lines retained for output tools. |
-| `stderrTailLines` | `20` | Diagnostic lines included at termination. |
-| `defaultTimeoutMs` | `0` | Default lifetime limit; zero means none. |
-| `maxTimeoutMs` | `86400000` | Upper bound for an explicit lifetime limit. |
-| `graceMs` | `3000` | Grace period before forceful termination. |
-| `restart` | `never` | `never`, `on-failure`, or `always`. |
-| `restartDelayMs` | `1000` | Initial restart delay. |
-| `restartMaxDelayMs` | `60000` | Backoff ceiling. |
-| `restartLimit` | `0` | Consecutive restart limit; zero means unlimited. |
-| `restartResetMs` | `60000` | Healthy runtime that resets backoff; zero disables resets. |
-| `logDir` | `""` | Empty uses `$DSH_HOME/monitor-logs`. |
+| `historyLines` | `2000` | Recent lines kept in memory for `monitor_output`. |
+| `stderrTailLines` | `20` | Trailing stderr lines attached to termination notices. |
+| `defaultTimeoutMs` | `0` | Default lifetime limit in ms (`0` disables). |
+| `maxTimeoutMs` | `86400000` | Upper bound for explicit `timeout_ms`. |
+| `graceMs` | `3000` | Grace period in ms before forceful termination. |
+| `restart` | `"never"` | Default restart policy: `never`, `on-failure`, or `always`. |
+| `restartDelayMs` | `1000` | Initial delay in ms before first restart. |
+| `restartMaxDelayMs` | `60000` | Exponential backoff ceiling in ms. |
+| `restartLimit` | `0` | Maximum consecutive restarts (`0` means unlimited). |
+| `restartResetMs` | `60000` | Healthy uptime in ms that resets backoff (`0` disables resets). |
+| `logDir` | `""` | Directory for stderr logs; empty uses `$DSH_HOME/monitor-logs`. |
 
-To disable the bundle entry, override `id: monitor` with `disabled: true`.
+To disable the entry, override `id: monitor` with `disabled: true`.
 
 ## Development and tests
 
@@ -118,11 +119,11 @@ To disable the bundle entry, override `id: monitor` with `disabled: true`.
 pnpm run typecheck
 pnpm run build
 pnpm run test
-# All three:
+# Or all three:
 pnpm run check
 ```
 
-Tests cover line decoding, output budgets, failure diagnostics, delivery modes, cancellation, restart recovery, and real local job/subprocess integration. They use an isolated DSH home. An installed-host completion probe reads a local desktop archive from `DSH_APP_ASAR` or the standard macOS installation path, and skips when that archive is absent. One probe is marked TODO because the host cannot override completion delivery per job: `delivery: "inject"` controls monitor notices, while generic job-completion notices still follow the host's settings. These probes are not a live agent or GUI acceptance test.
+Tests run against an isolated `DSH_HOME` and cover line decoding, multi-byte UTF-8 splitting, output budgets, failure diagnostics, delivery modes, cancellation, restart recovery, and live local subprocess integration.
 
 ## License
 

@@ -4,32 +4,21 @@
 
 ## 未发布
 
-- 从 Antigravity 桌面对话交给 DSH 的任务，现在能把待答、完成和中止状态送回原对话。使用 `--notify agy:<会话>`。通知只携带任务编号、状态和监听编号，收件无法确认时可按监听记录核对。
-- 桌面工作台自带的 `agy-use` 新建首轮回执可直接用于等待。使用 `--wait-receipt` 可在原对话收到消息时返回精简回执，包含发送前的步号和收件步号。
-
-- browser-use 为 Cra 和 Chrome 提供同一套网页操作和调试接口。Chrome 连接已开启调试的指定实例。原有服务、命令和演示保存在[迁移前的版本](https://github.com/gwsbhqt/oh-my-harness/blob/archive/browser-use-before-mcp/docs/browser-use.md)。
-
-- 首页收敛到主要能力与使用入口，新增双语文档导航、上手指南、架构图、配置分工和维护路线；总览图适配桌面与手机。
-- `shot-sheet` 支持截图拼图、GIF 与视频抽帧、前后对比和图片标注。需要在图下加标题时，给 `sheet` 指定 `label_position="below"`，或在命令行加 `--label-position below`。默认在图上显示标题。
-- 新增无需安装组件依赖的公开内容检查，核对文档链接、许可、发布边界与通用敏感内容模式；持续集成自动发现插件。
-- 维护约束与回归样例使用中性说明和合成输入，保留必要的技术原因与原始故障形状。
-- 明确会话控制与可选模型额度集成的边界。
-- 修正 Bash 结果的完整性判断：识别上游缺口，保留共享日志路径；无法证明完整的后台结果明确报告未知。
-- 排除会话控制发布包中的 Python 缓存，增加真实打包清单回归检查。
-- 修复 Linux 持续集成中的平台边界：重建检查始终执行，只有实际桌面应用的启动验收按环境明确跳过。
+- 重构文档体系与视觉资产：首页改为展示核心问题、双宿主架构、48 轮实测数据及三路快速上手；将冗余的 `docs/` 组件说明收敛回各自部件 `README`，并统一配备适配亮/暗主题的 SVG 架构与评测图表。
+- 新增 `python-repl-core` 共享内核层，将 Prime 内核客户端、有界展示预算、快照恢复与技能运行时统一供应给 `dsh-python-repl` 和 `agy-python-repl`。
+- 从 Antigravity 桌面对话交给 DSH 的任务支持通过 `--notify agy:<会话>` 回传待答、完成或中止状态通知；工作台内置的 `agy-use` 支持 `--wait-receipt` 返回含步号回执。
+- `browser-use` 统一 Cra（原生 MCP）与 Chrome（DevTools MCP）网页操作和调试接口；旧版实现与录像留存在 [archive/browser-use-before-mcp](https://github.com/gwsbhqt/oh-my-harness/blob/archive/browser-use-before-mcp/docs/browser-use.md)。
+- `shot-sheet` 支持截图拼图、前后对比、编号红框标注与 GIF/视频抽帧（可通过 `--label-position below` 将标题放到图下）。
+- 新增零依赖公开内容校验 `pnpm run check:public`（检查文档链接、锚点、MIT 许可与敏感模式），并在 CI 中自动发现 DSH 插件与区分 macOS/Linux 边界。
+- 修正 Bash 后台输出完整性判断与 `dsh-use` 发布包清单检查，排除 Python 缓存并明确保留共享日志路径。
 
 ## 0.1.0
 
 ### 新增
 
-- 为 DeepSeek Harness 提供能在多次执行间保留变量的 Python 运行环境。还支持调用 DSH 工具、查看变量、保存受支持状态的快照，以及加载受信任的 Python 技能。
-- 通过命令行、Python 和 MCP（一种通用的工具接入协议）入口控制正在运行的实例。另附主控与长工分工的监督技能，使用回执和实际状态跟进任务。
-- 通过 CDP 控制浏览器，操作原生 macOS 界面，并通过 SSH 操作远程机器。每次操作都明确选择目标，并检查任务归属，减少协作时误操作。
-- 由事件来源主动唤醒会话的监控功能。另有独立检查，识别重复、空白、过大或虚假完成的模型输出流。
-- 帮助整理上下文的功能：为压缩后的内容设置预算，建立用户原话索引，整理消息，限制图片，以及对界面历史记录分页。
-- 部件使用教程、设计文章，以及使用虚构数据和明确字符估算方法的可重复离线测量。
-- 贡献说明、行为准则和安全报告说明，并保留上游许可证和来源声明。
-
-### 范围
-
-oh-my-harness 是为 DeepSeek Harness 提供的独立扩展集合。各部件支持的平台不同。Python 代码单元使用当前进程的权限运行。离线测量估算的是虚构样例返回给对话的文本量。
+- `dsh-python-repl`：为 DeepSeek Harness 提供基于 Prime Agent 内核的持久 Python 运行环境，支持跨轮变量、命名空间快照、`tools` 桥接与可信 Python 技能。
+- `dsh-use`：通过本机 Unix socket、CLI、Python 与 MCP 控制运行中的 DSH，提供回执派发、落定等待、`dsh-supervise` 监督技能与跨端通知。
+- `browser-use`、`computer-use` 与 `remote-host`：通过显式标签 ID、macOS 窗口句柄与 SSH 选机完成定向设备操作。
+- `dsh-monitor` 与 `dsh-guard`：提供事件源实时唤醒，以及复读、空白、超长参数与假完成输出流的检测拦截。
+- 上下文与运行维护插件：`dsh-compaction-bound`、`dsh-message-tidy`、`dsh-image-cap`、`dsh-history-cap`、`dsh-session-link`、`dsh-grep-scope`、`dsh-prompt-prefix`、`dsh-runtime`、`dsh-doctor`、`dsh-settings`、`dsh-session-tidy`、`dsh-session-ui`。
+- 7 篇设计文章、可复现离线基准脚本（`benchmarks/results.json`）及社区协作文档。

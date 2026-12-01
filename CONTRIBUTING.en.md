@@ -2,55 +2,57 @@
 
 # Contributing
 
-Start with a small problem, an observed result, and a proposed change. Discuss broad architecture, a new component, or a new dependency in an issue before investing in an implementation. This is an independent project with best-effort maintenance, not a support service with a response deadline.
+Start with a concrete, reproducible problem, observed behavior, and a focused proposal. Open an issue before introducing new components, broad refactors, or external dependencies.
 
-Read the [overview](README.en.md), the relevant component README, and the [security policy](SECURITY.en.md). Follow the [Code of Conduct](CODE_OF_CONDUCT.en.md). Use private vulnerability reporting for security findings; do not attach real accounts or session data to public reports.
+Read the [overview](README.en.md), the relevant component README, and [SECURITY.en.md](SECURITY.en.md), and follow the [Code of Conduct](CODE_OF_CONDUCT.en.md). Report vulnerabilities privately; never paste real credentials or session transcripts into public issues.
 
-## Work in the component that owns the behavior
+## Work Where the Code Lives
 
-DSH supplies the host runtime. Plugins live in the root `dsh-*` directories and use adjacent `tooling/`. The browser, desktop, and SSH (Secure Shell for remote connections) tools live in `skills/` with shared transport code in `skills/_shared`. Usage documents live in `docs/`; deeper reasoning belongs in `docs/design/`. Avoid copying a second parameter table into several places.
+- **DSH plugins** live in root `dsh-*` directories alongside `tooling/`; the **Antigravity plugin** lives in `agy-python-repl/`; the **shared Python core** lives in `python-repl-core/`.
+- **Standalone device and media skills** live in `skills/`, with shared transport and target selection in `skills/_shared/`.
+- **Guides** live in `docs/` and **design essays** in `docs/design/`. Keep authoritative config tables in each component's own README instead of duplicating them.
 
-Preserve upstream notices and provenance. Do not vendor another project's code without recording its source and license. Do not add a dependency on a component outside this repository or make a public component depend on an optional private integration.
+Preserve upstream licenses and provenance whenever vendoring code (see `dsh-python-repl/vendor/PROVENANCE.md`). Use strictly fictional fixtures (`192.0.2.0/24`, `example.com`)—never commit real emails, keys, private IPs, machine hostnames, or live workspace snapshots.
 
-Use fictional fixtures. No real names, account records, credential material, private addresses, machine identities, authenticated screenshots, or working-directory snapshots should enter a patch. An anonymized summary is usually more useful than an exported transcript. Preserve another contributor's work and staging choices.
+## Local Checks and Verification
 
-## Implement and verify
-
-Start with the public-content check, without installing component dependencies:
+Run the zero-dependency public repository check first:
 
 ```sh
 pnpm run check:public
 ```
 
-It checks local documentation links, public manifests, licensing, and explicit sensitive-content patterns. Human privacy review and live acceptance remain separate. See the [maintenance roadmap](docs/maintenance.en.md).
-
-Keep installation and component dependencies separate. Follow the component README's package-manager instructions rather than introducing a new workspace or installing everything in the repository root. A typical plugin check is:
+Run the shared tooling test suite when touching `tooling/`:
 
 ```sh
-pnpm --dir dsh-monitor install --frozen-lockfile
-pnpm --dir dsh-monitor run check
+pnpm run test:tooling
 ```
 
-Use the equivalent commands for the plugin you changed. Run Python skill checks in that skill's own documented environment. Desktop permissions, Swift integration, and other macOS behavior require the supported platform; do not claim a pure Linux test validates them. CI workflows may check portable parts without running a real desktop.
+Keep component dependencies isolated per directory rather than adding a root workspace. Check the specific plugin or skill you changed:
 
-For a defect, reproduce the original input shape and cover the failure boundary. Meaningful tests exercise actual contracts, error propagation, cancellation, and ownership. Do not add assertions that merely restate a harmless text edit. Shared changes need the affected consumers checked. If you cannot perform a live check, state what was checked and what remains unverified.
+```sh
+# Example DSH plugin check
+pnpm --dir dsh-monitor install --frozen-lockfile
+pnpm --dir dsh-monitor run check
 
-Plugin code is not necessarily reloaded just because a settings file changes. Use the host's startup checks before applying changes; follow the component's documented restart path and authorization. Do not use someone else's running session or desktop as an automated test fixture.
+# Example Python skill check
+uv run --no-project --with pytest --with pillow pytest skills/shot-sheet/tests -q
+```
 
-For documented measurement changes, run:
+- Reproduce defects with minimal fictional fixtures matching the original failure shape, covering error propagation, cancellation, and ownership boundaries.
+- When modifying `tooling/`, `python-repl-core/`, or `skills/_shared/`, run checks on affected downstream consumers.
+- Validate macOS Accessibility and Swift changes on real macOS; do not run automated tests against another user's live desktop or active sessions.
+
+When touching benchmark scripts or measured source (`dsh-compaction-bound`, etc.), verify hashes and outputs:
 
 ```sh
 python3 benchmarks/run.py --check benchmarks/results.json
 ```
 
-A changed source hash requires review. Regenerate deliberately after establishing why the results changed; do not remove the check to make it pass. Quote the estimator, input, boundary, and exclusions whenever a result is used. No synthetic result establishes provider bills or general productivity gains.
+## Submitting a Pull Request
 
-## Submit a reviewable change
+Use the [pull request template](.github/pull_request_template.md) and keep diffs focused:
 
-Explain the concrete problem, resulting behavior, and evidence. List commands actually run and their outcomes. Distinguish inspected test code, a test run, and a live end-to-end result. Include limitations and remaining external steps. For a visual change, provide real before/after evidence with private content removed; do not simulate a successful screen.
-
-Use the [pull request template](.github/pull_request_template.md). Keep the change focused; do not mix an unrelated cleanup or another contributor's edits into it. Human contributors remain responsible for code generated with agents, its provenance, its tests, and any external action it takes.
-
-## Community and release work
-
-The [changelog](CHANGELOG.en.md) describes release scope. A heading for an upcoming release does not prove its tag exists. Workflow files, repository settings, media recordings, tags, and publishing each require their own evidence and task authorization. Do not infer permission to deploy or change visibility from permission to edit documentation.
+1. State the problem, behavior delta, and exact commands executed with their outcomes.
+2. Distinguish automated unit/contract tests from live host verification.
+3. For visual or documentation edits, confirm rendered output and public-repo redline checks pass.

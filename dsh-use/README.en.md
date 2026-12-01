@@ -2,60 +2,64 @@
 
 # dsh-use
 
-[← oh-my-harness](../README.en.md#components) · [Tutorial](../docs/dsh-use.en.md)
+[← oh-my-harness](../README.en.md) · [Design essay: Controller and worker](../docs/design/controller-worker.en.md)
 
-**In short:** Remote-controls a running DSH: open sessions, hand out tasks, wait until they are really done, send notifications, restart.
+> Expose a running DeepSeek Harness (DSH) desktop instance over a private Unix socket so external agents can inspect sessions, dispatch bounded tasks with durable receipts, wait until work actually settles, answer questions, or route across SSH.
 
-Control a running DeepSeek Harness (DSH) instance from another local agent. The plugin exposes a private Unix socket, a CLI, an asynchronous Python API, and an MCP stdio server. It can inspect and manage sessions, dispatch work, preserve send receipts, wait for completion, notify the originating session, select models by tier, and operate remote instances through SSH.
+DSH's web server accepts only a one-time browser token injected at launch, and the `dsh` CLI starts a separate process—leaving external agents (Hermes, Claude Code, Codex, Antigravity) with no way to talk to the **live** instance. `dsh-use` runs inside DSH and exposes a local CLI, an async Python API (`skills.dsh_use`), and an MCP stdio server.
 
-**Platform: macOS only.** Node.js 22.19+ (or 24+), pnpm, Python 3, and the DSH desktop app are required. App launch, restart, notifications, and machine identification use macOS facilities. A graphical login is required when starting the desktop app through SSH.
-
-
-## See it work
-
-These are real recordings using fictional data and local example pages. No accounts are signed in.
-
-**A lead hands out work; a worker does it.** The lead dispatches and stops; when the worker finishes, the lead wakes up, recomputes the result, and accepts it.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../docs/assets/controller-worker-dark.en.svg">
+  <img alt="Controller dispatch, send receipt, worker execution, non-blocking wakeup, and independent verification flow" src="../docs/assets/controller-worker-light.en.svg">
+</picture>
 
 ![Real session excerpt: lead dispatches, worker executes, lead verifies](../docs/assets/controller-worker.gif)
 
 ## Install
 
-Build from the oh-my-harness checkout, retaining its shared `tooling/` directory. The offline checker is `tooling/doctor-cli.mjs`; its core and startup probes are included in this repository.
+**macOS only** (app launch, restart, system notifications, and machine identification use macOS APIs; launching the desktop app over SSH requires an active graphical login). Requires Node.js `^22.19.0 || >=24.0.0`, pnpm, Python 3, and the DSH desktop app.
+
+Keep the shared `tooling/` directory alongside this plugin when building:
 
 ```sh
-cd /path/to/plugins/dsh-use
-pnpm install
+cd dsh-use
+pnpm install --frozen-lockfile
 pnpm run check
 ```
 
-In the DSH profile's package manifest, add a linked dependency and the bundle:
+Add the linked dependency and bundle to your DSH profile's `package.json`, and add `dsh-use/bin` to `PATH`:
 
 ```json
 {
-  "dependencies": { "dsh-use": "link:../../path/to/plugins/dsh-use" },
-  "dsh": { "profile": { "bundles": ["dsh-use"] } }
+  "dependencies": {
+    "dsh-use": "link:../../path/to/oh-my-harness/dsh-use"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": ["dsh-use"]
+    }
+  }
 }
 ```
 
-Merge these entries with the existing manifest. Resolve the link relative to the profile, install its dependencies, and retain the profile's other bundles. Add this plugin's `bin/` directory to PATH. Run `dsh-use doctor --json` before restarting DSH. Changed plugin code requires a restart; a profile change alone does not clear Node's module cache.
+Install profile dependencies with DSH's pnpm. Run `dsh-use doctor --json` before restarting DSH; code updates require a full DSH restart to clear Node's module cache.
 
-For agents, expose `skills/dsh-use` and optionally `skills/dsh-supervise` through the agent's supported skill directories. Preserve the complete directories. The control skill includes `SKILL.md`, `PYSKILL.md`, references, and `src/dsh_use`. A Python skill loader imports the `dsh_use` package from that `src/` directory and makes it available as `skills.dsh_use`; other agents use the CLI. Do not duplicate one instruction document over the other.
+For agents, expose `skills/dsh-use` (and optionally `skills/dsh-supervise`) in the agent's skill directory. Keep the full directory intact: it ships `SKILL.md` (CLI), `PYSKILL.md` (Python), references, and `src/dsh_use` (loaded as `skills.dsh_use`).
 
-## Local use
+## Local use: inspect first, save receipts, wait until settled
 
-Local commands work without any shared remote-control package. Online commands require the plugin to be running. `help` and the capability handshake can run offline; `doctor`, `start`, and `restart` manage the desktop application's lifecycle.
+Inspect read-only state first, dispatch bounded work with a completion notification, save the returned `sessionId` and `since` sequence, and wait for settled completion:
 
 ```sh
 dsh-use health --json
 dsh-use sessions --limit 3 --json
 dsh-use pick fast --json
-dsh-use new example-workspace --model provider/model --effort high --json
-dsh-use send session-id 'Complete the requested change' --notify self --json
-dsh-use wait session-id --since 123 --settled --json
+dsh-use new example-workspace --tier fast --json
+dsh-use send WORKER_SESSION 'Revise the guide within scope and report checks run.' --notify LEAD_SESSION --json
+dsh-use wait WORKER_SESSION --since RECEIPT_SEQ --settled --json
 ```
 
-Use a registered workspace name to keep a new session in its workspace group. Absolute directories are also supported. A model route must exist in the running DSH model catalog. An explicit `--model` and `--effort` can be used instead of a tier.
+In a Python REPL with `skills.dsh_use` loaded (results preserve JSON, `exit_code`, `stdout`, and `stderr`; nonzero exits stay nonzero):
 
 ```python
 await skills.dsh_use.health()
@@ -63,11 +67,35 @@ await skills.dsh_use.sessions(limit=3)
 await skills.dsh_use.pick("fast")
 ```
 
-Python results retain the CLI JSON, `exit_code`, `stdout`, and `stderr`. A nonzero result is not converted into a successful call. After a send, preserve its session identifier and starting sequence; retrying a wait is different from resending a message. A successful monitor registration means the process started, not that its service is ready.
+Key semantics and exit codes:
+
+- **Settled completion (`--settled`)**: waits until the turn ends, the session is idle with an empty queue, no background jobs owned by the session (including subagents) are running, no subagents are active, no goal will auto-continue, and that state holds continuously for 3 seconds.
+- **Steering and interruption**: `send` queues for the next turn by default; `--now` injects into the active turn at the next step boundary (legacy `--steer`); `--interrupt` stops the current step first.
+- **Cross-host Antigravity notices**: pass `--notify self` inside Antigravity (`ANTIGRAVITY_CONVERSATION_ID`) or `notify="agy:<conversation_id>"` so settled completion sends a minimal status notice back over `bridge.sock`.
+- **Exit codes**: `0` success; `1` task failed/aborted or host error; `2` usage error, ambiguous session, or policy block; `10` waiting for user answer (`wait`/`chat`/`status`); `11` session idle with no new events since `--since`; `69` DSH not running or plugin unloaded; `124` wait timed out.
+
+### Recovering from failed `new` / `send` / `chat` calls
+
+A send receipt proves acceptance, not completion. When a send fails or the reply drops, inspect existing receipts and session history **before retrying `new` or resending**:
+
+| What happened | Recovery fields | Next step |
+|---|---|---|
+| First message sent, delivery unknown | `send-unconfirmed` in `error.details`; exception during send in top-level `data` (both hold `sessionId`, `since`, `requestId`, `sent: null`) | Run `dsh-use receipt <sessionId> <requestId>` with both full IDs; once confirmed, run `wait --since <since>` |
+| Session created, setup failed before send | Top-level `data` holds `created: true`, `sessionId`, `sent: false` | Run `dsh-use status <sessionId>` to inspect the existing session (first message not sent) |
+| Host returned no usable session ID | Top-level `data` holds `created: null`, `sent: false` | Run `dsh-use sessions --include-blank` on the same host to check recent sessions |
+| Existing-session `send` / `chat` threw before reply | Top-level `data` holds `sessionId`, `since`, `requestId`, `sent: null` (no `created`) | Check `receipt` to see if it entered the inbox or became a user message; `chat` does not auto-resend |
+
+## Command surface
+
+- **Lifecycle & checks**: `health`, `doctor`, `start`, `restart` (`--before`, `--detach`, `--notify`, `--kill`, `--quit-via`, `--install-app`), `upgrade`, `quit-check`, `restart-status`, `restart-watch`.
+- **Sessions & dispatch**: `workspaces`, `sessions`, `status`, `read`, `last`, `receipt`, `new`, `send`, `chat`, `wait`, `wait-idle`, `answer`, `cancel`, `queue`, `cwd`, `goal`, `schedule`, `fork`, `archive`/`unarchive`, `rename`.
+- **Models, quota & system**: `models`, `pick`, `model`, `quota`, `plugins`, `plugin install|remove|enable|disable`, `config`, `notify`, `notice`, `monitor`, `kill-jobs`, `web-url`, `open`, `tunnel close`, `api list|describe|call`.
+
+Run `dsh-use help [command]` for full flags. Every command accepts `--json` (`{ok:true,status,data}` or `{ok:false,error:{code,message}}`).
 
 ## Configuration
 
-Override the `dsh-use` entry in the profile patch. A `config` override replaces the bundle's configuration block: include both machine and service lists when supplying a layout. Defaults contain no machines or services.
+Override `dsh-use` in your profile patch (`config` replaces the bundle's block in full, so keep both `machines` and `services` when customizing):
 
 ```yaml
 - id: dsh-use
@@ -82,27 +110,21 @@ Override the `dsh-use` entry in the profile patch. A `config` override replaces 
 ```
 
 | Setting | Default | Behavior |
-| --- | --- | --- |
-| `readOnly` | `false` | Reject commands that write, including message sends, session changes, plugin changes, and configuration writes. |
-| `denyNamespaces` | `[credentials, terminal, dynamicCordisRunner, account]` | Block these internal API namespaces, including generic API calls. |
-| `waitSliceMs` | `30000` | Maximum server wait slice, from 1000 to 120000 ms; the CLI continues waiting in slices. |
-| `questionGraceMs` | `600000` | Grace period for answering agent questions after all UI windows close; 0 disables the extension, maximum 86400000 ms. |
-| `tiers.normal` / `tiers.fast` | `[]` / `[]` | Ordered `provider/model` lists used when a compatible optional tier service is absent. |
-| `quotaFromModelPrefix` | `[]` | Provider names whose model ID's first segment identifies its quota source, for example `relay/vendor/model` maps to `vendor` only if `relay` is configured. |
-| `machines` | `[]` | Remote machine inventory for the settings page. |
-| `services` | `[]` | Services and actions available on inventory machines. |
+|---|---|---|
+| `readOnly` | `false` | Reject write commands (sends, session edits, plugin installs, config writes). |
+| `denyNamespaces` | `[credentials, terminal, dynamicCordisRunner, account]` | Block these internal namespaces across all commands including `api call`. |
+| `waitSliceMs` | `30000` | Max server wait slice (`1000–120000` ms); CLI polls across slices automatically. |
+| `questionGraceMs` | `600000` | Grace window for `dsh-use answer` after all UI windows close (`0` disables, max `86400000` ms). |
+| `tiers.normal` / `tiers.fast` | `[]` / `[]` | Ordered `provider/model` fallback lists when no optional tier/quota provider is installed. |
+| `quotaFromModelPrefix` | `[]` | Provider names whose model ID prefix maps to the underlying quota source (e.g. `relay` maps `relay/vendor/model` to `vendor`). |
+| `machines` | `[]` | Remote machine inventory for the settings page (`id`, `label`, `hostname`, unique `slot` `0–9`, optional `secondary`). |
+| `services` | `[]` | Tunneled services on inventory machines (`id`, `label`, `port` `1–55526`, optional `on`, `check`, `open`, `actions`). |
 
-This repository does not ship a model quota service implementation. Session discovery, dispatch, receipts, and waiting work independently. Model selection can use the tier lists above or an explicitly selected model. The `quota` command needs an additional compatible integration and returns `quota-unavailable` without a report.
+Service command arguments expand `{base}`, `{port}`, `{localPort}`, and `{machine}` with fixed local tunnel ports at `port + 10000 + slot`; quoting supports bash, zsh, and fish. Without an optional quota integration, `quota` returns `quota-unavailable` and `pick` uses configured tier lists with a 10% reserve.
 
-When a compatible tier service is installed, its tier document and reserve percentage take precedence; recent failures can temporarily exclude a model. Otherwise the plugin uses its own lists, a 10% reserve, and available quota information. Missing quota is reported without inventing usage. When neither source configures tiers, the error explains how to configure them. Selection does not switch tiers.
+## Cross-machine routing
 
-Each machine has `id` (SSH alias), `label`, `hostname` (the remote `scutil --get LocalHostName` value), unique `slot` from 0 to 9, and optional `secondary: false`. The local machine is omitted from remote cards.
-
-Each service has `id`, `label`, and `port` from 1 to 55526. Optional fields are `on` (machine IDs; empty means all), `check` (argv; exit 0 means online), `open` (argv producing a URL beginning with the tunnel base), and `actions` (objects with `label`, `run` argv, and optional `confirm: false`). With no `check`, the port is probed; with no `open`, the tunnel URL opens directly. Arguments can contain `{base}`, `{port}`, `{localPort}`, and `{machine}` placeholders. Fixed local tunnel ports are `port + 10000 + slot`; duplicate IDs, slots, and colliding ports are rejected. Remote command arguments use quoting compatible with bash, zsh, and fish.
-
-## Cross-machine commands
-
-Remote CLI routing additionally requires OpenSSH aliases, noninteractive key authentication, compatible `dsh-use` installations on both machines, and the optional shared Python package `agentkit/remote`. The launcher discovers this checkout’s adjacent `skills/_shared` directory containing `agentkit`; `DSH_USE_SHARED_ROOT` explicitly overrides that location. Keep this shared directory when installing the remote-control skills. The remote shell must find the command and its runtimes.
+Remote routing requires OpenSSH aliases, noninteractive key auth, compatible `dsh-use` installs on both hosts, and the optional `agentkit/remote` package under `skills/_shared` (override with `DSH_USE_SHARED_ROOT`):
 
 ```sh
 dsh-use -H alpha health --json
@@ -112,41 +134,39 @@ dsh-use --local health --json
 dsh-use use local --json
 ```
 
-Only remote target selection and management load that shared package. Without it, remote requests fail with an installation hint and structured JSON when requested; they never execute on the local machine. A remembered remote target still requires remote support; `--local` explicitly overrides it. CLI SSH aliases come from shared remote support, while the settings-page inventory comes from `machines` and `services`; these are distinct sources.
+Without shared remote support, remote commands fail explicitly (never falling back to local execution). Cross-machine `send --notify self` records the remote receipt and watches completion on the originating machine; cross-machine `chat --notify self` is rejected before sending.
 
-Cross-machine `send --notify self` requires a session origin and compatible capability handshakes. The shared router records the remote send receipt and watches for completion on the originating machine. Cross-machine `chat --notify self` is rejected before sending.
+## MCP server (`dsh-use mcp`)
 
-## MCP
+Point your MCP client at the absolute path to `bin/dsh-use` with argument `mcp` (local stdio only; ignores pinned remote targets). Designed for clients like Raycast with a narrow task-scoped toolset (no global restarts, plugin management, or arbitrary API writes):
 
-Configure an MCP client to start the absolute path to `bin/dsh-use` with argument `mcp`. It is a local stdio server: stdout carries protocol messages and stderr carries logs. It does not inherit a remembered remote target. MCP supports discovering and reading existing sessions, attaching an existing session, creating and continuing tasks, answering task questions, and cancellation. It does not expose generic API writes, global restarts, or plugin/configuration changes. See [the MCP client guide](skills/dsh-use/references/raycast.md) for tools, state, permissions, and failure recovery.
+- Discovery & read-only: `dsh_list_workspaces`, `dsh_list_sessions`, `dsh_read_session`, `dsh_attach_session`
+- Idempotent task orchestration (requires `request_key`): `dsh_create_task`, `dsh_read_task`, `dsh_continue_task`, `dsh_answer_task`, `dsh_cancel_task`
 
-## dsh-supervise
+See [the MCP client guide](skills/dsh-use/references/raycast.md) for tool contracts and failure recovery.
 
-The bundled [dsh-supervise skill](skills/dsh-supervise/SKILL.md) coordinates a lead session and a worker session. The lead sets the task and checks milestones; the worker carries out an explicit checklist. The lead pauses while waiting and receives completion or exceptional-state notices, avoiding repeated model calls just to poll progress.
+## Supervision (`dsh-supervise`)
 
-Register a persistent watchdog through an existing local lead session, using the actual skill path:
+The bundled [dsh-supervise skill](skills/dsh-supervise/SKILL.md) splits planning and acceptance (lead session) from execution (worker session). The lead writes a bounded brief with an independently achievable endpoint and pauses; `watchdog.py` supplements completion notices with stall, outage, recovery, and checker-error alerts (add `--host alpha` inside the watchdog command for remote workers):
 
 ```sh
 dsh-use monitor LEAD_SESSION --cwd /path/to/project --label 'worker watchdog' --quiet \
-  --command 'python3 -I /path/to/plugins/dsh-use/skills/dsh-supervise/scripts/watchdog.py --lead LEAD_SESSION --worker WORKER_SESSION'
+  --command 'python3 -I /path/to/oh-my-harness/dsh-use/skills/dsh-supervise/scripts/watchdog.py --lead LEAD_SESSION --worker WORKER_SESSION'
 ```
 
-The watchdog sends notices for stalls, outages, recovery, and checker errors; repeated diagnostics go to stderr. Add `--host alpha` inside the watchdog command for a remote worker. Stop the returned monitor when supervision ends. The workflow supports direct model/effort selection as well as tiers.
+Stop the returned monitor when supervision ends, and verify actual deliverables against the brief at acceptance.
 
-## Security and results
+## Security and boundaries
 
-- The control server listens on `$DSH_HOME/dsh-use/dsh.sock`, not a TCP port. The containing directory is mode 0700 and the socket is mode 0600. It trusts programs running as the same OS user and has no additional local token boundary.
-- Settings-page endpoints use DSH's authenticated web API. SSH tunnels bind to loopback. Opening a returned URL does not expose its login token to the settings page.
-- `readOnly` and `denyNamespaces` constrain plugin commands. Lifecycle commands such as restart also stop active work; use the skill's authorization and restart rules.
-- A send receipt proves acceptance, not task completion. `wait --settled` also considers queued work, background jobs, child agents, and auto-continuing goals. Unknown send outcomes must be investigated before retrying.
-- Logs record command names, timing, and outcomes without message bodies. Sending messages, changing configuration, cancelling work, and sending external notifications remain subject to the user's authorization.
-- `DSH_HOME` selects the DSH state directory; `DSH_USE_SOCKET` overrides the CLI socket path and `DSH_APP` identifies the desktop app. These do not make a local socket into a remote service.
+- The control server listens on `$DSH_HOME/dsh-use/dsh.sock` (`0700` dir, `0600` socket) with no TCP listener, trusting processes under the same OS user. `DSH_HOME`, `DSH_USE_SOCKET`, and `DSH_APP` only select local paths and app bundles.
+- Settings-page tunnels bind to loopback only; opening `web-url` never leaks login tokens back to the settings UI.
+- Logs record command names, timing, and outcomes without message bodies. Sending messages, changing config, cancelling work, and dispatching notifications remain subject to user authorization.
 
-## Development
+## Development and tests
 
 ```sh
 pnpm run check
 python3 -I skills/dsh-supervise/scripts/test_watchdog.py
 ```
 
-The check runs type checking, a build, Node tests, and Python API tests. Shell-quoting tests exercise bash, zsh, and fish. More detailed lifecycle and protocol constraints are in [AGENTS.md](AGENTS.md). Licensed under [MIT](LICENSE).
+Covers typechecking, build, Node tests, Python API tests, bash/zsh/fish quoting, and watchdog tests. See [AGENTS.md](AGENTS.md) for lifecycle invariants. Licensed under [MIT](LICENSE).

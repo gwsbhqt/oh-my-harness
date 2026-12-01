@@ -1,0 +1,92 @@
+[中文](README.md) | English
+
+# agy-python-repl
+
+[← oh-my-harness](../README.en.md) · [Shared kernel core](../python-repl-core/README.en.md)
+
+> Persistent Prime Python kernel and side-pane inspector for Antigravity: variables and helpers persist across turns, multi-file search and test runs stay inside local Python, and only compact evidence enters chat.
+
+In Antigravity's 48-turn long-horizon benchmark ([`round-001`](../benchmarks/python-repl/results/round-001/README.md)), both standard tools and Python REPL scored `48/48`, while `agy-python-repl` cut tool calls from `273` to `139` (`-49%`), model steps from `236` to `182` (`-23%`), cached input tokens from `18.0M` to `10.0M` (`-44%`), and tool errors from `8` to `1` (`-88%`).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../docs/assets/python-loop-dark.en.svg">
+  <img alt="Traditional tool loop vs persistent Python kernel with snapshot recovery" src="../docs/assets/python-loop-light.en.svg">
+</picture>
+
+## Key capabilities
+
+### 1. Stateful kernels & conversation routing
+
+- **MCP server (`mcpServers.py` in `mcp_config.json`, tools `run` / `kernel_state` / `open_kernel_panel`, server module `src/agy_python_repl/server.py`)**: launched via `scripts/start_mcp.sh --conversation`, provisioning a dedicated Python `3.14` environment in `PLUGIN_DATA/venv` (defaults to `~/.gemini/antigravity/plugin_data/repl`) via `uv`.
+- **Session binding (`hooks.json`)**: `agy-python-repl-session` supplies conversation identity and workspace root; missing or conflicting registrations are rejected before touching any kernel.
+- **Shell redirection (`agy-python-repl-shell-redirect`)**: intercepts ordinary non-daemon `run_command` calls (file inspection, Python scripts, test/build runs) and routes them to `mcp_repl_py_run` so outputs stay out of context and state persists. Bypass when host terminal execution is genuinely needed: pass `IsDaemon=True`, prefix `AGY_HOST_SHELL=1` or `AGY_ACCOUNT=...`, append `# host-shell`, run interactive/privileged tools (`sudo`, `vim`, `less`, `tmux`), set `AGY_PYTHON_REPL_ALLOW_RUN_COMMAND=1`, or disable the hook in `hooks.json`.
+
+### 2. Data locality & high-density inspection
+
+Full objects stay in kernel memory; oversized streams truncate cleanly at head/tail and spill full captures to disk:
+
+![Bounded head/tail chat display with full values retained in kernel and spill file](../docs/assets/bounded-display.png)
+
+- **Prebound tools & stdlib**: `read`, `write`, `edit`, `bash`, `glob`, `grep`, `ToolCallError`, `asyncio`, plus `Path`, `json`, `os`, `re`, `sys`, `time`, `Counter`, `defaultdict`, `timedelta`, and `timezone`.
+- **Surgical Bash receipts (`_BashResult`)**: `r = await bash(...)` exposes `r.ok`, `r.summary()`, `r.errors()`, `r.tail()`, `r.exitCode`, `r.stdout.text`, and `r.stderr.text`—print `"ok"` on green runs and extract failure blocks on red runs. For spilled captures, `await repl.require_complete(r)` verifies byte count and SHA-256 before returning full stdout (pass `"stderr", check_exit=False` for failed command diagnostics).
+- **Inspection primitives**: `await repl.outline(target)` for AST/symbol/heading/key structure, `await repl.read_many(paths, limit=200)` for concurrent multi-file reads, `repl.profile(value)` for schema/nulls/quantiles/top values, and `repl.vars()`, `repl.helpers()`, `repl.preview()`, `repl.size()`, `repl.prune()`, and `repl.help()`.
+
+### 3. Snapshots, side-pane inspector & recovery copies
+
+- **Kernel Inspector**: view live bindings and cell history in Antigravity's side pane, or restart (save + replay in a fresh Python process) and reset kernels; also accessible programmatically via `kernel_state(action=...)` (`list`, `vars`, `history`, `snapshot`, `restore`, `restart`, `reset`).
+- **Atomic snapshots & object graphs**: commits data and manifest together, preserving single-underscore names, shared container identity, and linked openpyxl workbook/worksheet/cell graphs. Back up `PLUGIN_DATA/snapshots` and `PLUGIN_DATA/recovery` (including hidden directories) when moving state.
+- **Partial-restore protection & `save_copy`**: when an earlier snapshot restores only partially, automatic snapshot writes pause to protect the prior snapshot. Save new live variables to a session-local copy:
+
+```python
+saved = await repl.save_copy("rows", "summary")
+copies = await repl.list_copies()
+cp = await repl.read_copy(saved["copy_id"])
+rows = cp.value("rows")
+```
+
+### 4. Trusted Python skills & `repl.install`
+
+- **On-demand packages (`repl.install`)**: `await repl.install("openpyxl")` installs into `PLUGIN_DATA/venv` (honoring `UV_CONFIG_FILE` or user `uv.toml`; avoid source configs setting `[pip].target`). Call `kernel_state(action="restart")` if `stale` modules are reported.
+- **Trusted skills (`skills.*`)**: prepares declared `pyproject.toml` dependencies before the first user cell. Use `await skills.list()`, `await skills.describe("name")`, `await skills.ensure("name")`, and `await skills.retry("name")`.
+
+### 5. Desktop sidecar (`repl/app-bridge`)
+
+Enable `repl/app-bridge` (`sidecars/app-bridge/bridge.py`) in Antigravity Sidecars settings to expose local desktop conversation control over a user-owned Unix socket (`AGY_USE_SOCKET`) for the bundled [`agy-use` skill](skills/agy-use/SKILL.md).
+
+For cross-host handoffs to DSH, pass `--notify self` in shell commands (`ANTIGRAVITY_CONVERSATION_ID`) or `notify="agy:<conversation_id>"` in Python so settled DSH completion delivers a status-only notice back via `bridge.sock`.
+
+## Requirements and install
+
+Requires [uv](https://docs.astral.sh/uv/) to provision Python `3.14` and locked dependencies.
+
+**Build and install a standalone bundle from source:**
+
+```sh
+bundle_dir="$(mktemp -d)" &&
+sh agy-python-repl/scripts/bundle.sh "$bundle_dir" &&
+agy plugin validate "$bundle_dir" --strict &&
+agy plugin install "$bundle_dir" &&
+agy plugin list --json
+```
+
+From a pre-built unpacked bundle directory containing `plugin.json`:
+
+```sh
+agy plugin validate . --strict &&
+agy plugin install . &&
+agy plugin list --json
+```
+
+After updating, let active calls finish, reload the Python REPL server under **Customizations → Installed → MCP Servers**, and verify persistence across two cells in a new conversation (`samples = [3, 5, 8]` then `sum(samples)` → `16`).
+
+## Testing
+
+```sh
+cd agy-python-repl
+uv run --frozen --python 3.14 python -m unittest discover -s tests -v
+uv run --frozen --python 3.14 python -m unittest discover -s skills/agy-use/tests -v
+```
+
+## License
+
+MIT. See [LICENSE](../LICENSE).

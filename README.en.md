@@ -2,72 +2,163 @@
 
 # oh-my-harness
 
-**A toolbox for agents that keep working.**
-
-Keep intermediate Python results in DeepSeek Harness or the Antigravity desktop app, and coordinate work across sessions. The browser, desktop, and image tools also have standalone command-line entry points.
+Persistent Python kernels, multi-session orchestration, bounded context hygiene, and standalone device skills for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) and Antigravity.
 
 [![CI](https://github.com/gwsbhqt/oh-my-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/gwsbhqt/oh-my-harness/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-[Get started](docs/getting-started.en.md) · [All components](docs/components.en.md) · [Architecture](docs/architecture.en.md) · [Documentation](docs/README.en.md)
+[Try It in 2 Minutes](#try-it-in-2-minutes) · [Measured Impact](#measured-impact) · [What's Inside](#whats-inside) · [Engineering Notes](#engineering-notes) · [Docs](docs/README.en.md)
 
 <picture>
-  <source media="(max-width: 600px)" srcset="docs/assets/overview-mobile.en.svg">
-  <img src="docs/assets/overview.en.svg" alt="Three areas: keep data, share work, and reach computer tools. Concept diagram, not a runtime capture.">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.en.svg">
+  <img src="docs/assets/hero-light.en.svg" alt="oh-my-harness overview: DeepSeek Harness and Antigravity sharing persistent Python kernels, multi-session orchestration, bounded context, and device skills">
 </picture>
 
-This independently maintained project primarily supports macOS. Each host has its own plugin. [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Antigravity workbench](agy-python-repl/README.md)
+## Why this exists
 
-## How does each Python REPL revision perform?
+Long-running agent sessions usually fail in three predictable ways:
 
-After fixing conflicting final-answer instructions, DSH passed **42/48** turns in standard mode and **48/48** with Python REPL. All 48 final replies in each mode met the JSON format requirement. Standard mode resubmitted 46 replies, and REPL resubmitted 19. Future DSH runs use this standard-mode result as their baseline. AGY retains its original standard-mode baseline. [Full DSH rerun and turn-by-turn evidence](benchmarks/python-repl/results/round-002/README.md)
+1. **Raw tool outputs blow up context.** Dumping 10,000 log lines or multi-megabyte diffs into chat burns cached input budget and forces the model to spend attention on filtering that code handles in milliseconds.
+2. **Single-session loops stall or forget.** As transcripts grow, compaction drops early constraints, streams occasionally loop or false-complete, and one stuck session takes the whole task down with it.
+3. **Browser and desktop clicks hit the wrong target.** When two tabs share a title or two windows are both named "Draft," coordinate clicking turns into a race against whoever is typing.
 
-In the first run, DSH scored 2/48 in standard mode and 0/48 with the REPL. AGY scored 48/48 in both standard mode and the pinned REPL. All 94 failed DSH replies included prose outside the required answer. When the original grader checked the enclosed answers separately, 80 passed, 5 failed, 8 lacked the files needed for review, and 1 could not be parsed. The results cover one seed.
+Keep full intermediate objects in kernel memory and return only the answer and verifiable samples:
 
-[![Measured DSH and AGY delivery scores, elapsed time and standard-mode baselines](benchmarks/python-repl/results/trends.png)](benchmarks/python-repl/results/README.md)
+```python
+# Turn 1 — 10,000 log rows stay in memory; chat receives 87 est. tokens
+rows = [json.loads(line) for line in Path("app.log").read_text().splitlines()]
+errors = [r for r in rows if r["status"] >= 500]
+len(errors), {s: sum(1 for r in errors if r["service"] == s) for s in {"catalog", "checkout", "search"}}
+```
 
-[Download the offline dashboard](benchmarks/python-repl/results/dashboard.html?raw=1) · [Compare modes and review scoring failures](benchmarks/python-repl/results/README.md) · [First-run turn-by-turn scores](benchmarks/python-repl/results/round-001/scores.png)
+```python
+# Turn 2 — follow-up reuses `errors` directly without re-reading the file
+sorted(errors, key=lambda r: r["latency_ms"], reverse=True)[:3]
+```
 
-[Measurements and session transcripts](benchmarks/python-repl/results/README.md) · [Iteration history](benchmarks/python-repl/iterations/README.md) · [Task book and graders](benchmarks/python-repl/README.md)
+## Measured Impact
 
-<a id="components"></a>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmark-impact-dark.en.svg">
+  <img src="docs/assets/benchmark-impact-light.en.svg" alt="Four-panel measured impact: DSH 48-turn pass rate and output tokens, Antigravity 48-turn tool calls and cached input, 10K-row data locality, and 10K-message bounded compaction">
+</picture>
 
-## Where to start
+| Benchmark | Baseline | With Harness | Delta | Notes |
+| --- | --- | --- | --- | --- |
+| DSH 48-turn suite ([round-002](benchmarks/python-repl/results/round-002/README.md)) | 42/48 (Billing 11/16 · Upgrade 15/16) | **48/48** (16/16 across all 3 tracks) | **+6 turns**, 1st-try pass 1 → 29 | Output tokens **158K → 109K (-31%)**, input **-14%** |
+| Antigravity 48-turn ([round-001](benchmarks/python-repl/results/round-001/README.md)) | 48/48 (273 tool calls · 8 errors) | **48/48** (139 calls · 1 error) | Tool calls **-49%**, steps **-23%**, errors **-88%** | Cached input **18.0M → 10.0M (-44%)** |
+| 10K-row data locality ([results.json](benchmarks/results.json)) | 494,025 est. tokens raw dump | 87 est. tokens Python summary | **-99.98%** | Deterministic offline estimator |
+| 10K-message compaction ([results.json](benchmarks/results.json)) | Unbounded verbatim grows to 3.62M chars | `dsh-compaction-bound` holds at **~10.6K chars** | Flat cap (~2,650 est. tokens) | Retains recent tail + full user-message index |
 
-| What you want to do | Start here | What changes |
+Full turn-by-turn transcripts, offline dashboard, and reproduction scripts live in [benchmarks/](benchmarks/README.en.md) and [long-horizon eval records](benchmarks/python-repl/results/README.md).
+
+## Try It in 2 Minutes
+
+Pick the track that matches your host or workflow.
+
+### Track A: Standalone CLI skills (any agent or shell)
+
+Requires [uv](https://docs.astral.sh/uv/) (Python 3.12+ for `browser-use` / `computer-use`, Python 3.10+ for `remote-host` / `shot-sheet`):
+
+```sh
+uv tool install ./skills/shot-sheet
+uv tool install ./skills/browser-use
+uv tool install ./skills/computer-use   # macOS only, requires Xcode CLT
+uv tool install ./skills/remote-host
+
+shot-sheet --help
+browser-use --browser chrome tools
+computer-use --local capabilities --json
+remote-host hosts
+```
+
+### Track B: Antigravity (`agy-python-repl`)
+
+Bundle a self-contained plugin copy, validate strictly, and install:
+
+```sh
+bundle_dir="$(mktemp -d)" &&
+sh agy-python-repl/scripts/bundle.sh "$bundle_dir" &&
+agy plugin validate "$bundle_dir" --strict &&
+agy plugin install "$bundle_dir"
+```
+
+Open a fresh desktop conversation, run `samples = [3, 5, 8]; len(samples)` in cell 1, then `sum(samples)` in cell 2. Returning `3` and `16` confirms kernel persistence. See [agy-python-repl](agy-python-repl/README.en.md).
+
+### Track C: DeepSeek Harness (`dsh-*` plugins)
+
+Requires macOS, Node.js `^22.19.0 || >=24.0.0`, pnpm, and uv. Build and verify the plugin from the repo root:
+
+```sh
+pnpm --dir dsh-python-repl install --frozen-lockfile
+pnpm --dir dsh-python-repl run check
+```
+
+Add `dsh-python-repl` (and optionally `dsh-use`, `dsh-monitor`, `dsh-compaction-bound`, `dsh-guard`, etc.) as `link:` dependencies and `dsh.profile.bundles` in your DSH profile `package.json`, run `dsh plugin --profile <name> install`, and restart DSH. See [Getting Started](docs/getting-started.en.md) for the full profile snippet.
+
+## What's Inside
+
+Components are organized in four tiers and installed individually:
+
+### 1. Persistent Python Core
+
+| Component | Role | Docs |
 | --- | --- | --- |
-| Analyze files or logs in your host | [DSH persistent Python](dsh-python-repl/README.en.md) · [Antigravity workbench](agy-python-repl/README.md#install) | Read the files once and use the same variable to answer the next question. |
-| Make a contact sheet in a terminal | [Image tools](skills/shot-sheet/README.en.md) | Combine your own images with the standalone CLI. |
-| Share a long task across sessions | [Session control](dsh-use/README.en.md) | Dispatch with receipts, notify the lead when work settles, then review the result. |
-| Let an agent operate a computer | [Browser](skills/browser-use/README.en.md) · [Desktop](skills/computer-use/README.en.md) · [SSH](skills/remote-host/README.en.md) | Cra and Chrome share page and debugging APIs. Desktop actions target a window and SSH actions target a host. |
+| **python-repl-core** | Shared Prime kernel client, bounded preview, snapshot recovery, and skill loader | [README](python-repl-core/README.en.md) |
+| **dsh-python-repl** | Replaces DSH's TS PTC runner with persistent Python, snapshots, and host tool bridge | [README](dsh-python-repl/README.en.md) |
+| **agy-python-repl** | Antigravity MCP workbench with Kernel Inspector, `PreToolUse` shell redirect, and `agy-use` | [README](agy-python-repl/README.en.md) |
 
-Find context helpers, background events, output guards, and UI extensions in the [component catalog](docs/components.en.md). Choose components individually; each README owns its installation steps.
+### 2. Multi-Session & Event Loops
 
-## See one example
+| Component | Role | Docs |
+| --- | --- | --- |
+| **dsh-use** | Local socket, CLI, Python API, and MCP server for dispatch receipts, settled waits, and notices (includes `dsh-supervise`) | [README](dsh-use/README.en.md) |
+| **dsh-monitor** | Producer-driven background event wakeups so agents watch builds and logs without polling | [README](dsh-monitor/README.en.md) |
+| **dsh-session-link** | Compact cross-session pointers that fetch turns and search hits on demand | [README](dsh-session-link/README.en.md) |
 
-The same fictional log, returned two ways: display all the text on the left; aggregate it in persistent Python on the right, return the conclusion, and reuse the variable in the next step.
+### 3. Context Hygiene & Runtime Stability
 
-![Excerpts of real terminal output and a DSH session returning the same fictional log in two ways](docs/assets/python-data-locality.gif)
+| Component | Role | Docs |
+| --- | --- | --- |
+| **dsh-compaction-bound** | Bounded compaction keeping a fixed verbatim tail and capped user-message index | [README](dsh-compaction-bound/README.en.md) |
+| **dsh-guard** | Stream guard for repetition, whitespace, oversized args, and fake-done turns plus goal brakes | [README](dsh-guard/README.en.md) |
+| **dsh-message-tidy** | Provenance tags on reminders, task-named background jobs, and diff-only config updates | [README](dsh-message-tidy/README.en.md) |
+| **dsh-image-cap** | Downscales oversized attachments and caps per-turn image counts before model requests | [README](dsh-image-cap/README.en.md) |
+| **dsh-history-cap** | Paginates long session transcripts in the UI without altering model context | [README](dsh-history-cap/README.en.md) |
+| **dsh-grep-scope** | Adds an `all` search scope covering hidden/ignored files and surfaces unreadable paths | [README](dsh-grep-scope/README.en.md) |
+| **dsh-prompt-prefix** | Pins instructions, skill catalogs, and memory blocks in stable order for prefix caching | [README](dsh-prompt-prefix/README.en.md) |
+| **dsh-runtime** | Restores login-shell environment on desktop launch and preserves symlinks on config save | [README](dsh-runtime/README.en.md) |
+| **dsh-doctor** | Pre-restart diagnostics for profile dependencies, build manifests, and isolated startup | [README](dsh-doctor/README.en.md) |
+| **dsh-settings** | Unified settings pane with shared draft/discard/save controls for presets, skills, and quick replies | [README](dsh-settings/README.en.md) |
+| **dsh-session-tidy** | Bulk-archives finished one-off workspace sessions with undoable archive support | [README](dsh-session-tidy/README.en.md) |
+| **dsh-session-ui** | Live active jobs, clickable file paths, stall diagnostics, and one-click session ID copy | [README](dsh-session-ui/README.en.md) |
 
-Excerpts from recorded results. The text-size measurements use fixed fictional input and exclude model bills and overall speed. [Reproduce it](benchmarks/README.en.md) · [Dispatch and review demo](dsh-use/README.en.md#see-it-work) · [Archived browser demo](docs/browser-use.en.md#two-tabs)
+### 4. Device & Media Skills
 
-## What is worth exploring
+| Skill | Role | Docs |
+| --- | --- | --- |
+| **browser-use** | Shared page and DevTools API across Cra (native MCP) and Chrome (DevTools MCP) | [README](skills/browser-use/README.en.md) |
+| **computer-use** | Targeted macOS Accessibility and input via local Swift runner | [README](skills/computer-use/README.en.md) |
+| **remote-host** | Explicit SSH host selection, verified file transfer, and remote jobs | [README](skills/remote-host/README.en.md) |
+| **shot-sheet** | Local screenshot contact sheets, before/after diffs, annotations, and video/GIF frame extraction | [README](skills/shot-sheet/README.en.md) |
+| **_shared** | Shared SSH transport, target pinning, and CLI adapter used by device skills | [README](skills/_shared/README.en.md) |
 
-- DSH can already call tools from code. What made Prime Agent’s Python kernel worth integrating? [Follow a result across two cells](docs/design/python-data-locality.en.md).
-- Two tabs or windows can have the same title. How does an agent act on the one its user picked? [Selecting a tab in Cra or Chrome](docs/design/browser-control.en.md) · [Why build a Mac desktop tool?](docs/design/desktop-control.en.md)
-- **Make handoffs observable.** Track send receipts, execution state, and acceptance separately; let background notifications handle waiting. [Design](docs/design/controller-worker.en.md)
-- **Give long work a stopping point.** Budget context, retain the user's exact words during compaction, and stop runaway output. [Design](docs/design/three-generations-of-compaction.en.md)
+## Engineering Notes
 
-The [architecture guide](docs/architecture.en.md) separates the roles of DSH, the upstream Prime kernel, and this repository. [Using dotfiles](docs/dotfiles.en.md) explains how reusable code stays separate from personal configuration.
+Seven design essays unpack the architecture and tradeoffs directly against source files:
 
-## Before installing
+- [Keep the data in Python, put the evidence in the conversation](docs/design/python-data-locality.en.md) — Why programmatic tool calling needs cross-turn variables and snapshots.
+- [A controller and a worker need receipts, state, and an acceptance boundary](docs/design/controller-worker.en.md) — Replacing single-session brute force with receipts, non-blocking wakeups, and independent verification.
+- [Three generations of context compaction](docs/design/three-generations-of-compaction.en.md) — Moving from prompt heuristics and protocol proxies to a bounded host extension.
+- [Two tabs have the same URL. Which one gets the click?](docs/design/browser-control.en.md) — Eliminating tab ambiguity across Cra and Chrome with explicit tab IDs.
+- [Which window gets the click on a shared Mac?](docs/design/desktop-control.en.md) — Binding native desktop actions to window handles rather than screenshot coordinates.
+- [Long outputs, bad streams, and background events need separate boundaries](docs/design/output-guard.en.md) — Separating REPL display budgets, stream anomaly guards, and producer event limits.
+- [Task isolation is a set of boundaries, not a second desktop](docs/design/task-isolation.en.md) — Why separate conversations still collide without profile, window, and host isolation.
 
-Start with [one plugin](docs/getting-started.en.md). Keep the full source checkout, build it, and link it into your own DSH profile. The maintainer's dotfiles are not required.
+Further reading: [Architecture & Source Map](docs/architecture.en.md) · [Dotfiles Integration](docs/dotfiles.en.md) · [Maintenance](docs/maintenance.en.md) · [Contributing](CONTRIBUTING.en.md) · [Changelog](CHANGELOG.en.md).
 
-The Python kernel runs trusted code with filesystem, network, and process access. **It is not a sandbox.** Browser, desktop, and SSH operations use real account permissions; a timeout does not undo an action. Installing the Python bundle replaces DSH's TypeScript execution backend and disables workflow entries that depend on it. Read the [security boundaries](SECURITY.en.md).
+## Security & License
 
-## Help maintain it
+The Python kernels and trusted skills execute code directly with the host user's filesystem, network, and process permissions—**they are not sandboxes**. Browser, desktop, and SSH tools operate under real account credentials, and host tool approvals apply only to bridged tool calls. See [SECURITY.en.md](SECURITY.en.md) for trust boundaries and private vulnerability reporting.
 
-[Contributing](CONTRIBUTING.en.md) · [Maintenance roadmap](docs/maintenance.en.md) · [Changelog](CHANGELOG.en.md) · [Issues](https://github.com/gwsbhqt/oh-my-harness/issues) · [Private security reports](SECURITY.en.md)
-
-MIT licensed. The Python execution and snapshot core comes from [Prime Agent](dsh-python-repl/vendor/PROVENANCE.md), with its [license](dsh-python-repl/vendor/prime/LICENSE) preserved. This repository provides DSH integration, permission and lifecycle handling, and tool and skill integration. Thanks to DSH and the upstream authors.
+Released under the [MIT License](LICENSE). The Python execution and snapshot core originates from [Prime Agent](dsh-python-repl/vendor/PROVENANCE.md), preserving its upstream [license](dsh-python-repl/vendor/prime/LICENSE).

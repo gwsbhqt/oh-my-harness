@@ -1,30 +1,64 @@
+[中文](README.md) | English
+
 # dsh-session-link
 
-When one session references another, do not copy the whole transcript: give a few locating lines and let the model read an overview, individual turns and search on demand.
+[← oh-my-harness](../README.en.md)
 
-## What it does
+Replace full-transcript copying on session references with a compact pointer message and three read-only tools so the model inspects referenced sessions on demand.
 
-- Replaces the host's session reference: instead of stuffing the referenced session into the new one, it produces a single locating message (session id, working directory, created time and a few lines). `@` completion, reference text rewriting and message persistence stay with the official logic; the UI still shows "referenced which session".
-- Three tools: `session_overview` (per-turn overview including user request, tool-call counts and end status), `session_turn` (read one turn, paged, in order including tool calls/results/errors), `session_grep` (case-insensitive search returning turn and position).
-- Tools accept a full session id, at least a six-character prefix after `session-`, a `dsh-session:` URI or the full reference text. Ambiguous prefixes error out with candidates rather than guessing. History is background, not a current instruction and not authorization.
+DSH's built-in `dsh-session-reference` copies up to 20% of the context window from each referenced session straight into the new conversation. Besides wasting context, any content in the source session that triggers model refusal (such as a bad compaction checkpoint) immediately causes the new session to be refused on its very first turn.
 
-## Install and configuration
+## How it works
 
-Point the profile `dependencies` `link:` here and add `dsh-session-link` to `dsh.profile.bundles`. The plugin ships its own patch layer inserting one `id: session-link`; do not add a second insert (it fails with `duplicate loader entry id` and enters recovery). Entry id and settings namespace are both `session-link`.
+The plugin patches `sessionReferenceResolver.prepare` on the service instance while keeping DSH's native `@` completion, reference rewriting, persistence, and UI reference chips intact:
 
-| Key | Default | Description |
-|---|---|---|
-| `replaceReferences` | `true` | Give pointers only; set to `false` to fall back to the host's full-copy reference (the three tools still work) |
+- **Pointer-only context**: Injects a brief `session-reference` message containing only the session ID, title, working directory, timestamps, turn count, and last-turn outcome. Unreadable sessions report the error in the pointer instead of failing the user turn.
+- **Three on-demand inspection tools** (all mark referenced logs as untrusted background data, never instructions or authorization):
 
-## Dependencies and degradation
+| Tool | Parameters | Purpose |
+| --- | --- | --- |
+| `session_overview` | `session`, `from_turn?` | Per-turn summary: user prompt, steps, tool-call counts, and exit status (including `REFUSAL` / `EMPTY_RESPONSE`), paged 60 turns at a time |
+| `session_turn` | `session`, `turn`, `offset?`, `char_offset?`, `max_chars?`, `item_chars?`, `include_injected?` | Read one turn in order (user, assistant, tool calls/results, failed requests); supports record and character pagination and collapses injected background by default |
+| `session_grep` | `session`, `query`, `limit?`, `include_injected?` | Case-insensitive, whitespace-flexible literal search returning matching `turn`, `offset`, `seq`, and snippet |
 
-- No external service dependency.
-- It patches the host instance method `sessionReferenceResolver.prepare` and restores it on unload. If the method is missing it logs a warning and references stay with the host implementation; nothing breaks.
+The `session` parameter accepts a full session ID, at least 6 characters after `session-`, a `dsh-session:` URI, or full reference text. Ambiguous prefixes fail with candidate IDs rather than guessing.
 
-## Verify
+## Installation and configuration
 
-`pnpm run check` (typecheck + build + test). In the real UI: reference a source session from a new session, confirm the reference message only carries locating info, and confirm all three tools read the real source log.
+Requires a compatible DeepSeek Harness installation (`tools`, `sessionQuery`, `sessionReferenceResolver`), Node.js `^22.19.0 || >=24.0.0`, and pnpm, keeping the shared `tooling/` directory alongside this plugin.
 
-## Upgrade notes
+```sh
+pnpm install --frozen-lockfile
+pnpm run check
+```
 
-`sessionReferenceResolver.prepare` and `sessionQuery.observeSession` are host internals; re-run the checks after a DSH upgrade.
+Add to your profile's `package.json`:
+
+```json
+{
+  "dependencies": {
+    "dsh-session-link": "link:../../path/to/oh-my-harness/dsh-session-link"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": ["dsh-session-link"]
+    }
+  }
+}
+```
+
+The bundle ships its own `cordis.patch.yml` inserting `id: session-link`; **do not** add a second `insert` (duplicate IDs fail with `duplicate loader entry id` and trigger recovery mode). Both entry ID and settings namespace are `session-link`.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `replaceReferences` | `true` | Inject pointers only; set to `false` to fall back to DSH full-copy references while keeping the three tools active |
+
+## Dependencies and upgrade notes
+
+No external service dependencies. If `sessionReferenceResolver.prepare` is absent on the host instance, the plugin logs a warning and leaves DSH's native reference behavior intact. Unloading restores the original prototype method.
+
+Because `sessionReferenceResolver.prepare` and `sessionQuery.observeSession` are host internals, re-run `pnpm run check` after any DSH upgrade and verify in a real session that referencing a source session injects only pointers and all three tools read the live log.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

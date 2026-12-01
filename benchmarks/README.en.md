@@ -1,67 +1,115 @@
 [中文](README.md) | English
 
-# Reproducible text-volume measurements
+# Benchmarks & Empirical Results
 
-For the 48-turn DSH and AGY evaluation, see the [task book and graders](python-repl/README.md), [measurements and session transcripts](python-repl/results/README.md), and [iteration history](python-repl/iterations/README.md).
+`oh-my-harness` evaluates two complementary layers: 48-turn stateful workflows running live on both **DeepSeek Harness (DSH)** and **Antigravity (AGY)**, and deterministic offline microbenchmarks for data locality and bounded compaction.
 
-These measurements use only fictional data and local code. They make no model, API (application programming interface), browser, or network requests. They measure the amount of text returned to a conversation and the current compaction appendix implementation. They do not measure answer quality, latency, provider billing, cache hits, or a live DSH session.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../docs/assets/benchmark-impact-dark.en.svg">
+  <img alt="oh-my-harness benchmark impact across DSH 48-turn, AGY 48-turn, 10K-row locality, and 10K-message compaction" src="../docs/assets/benchmark-impact-light.en.svg">
+</picture>
 
-## Run both measurements
+## Key Findings
 
-Requirements: Python 3.10 or newer, and Node.js 22.18 or newer with TypeScript stripping. No third-party packages, model keys, or plugin installation are needed. Run from the repository root:
+| Benchmark | Baseline | `oh-my-harness` | Delta | Source |
+| --- | ---: | ---: | ---: | --- |
+| **DSH 48-turn pass rate** (`round-002`) | 42/48 (87.5%) | **48/48 (100%)** | +6 turns (Billing 11→16) | [DSH round-002](python-repl/results/round-002/README.md) |
+| **DSH 48-turn output tokens** (`round-002`) | 158,453 | **108,834** | **-31.3%** | [round-002 records](python-repl/results/round-002/records.json) |
+| **DSH 48-turn input tokens (incl. cache read)** | 24,522,838 | **21,081,778** | **-14.0%** | [round-002 records](python-repl/results/round-002/records.json) |
+| **AGY 48-turn top-level tool calls** (`round-001`) | 273 | **139** | **-49.1%** (both 48/48 pass) | [AGY round-001](python-repl/results/round-001/README.md) |
+| **AGY 48-turn model steps / cached input** | 236 steps · 18.0M | **182 steps · 10.0M** | **-22.9% · -44.3%** | [round-001 records](python-repl/results/round-001/records.json) |
+| **AGY 48-turn tool errors** | 8 | **1** | **-87.5%** | [round-001 records](python-repl/results/round-001/records.json) |
+| **10,000-row log payload returned** | 494,025 est. tokens | **87 est. tokens** | **-99.98%** | [results.json](results.json) |
+| **10,000-msg compaction appendix** | 3,619,298 chars | **10,645 chars** | Bounded (~2,662 est. tokens) | [results.json](results.json) |
+
+---
+
+## 1. 48-Turn Stateful Workflow Evaluation
+
+Three synthetic campaigns run 16 consecutive dependent turns each (48 turns total per mode), testing cross-turn state reuse, process restarts at turn 9, late-arriving data corrections, and artifact verification:
+
+- **A · Release Incident Review**: 4 hosts, 48 hourly logs, 120,000 initial events; clock skew correction, retry deduplication, and rollback list recomputation across handoffs.
+- **B · Multi-Repo Plugin Upgrade & Rollback**: 4 synthetic repositories, 48 packages, 6 config suites; usage discovery, partial rollback, and cross-process test replay.
+- **C · Usage & Billing Reconciliation**: 50,000 request attempts with cache contracts, price tiers, refunds, and late receipts arriving after month close.
+
+### DSH 48-Turn Comparison (DeepSeek V4.1 Flash · `round-002`)
+
+| Metric | DSH Standard | DSH Python REPL | Delta |
+| --- | ---: | ---: | ---: |
+| **Full delivery pass** | 42/48 (A 16 · B 15 · C 11) | **48/48 (A 16 · B 16 · C 16)** | **+6 turns** |
+| **First-try full pass** | 1/48 | **29/48** | **+28 turns** |
+| **Format-repair retries** | 46 | **19** | -27 |
+| **Model requests** | 374 | **357** | -4.5% |
+| **Top-level tool calls** | 296 | **291** | -1.7% |
+| **Tool errors (all recovered in-turn)** | 1 | 8 | +7 |
+| **Input tokens (incl. cache read)** | 24,522,838 | **21,081,778** | **-14.0%** |
+| **Output tokens** | 158,453 | **108,834** | **-31.3%** |
+| **Cumulative turn duration (s)** | 1,337.4 | 1,493.4 | +11.7% |
+
+> **Takeaway**: On stateful multi-turn reconciliation (Campaign C), standard tool loops dropped edge cases when re-deriving totals from scratch (11/16). Keeping parsed tables and reconciliation helpers in the persistent Python kernel reached 48/48 while cutting output tokens by 31.3%.
+
+### AGY 48-Turn Comparison (Gemini 4 Hydrogen High · `round-001`)
+
+| Metric | AGY Standard | AGY Python REPL | Delta |
+| --- | ---: | ---: | ---: |
+| **Full delivery pass** | 48/48 | **48/48** | Tied |
+| **Model steps** | 236 | **182** | **-22.9%** |
+| **Top-level tool calls** | 273 | **139** | **-49.1%** |
+| **Tool errors** | 8 | **1** | **-87.5%** |
+| **Fresh input tokens** | 763,936 | **563,058** | **-26.3%** |
+| **Cache-read tokens** | 17,976,829 | **10,006,648** | **-44.3%** |
+| **Output tokens** | 173,261 | **137,280** | **-20.8%** |
+| **Cumulative turn duration (s)** | 1,175.0 | 1,651.0 | +40.5% |
+
+Full evidence: [Task Book & Graders](python-repl/README.md) · [Results & Interactive Dashboard](python-repl/results/README.md) · [DSH round-002](python-repl/results/round-002/README.md) · [round-001](python-repl/results/round-001/README.md) · [DSH Format Repair](python-repl/results/dsh-format-repair/README.md) · [Iterations](python-repl/iterations/README.md)
+
+---
+
+## 2. Deterministic Offline Microbenchmarks
+
+Requires Python 3.10+ and Node.js 22.18+ (for native TypeScript type-stripping). Zero model keys or network calls:
 
 ```sh
-python3 benchmarks/run.py --output benchmarks/results.json
+python3 benchmarks/run.py --output benchmarks/results.json   # Run and write results
+python3 benchmarks/run.py --check benchmarks/results.json    # Verify source hashes and invariants
 ```
 
-The root is inferred from the script location. For an unpublished staging copy, point `--source-root` at a source checkout containing `dsh-compaction-bound`. This is read-only; the report contains repository-relative source names and SHA-256 hashes, never the checkout location.
+### Data Locality: 10,000-Row Log Filtering
 
-To verify an existing result without overwriting it:
+Compares returning a synthetic 10,000-row JSONL log directly to the conversation against parsing it in Python and returning only service error counts, slow-row totals, max latency, and three sample rows:
 
-```sh
-python3 benchmarks/run.py --check benchmarks/results.json
-```
+| Strategy | UTF-16 Units | UTF-8 Bytes | Est. Tokens (`ceil(UTF-16/4)`) |
+| --- | ---: | ---: | ---: |
+| Raw JSONL log dump | 1,976,098 | 1,976,098 | 494,025 |
+| Python-filtered summary | **345** | **345** | **87 (-99.98%)** |
 
-A mismatch exits nonzero, including a source-hash mismatch. Review changes before regenerating the reference. The checked-in [results.json](results.json) is an actual output of this command family, not a hand-entered table. There are no timestamps or machine identifiers, so repeated runs over the same source and fixture produce identical results.
+Use `--export-log` and `--export-conclusion` to inspect the generated fixture and canonical answer.
 
-## 1. Return the log, or keep it local and return the answer
+### Bounded Compaction: `dsh-compaction-bound` Appendix Growth
 
-[run.py](run.py) deterministically generates 10,000 JSONL records by default. Each record has a sequence number, a fictional service, a status, a latency, and repeated example diagnostic text. There is no imported user log. To inspect the exact fixture and conclusion:
+[compaction-budget.mjs](compaction-budget.mjs) imports `boundItems`, `itemLine`, `attachmentText`, and `parseAttachment` directly from production source [summary.ts](../dsh-compaction-bound/src/summary.ts) and measures appendix size under default budgets (`retainTokens=12000`, `summaryChars=12000`, `userMessageChars=8000`, `userIndexChars=2000`):
 
-```sh
-python3 benchmarks/run.py --export-log example-log.jsonl --export-conclusion example-answer.json
-```
+| Fixture | User Messages | Unbounded Verbatim (UTF-16) | Bounded Appendix (UTF-16) | Est. Tokens | Full / Index / Range-Merged |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `short` | 10 | 1,132 | **1,132** | 283 | 10 / 0 / 0 |
+| `medium` | 100 | 36,394 | **10,636** | 2,659 | 22 / 23 / 55 |
+| `long` | 1,000 | 361,296 | **10,598** | 2,650 | 22 / 22 / 956 |
+| `extended` | 10,000 | 3,619,298 | **10,645** | 2,662 | 22 / 22 / 9,956 |
+| `oversize-message` | 1 | 16,444 | **816** | 204 | 0 / 1 / 0 |
+| `escaped-unicode` | 200 | 75,094 | **10,574** | 2,644 | 21 / 22 / 157 |
 
-The generator is the fixture specification; large raw logs are deliberately not committed. The report includes the raw log hash. `--rows` accepts 1 through 100000 and changes only the locality workload.
+---
 
-Both paths read the same complete log. The baseline returns the entire JSONL text. The local path parses it in a Python variable, counts errors per service and slow rows, finds the maximum latency, and returns that result with three example error records identified by sequence number. It checks record completeness, an independent expected error count, the service-count total, and a sample lookup into the original data before reporting any sizes.
+## Methodology & Caveats
 
-The estimator is **ceil(UTF-16 code units / 4)**, applied separately to each returned text. UTF-8 byte counts are reported separately. This is a fixed character heuristic, not a tokenizer for any provider. It will be inaccurate for some languages, symbol-heavy data, and image inputs. The text reduction is a property of this selected query and synthetic verbose fixture, not a general percentage for the plugin. A task requiring every log line would need to return or inspect more data.
+- **Wall-clock latency vs. token efficiency**: Persistent Python execution trades higher per-turn wall-clock time (DSH +11.7%, AGY +40.5% due to kernel IPC, snapshot serialization, and multi-step cells) for substantially fewer tool calls, model steps, and cached input replays.
+- **Host token accounting differences**: DSH reports `input_tokens` inclusive of `cache_read_tokens`; AGY reports fresh `input_tokens` separately from `cache_read_tokens`. Tables preserve each host's native accounting without synthesizing a unified billing figure.
+- **DSH round-001 vs. round-002**: In `round-001`, a conflicting host instruction ("include a brief explanation") and task instruction ("JSON only") caused 94/96 DSH turns to fail strict JSON parsing (80/94 passed semantic grading when extracted). `round-001` is preserved for audit; `round-002` re-ran all 48 DSH turns under a shared turn-end format check and serves as the clean DSH baseline.
+- **Offline estimator scope**: The microbenchmark uses a fixed `ceil(UTF-16 code units / 4)` heuristic for returned text only. System prompts, tool schemas, reasoning tokens, images, and provider-specific tokenization are excluded.
+- **Single-seed sample**: Each 48-turn campaign ran once on seed `234942809`. Establishing variance bounds requires multi-seed paired runs under the same protocol.
 
-The [results.json](results.json) fields `locality.raw` and `locality.filtered` are the two comparable payloads. `locality.result` is the exact answer behind the filtered size; the optional exported conclusion is its canonical JSON serialization. Prompt text, Python code, tool definitions, intermediate reasoning, provider wrappers, output tokens, and cache pricing are excluded from both sides. The script demonstrates the data-flow principle using standard Python; it does not claim to benchmark DSH transport or kernel recovery.
+## Related Design Essays
 
-## 2. Compaction retention and appendix budgets
-
-The Python entry reads numeric defaults from [the real plugin schema](../dsh-compaction-bound/src/index.ts), then invokes [compaction-budget.mjs](compaction-budget.mjs). That worker imports `boundItems`, `itemLine`, `attachmentText`, and `parseAttachment` directly from [the production implementation](../dsh-compaction-bound/src/summary.ts). It does not maintain a second implementation of the bounding algorithm. Failure to find the source, parse a default, import TypeScript, or satisfy an invariant exits nonzero.
-
-The fixtures cover short history, increasingly long history, a single message larger than the verbatim budget, and text with quotes, newlines, and supplementary Unicode characters. Every run verifies that serialized verbatim lines fit `userMessageChars`, serialized index and range lines fit `userIndexChars`, every original item remains represented by a full item, index item, or range count, and the appendix parses back to the bounded items. All fixture turns, timestamps, and session identifiers are fictional.
-
-`verbatim_line_utf16_units` and `index_line_utf16_units` include each JSON line and its newline. `framing_utf16_units` measures the remaining headings, tags, and history-reader notes. Those notes sit outside the two item budgets. `appendix_estimated_tokens` uses the same character estimator as the log measurement. `unbounded_appendix_utf16_units` is a control made with the same production renderer and all original fixture messages, without bounding.
-
-The retention setting `retainTokens` is already expressed in the host's approximate text-token units. The script reports a conditional illustration:
-
-```text
-ceil((retainTokens * 4 + summaryChars + measured_appendix_utf16_units) / 4)
-```
-
-This is a **text target under stated assumptions**, not a strict maximum for the next request. It assumes the retained recent history matches the host estimate and the model summary fits its target. The host may retain an indivisible message across a boundary. The plugin keeps an oversized summary if its single shortening attempt fails validation. System instructions, tools, images, protocol encoding, and arbitrary-length custom `historyReaderHint` values are outside this illustration. The measured fixture uses the generic default reader note and a fixed-length fictional session ID.
-
-For that reason the report never turns the combined target into a claim about actual model tokens, attention quality, throughput, or money. To measure those, collect complete final requests and provider usage under a separately specified protocol and model, with permission to handle the data. This offline benchmark does not do that.
-
-## Reading the results with the design documents
-
-- [Data locality](../docs/design/python-data-locality.en.md) explains why data can stay in a kernel variable.
-- [Three generations of compaction](../docs/design/three-generations-of-compaction.en.md) explains the current safety and observability choices.
-- [Output guard](../docs/design/output-guard.en.md) separates display budgets from protection against a runaway model stream.
-
-When quoting a number, link the relevant report field and keep its estimator, workload, and exclusions next to the claim. Re-run after changing the source defaults or appendix format.
+- [Keep the Data in Python](../docs/design/python-data-locality.en.md) — Why keeping intermediate state in a persistent kernel eliminates repeated reads.
+- [Three Generations of Context Compaction](../docs/design/three-generations-of-compaction.en.md) — How protocol-level compaction evolved into a minimal two-hook extension.
+- [Bound Output Without Confusing a Preview with a Result](../docs/design/output-guard.en.md) — Separating display budgets, model stream guards, and event-stream bounds.

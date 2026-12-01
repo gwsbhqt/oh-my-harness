@@ -1,81 +1,78 @@
 [中文](controller-worker.md) | English
 
-# A controller and a worker need receipts, state, and an acceptance boundary
+# Controller and Worker Need Receipts, Settled State, and Independent Acceptance
 
-A long task can benefit from two different kinds of attention. A controller investigates the problem, chooses a direction, and checks the result. A fictional worker follows an explicit checklist through implementation and verification. Both remain ordinary, visible DSH conversations. The useful distinction is responsibility, not a promise that one model is always wiser or another is always cheaper.
+When splitting a long job across two visible DSH conversations—a controller and a worker—the real failure modes are rarely about code generation. They come from three control-loop illusions:
 
-The [dsh-supervise skill](../../dsh-use/skills/dsh-supervise/SKILL.md) describes this arrangement. Its model-selection policy and review cadence are instructions for agents. They are not a new multi-agent execution engine added by the plugin. DSH already supplies sessions, model execution, persistent goals, queued messages, questions, and background-job state. The [dsh-use plugin](../../dsh-use/README.en.md) adds access to the running instance, receipt-preserving dispatch, completion observation, and notices. The distinction matters when something stalls: a skill can tell an agent how to recover, but it cannot invent a host capability that is absent.
+1. **Blind retries after a timeout**: Dispatch succeeds, the local `wait` call times out, and the caller assumes nothing went out and re-sends the prompt—running the same migration twice.
+2. **Mistaking turn completion for task completion**: A turn ends with `completed`, yet background builds are still running, subagents are queued, or the worker simply hit its 10-round segment cap.
+3. **Polling the worker with model turns**: Waking the controller every two minutes just to print “still waiting” balloons context until the controller loses track of its own acceptance criteria.
 
-This article explains implemented mechanisms and testable design choices. It does not report a fresh production experiment or personal usage savings.
+[`dsh-use`](../../dsh-use/README.en.md) and [`dsh-supervise`](../../dsh-use/skills/dsh-supervise/SKILL.md) do not invent a separate multi-agent engine. They wire DSH's existing sessions, persistent goals, and job state into a verifiable control loop: **dispatch with a receipt → wait for settled state → supervise with structured heartbeats → accept against independent evidence**.
 
-## Make the task transferable before dispatch
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/controller-worker-dark.en.svg">
+  <img alt="Controller dispatch, receipt boundary, non-blocking wakeup, and independent verification flow" src="../assets/controller-worker-light.en.svg">
+</picture>
 
-The controller first resolves enough uncertainty to write a useful brief. The [brief template](../../dsh-use/skills/dsh-supervise/references/brief-template.md) asks for the requested end state, a checklist, verification methods, exclusions, decisions requiring the user, and selected milestones for controller review. The worker cannot infer the controller's earlier conversation. A self-contained brief is therefore part of correctness, not administrative overhead.
+## Why Naive Send-and-Poll Loops Break
 
-The workflow prefers a short, dedicated controller conversation. Repeatedly waking a conversation requires the model to process its available context again; unnecessary history and repeated inspection add work. This is a reason for the policy, not evidence of a particular saving. The controller normally assigns routine execution to a fast tier, but an explicit model and reasoning setting are also supported. Actual availability depends on the configured model catalog. The strategy belongs to the skill; the plugin supplies model-selection commands.
+- **No `since` sequence means no safe recovery**: If wait logic fails after dispatch, retrying without the starting transcript sequence cannot distinguish “message never arrived” from “worker is already mid-task.”
+- **Single-turn status lies about active work**: A DSH persistent goal can be active without being armed to continue automatically; conversely, there is a narrow race window between a background job exiting and the host queuing the completion event.
+- **Grepping prose for “done” triggers false positives**: A worker writing “Phase 1 is done, moving to tests” fools keyword watchers while tests have not even started.
 
-A separate worktree can isolate file edits. It does not isolate credentials, browser accounts, or the desktop. The brief must still constrain which resources the worker may change and what it must leave alone.
+## Architecture: Receipts, Settled Predicate, Durable Watches, and Watchdog
 
-## Give each conversation its own finish line
+### 1. Transferable Briefs & Separate Finish Lines
 
-The controller's persistent goal describes the overall deliverable and acceptance criteria. The worker's goal covers only its assigned portion. The bundled skill defaults to segments of 10 worker goal rounds. That number is a review parameter in the instructions, not a measured optimum or a guarantee of progress.
+The worker cannot see the controller's prior conversation. The [brief template](../../dsh-use/skills/dsh-supervise/references/brief-template.md) makes end state, checklist, verification commands, excluded resources, and controller review milestones explicit before dispatch. The controller typically delegates routine execution to a fast model tier in bounded 10-round goal segments while pausing its own goal so neither session burns turns just restating that it is waiting.
 
-The worker completes its goal after its own checks. The controller completes the overall goal after independently checking the required evidence. If the result needs another person's decision, the controllable finish line should describe the prepared handoff rather than claim that the other person has acted.
+### 2. Receipts Lock the Observation Boundary
 
-Waiting is a distinct state. The controller pauses its own goal while waiting for the worker, and the worker pauses when only an external answer remains. Keeping an automatically continuing goal active merely to say “still waiting” would spend rounds without advancing the task. Paused goals retain the objective without requesting another model turn simply to restate the same condition.
+A successful send returns `{ requestId, sessionId, since }` (plus a `watchId` if completion notification was registered):
 
-The plugin accesses existing host services for these operations. [gateway.ts](../../dsh-use/src/gateway.ts) describes the adapter to the same typed invocation machinery used by the interface. [service.ts](../../dsh-use/src/service.ts) reads goal state and dispatches session operations; it does not replace the host's goal scheduler.
+```text
+Send accepted -> { requestId, sessionId, since, watchId }
+Wait times out -> NEVER resend the task. Query sessionId and resume waiting from `since`.
+Watch setup fails after send -> Keep send receipt + error; fall back to `wait --settled`.
+```
 
-## A receipt says what happened to the message
+The [Python async wrapper](../../dsh-use/skills/dsh-use/src/dsh_use/__init__.py) preserves raw JSON, exit codes, and stderr verbatim. Cancelling the local wrapper never silently cancels or replays the remote DSH session.
 
-A successful send returns a request identifier, session identifier, and starting transcript sequence, `since`. These describe the accepted dispatch and establish a boundary for later observation. They do not establish that the model responded or that the assigned work passed review.
+### 3. `wait --settled`: Beyond “Turn Ended”
 
-Preserving that boundary prevents a common mistake: a send succeeds, the subsequent wait fails, and the caller resends the task as though nothing had happened. The correct recovery is to query the original session and continue waiting from the saved sequence. An unconfirmed send must likewise be investigated before replay.
+[`service.ts`](../../dsh-use/src/service.ts) checks four invariants before declaring a session settled:
 
-The [Python API (application programming interface)](../../dsh-use/skills/dsh-use/src/dsh_use/__init__.py) is a thin asynchronous wrapper around the CLI. It retains raw JSON, exit code, stdout, and stderr. Nonzero results remain visible. Cancelling the local wrapper does not automatically cancel the DSH conversation or replay the message. This separation preserves the uncertainty that an outer timeout cannot resolve.
+| Check | Rule |
+| --- | --- |
+| **Post-`since` turn** | A new turn ended after `since`, and the final turn did not fail or abort |
+| **No active work** | No running/queued subagents, no active background jobs, no pending host restart |
+| **Goal state** | Goal is not simultaneously active and armed to auto-continue |
+| **Debounce window** | Clear state must hold for **3 seconds** (default) to bridge job-exit to event-queue gaps |
 
-Completion notification registration is another operation. The receipt needs a notification watch identifier to confirm registration. If registration fails after sending, the receipt retains the send and includes the notification error. The caller should use `wait --settled`, not send the task again.
+If required host state cannot be read, the command returns an explicit `unsupported` error rather than guessing completion.
 
-## Ending a turn is not completing the assignment
+### 4. Event-Driven Wakeups Without a Model Loop
 
-Ordinary waiting requires a newly ended turn after the saved sequence and a session without running or queued work. Questions have their own waiting-input result. A failed or aborted final turn is not reported as successful work.
+Code handles waiting; models wake only for decisions or verification:
 
-`wait --settled` goes further. The [completion checks](../../dsh-use/src/service.ts) inspect background jobs, running or queued descendants, pending restarts, and whether a goal is both active and armed to continue. An active but disarmed goal does not itself imply another automatic round. Missing access to the required host state produces an unsupported error rather than a guessed completion.
+- **Durable completion watches ([`done-watch.ts`](../../dsh-use/src/done-watch.ts))**: Listens to host status events with a 5-second fallback timer using the same settled predicate. Concurrent registrations for the same worker/recipient merge automatically, and pending question notices are deduplicated by ID. Across restarts, pending watches resume—except records interrupted in `delivering`, which are marked failed rather than blindly re-sent because delivery status is unknown.
+- **Structured watchdog ([`watchdog.py`](../../dsh-use/skills/dsh-supervise/scripts/watchdog.py))**: Polls structured status, goal phase, job ownership, and transcript sequence every **120 seconds** (**30-minute** stall threshold, **15-minute** outage reminder). Unobserved network outages pause stall timers rather than firing false alarms; the controller model only wakes on real stalls, outages, or settled completion.
 
-After blockers clear, the implementation requires 3 seconds of stable clearance by default. This covers a possible gap between a background job ending and the host queuing its completion event. It is an explicit debounce parameter, not proof that every possible future event has been excluded.
-
-Even a settled session can have reached a segment limit or paused for a decision. A turn ending with `completed` describes the execution of that turn. It does not distinguish a finished objective from a worker stopping at its allowed round count. The controller therefore reads goal phase, activation, and stop reason before deciding whether to accept, extend, answer, or correct the work.
-
-## Wait with events; check exceptions without a model loop
-
-The workflow has three notification routes: the registered completion watch, selected worker milestone or exception notices, and a separate watchdog for stalled or unavailable state. Routine progress can be injected quietly into the controller's context without waking it.
-
-[done-watch.ts](../../dsh-use/src/done-watch.ts) reuses the settled predicate. Status events trigger checks, and a 5-second timer supplies a fallback. Repeated registration for the same worker and notification recipient reuses a pending watch. Concurrent registrations are coordinated, and duplicate persisted watches are merged on startup. Question reminders are keyed so the same observed question is not announced every check.
-
-The watch persists its state. On startup, a pending watch resumes. A record left in `delivering` is marked failed rather than blindly delivered again: the process cannot know whether the recipient already received it. Reported delivery failures have bounded retries. This is a deliberate tradeoff between duplicate wakeups and uncertain delivery, not an exactly-once messaging guarantee. [Watcher tests](../../dsh-use/test/done-watch.test.ts) cover restart recovery, deduplication, question reminders, and failed delivery.
-
-Event-driven supervision does not mean that no code polls. The distinction is that small background checks run without repeatedly invoking the controller model. The controller resumes when it has a decision or verification to perform.
-
-## Detect silence without inventing failure
-
-The bundled [watchdog](../../dsh-use/skills/dsh-supervise/scripts/watchdog.py) uses structured status, goal, job ownership, and transcript sequence fields. It does not scan a worker's prose for “done.” Its defaults are a 120-second check interval, a 30-minute stall threshold, and a 15-minute outage reminder threshold. Long legitimate builds may need a larger stall threshold.
-
-A stall means that recorded sequence progress has stopped while some busy condition remains. It is a prompt to inspect the last turn and background task, not a verdict that the worker failed. Conversely, an increasing sequence can conceal unproductive repetition; semantic progress still requires comparing the checklist and actual changes.
-
-During an outage, the checker reports unknown state, suppresses repeated alerts, and sends a recovery notice. It adjusts progress timing for the unobserved interval so a network gap does not immediately become a false stall. Broken JSON or invalid command arguments are checker failures, separate from task failures. [Watchdog tests](../../dsh-use/skills/dsh-supervise/scripts/test_watchdog.py) exercise these distinctions with controlled state and time.
-
-On wakeup, the controller checks the goal, running state, questions, checklist changes, and relevant artifacts. A productive segment can receive another bounded segment. Repetition calls for a narrower task or corrected direction. A missing goal should be repaired in the existing conversation when supported, rather than discarding the conversation and redispatching its side effects. After acceptance, the controller stops the watchdog and closes its own goal.
-
-## Measure orchestration separately from output quality
-
-The watchdog suite is reproducible without a live worker:
+The watchdog state machine runs offline with synthetic clocks and states:
 
 ```sh
 python3 -I dsh-use/skills/dsh-supervise/scripts/test_watchdog.py
 ```
 
-These fixture tests establish decision rules, not real network reliability or model quality. Plugin verification instructions are in the [development README](../../dsh-use/README.en.md); this document does not claim they were rerun for this essay.
+## Tradeoffs & Boundaries
 
-For a workload comparison, keep the brief, acceptance checks, model routes, and initial repository state fixed. Record dispatch acceptance, watch registration, wakeup count, state-check failures, accepted deliverables, corrections, elapsed time, and model usage when the provider actually reports it. Separate timer checks from controller model calls. Include unsuccessful work and uncertain delivery rather than counting only accepted runs.
+- **Worktrees isolate files, not credentials or UI**: Separate Git worktrees prevent file collisions, but workers on the same machine still share credentials, browser logins, and desktop focus. The brief must still constrain shared resources.
+- **Fail-loud over duplicate delivery**: Marking an interrupted `delivering` watch as failed avoids waking a controller twice with stale or duplicate triggers; it is a deliberate safety tradeoff, not an exactly-once queue.
+- **Advancing sequence numbers can hide thrashing**: A worker stuck in a repetitive retry loop still increments transcript sequence numbers. Final acceptance always requires inspecting actual file diffs, test output, and checklist state.
 
-Publish actual measurements in [benchmark results](../../benchmarks/results.json), with the commands and input needed to reproduce them. No savings percentage follows merely from using two conversations. The design's defensible benefit is a clearer control loop: receipts identify accepted messages, state identifies why execution stopped, and independent evidence determines whether the requested result is ready.
+## Sources & Tests
+
+- Plugin & skill docs: [dsh-use](../../dsh-use/README.en.md) · [dsh-supervise skill](../../dsh-use/skills/dsh-supervise/SKILL.md) · [brief template](../../dsh-use/skills/dsh-supervise/references/brief-template.md)
+- Implementation: [gateway adapter](../../dsh-use/src/gateway.ts) · [settled checks](../../dsh-use/src/service.ts) · [done-watch](../../dsh-use/src/done-watch.ts) · [watchdog](../../dsh-use/skills/dsh-supervise/scripts/watchdog.py)
+- Verification: [done-watch tests](../../dsh-use/test/done-watch.test.ts) · [watchdog tests](../../dsh-use/skills/dsh-supervise/scripts/test_watchdog.py)

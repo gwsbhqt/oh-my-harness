@@ -1,88 +1,96 @@
 中文 | [English](python-data-locality.en.md)
 
-# 数据留在 Python，证据放进对话
+# 把数据留在 Python，只把证据放进对话
 
-一份报告说，一万条虚构日志中有 104 条异常。接着问“哪个服务的异常最多”，只需要报告里的分组计数。重新采集可能遇到已经变化的数据，把整份报告送进对话又让模型做了程序擅长的筛选。该用哪种工具调用方式，取决于这份值要用到什么时候。
+让模型分析一份 10,000 行 JSONL 日志，如果把原始输出直接吐回对话，仅仅这一次返回就占掉 **1,976,098 个字符（约 494,025 个估算 token）**。紧接着追问一句“哪个服务报错最多”，无状态的工具循环要么让模型从近五十万 token 的噪音里重新数一遍，要么重新拉取可能已经轮转的日志。
 
-## 从一次调用，到下一次追问
+把计算留在持久 Python 内核里，只把 `{catalog: 35, checkout: 35, search: 34}` 和 3 条带序号样本送回对话，返回文本立刻降到 **345 个字符（87 个估算 token，-99.98%）**，而完整的 `report` 对象继续留在变量里等下一轮追问。
 
-**只需一个结果时，直接调工具。** 例如，要核对配置里的一行，就读那几行。DSH 的直接调用方式让模型按名字调用当前可见的工具，适合结果短、下一步需要人或模型判断的操作。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/python-loop-dark.svg">
+  <img alt="传统工具循环与带快照恢复的持久 Python 内核对比" src="../assets/python-loop-light.svg">
+</picture>
 
-**步骤已经明确时，用 DSH 自带的程序化工具调用（PTC）。** 模型提交一次 `run_code`，程序可以先搜索，再读取命中的文件，只把选出的内容返回。搜索和读取仍分别经过 DSH 的工具调度和权限检查。原生 PTC 适合这类前后相接的操作，中间值可以直接交给下一种工具。
+## 为什么无状态 `run_code` 不够用
 
-DSH 0.2.2-rc.3 随附的 Node 运行时接受 TypeScript。默认的 `per-call` 把程序当作异步函数体，每次启动新进程。一次调用里可用 `await` 衔接多种工具，用 `return` 交回结果。要在多次调用之间复用变量，也可显式选 `persistent-in-memory`，或选 `vm-script` 并打开 `scriptPersistence`。这两种设置按 Agent 保留顶层变量，宿主重启或 Agent 释放后，要重新取得值。需要 DSH 的进程级文件沙箱或其 TypeScript 工作流时，原生运行时保留了这两项能力。
+在 Agent 工具调用中，三种常见模式各有明确边界：
 
-**同一份数据要反复追问，又需要 Python 时，用持久 REPL。** `dsh-python-repl` 让同一会话的每次 `run_code` 成为一个 Python 代码格。定义的变量和函数留给下一格，可保存的值还能在换进程后从快照取回。代码格支持顶层 `await`，最后一个非 `None` 的表达式会显示，其值也会绑定到 `_`。只做赋值的格子不会更新 `_`，重要结果适合明确命名。
+| 模式 | 适用场景 | 瓶颈所在 |
+| --- | --- | --- |
+| **直接工具调用** | 查几行配置、改单个文件 | 每次筛选、关联都要模型走完一次完整推理回合 |
+| **无状态 PTC（每次调用新进程）** | 步骤事先确定的一次性流水线 | 顶层变量在回合结束时销毁，下一轮追问必须重算或重读 |
+| **持久 Python REPL** | 跨轮分析、多仓改造、延迟数据修正 | 需管理变量寿命、快照恢复与逐格权限隔离 |
 
-网页里的“PTC 模式”是一套预设，决定模型直接看见哪些工具。该预设只给模型 `run_code`，其余工具在程序里调用。执行 `run_code` 的语言则由宿主挂载的运行时决定。插件另有默认关闭的“PTC 创造模式”选项，让创造模式也采用这种工具入口。选模式和换解释器是两项不同的配置。
+DSH 原生 Node 运行时默认采用 `per-call`（每次新进程），也提供内存持久选项，但宿主重启或释放 Agent 后状态即清空。同时，直接引入完整 Prime Agent 会绕开宿主原有的工具目录、审批流与会话历史。因此 `dsh-python-repl` 与 `agy-python-repl` 选择共用 [`python-repl-core`](../../python-repl-core/README.md)（内含上游 Prime Agent `v0.10.3` 的 `repl.py` 内核与快照序列化器），把持久命名空间藏在宿主已有的工具入口之后：
 
-## 为什么借用 Prime 的内核，保留 DSH 的工具入口
+- **DSH (`dsh-python-repl`)**：替换 `ptcRuntime` 槽位，保留官方 `run_code` 入口与策略审批，代码格通过工具桥调用 DSH 工具。
+- **Antigravity (`agy-python-repl`)**：通过 MCP 工具 `mcp_repl_py_run` 提供会话级内核，配合 `PreToolUse` 钩子把非守护进程 Shell 命令引导回持久内核。
 
-早期设计要求普通 Python 变量和函数能自然接到下一格，也要求工具沿用 DSH 的调度、审批和会话记录。讨论过的方案包括让每次调用都执行一个 Python 函数体，由程序显式读写共享状态，也包括自建 REPL 入口并接入完整 Prime SDK。前一种要求使用者管理跨格状态，后一种把接回宿主调度和展示的工作留给插件。最终选了保留官方 `run_code`、替换运行时、只引入 Prime 核心这一条路。
+## 一次解析，两格复用：真实调用轨迹
 
-Prime Intellect 的 Prime Agent 是独立的开源编码与研究助手。持久 Python 环境本身就是它的模型工具，文件、命令、MCP 工具和子代理都能用代码编排。希望在一个助手里跑长程研究、脱离终端后再接回任务时，这套完整环境有直接用途。这套插件按上游 `v0.10.3` 的固定源码收录了可执行内核 `repl.py`、协议说明 `repl.md` 和上游 MIT 许可证，三个文件均保留原样。插件自己的代码也使用 MIT 许可证，上游副本保留 Prime 的版权和许可声明。跨格的 Python 命名空间和快照序列化来自这个内核。
-
-插件自己提供 DSH 工具桥、按会话管理进程和快照、按格控制展示，以及导入受信任 Python 技能的机制。`python/compat/rlm` 下的本地模块只满足内核对 `bash` 和 `factory` 的依赖。程序通过 DSH 执行命令、调用 MCP 工具和派子代理。DSH 继续管理工具目录和调用策略，插件承担内核协议升级时的适配。
-
-```mermaid
-sequenceDiagram
-    participant D as DSH 的 run_code 执行器
-    participant B as 插件的会话与工具桥
-    participant K as Prime 的 Python 内核
-    participant T as DSH 已注册的工具
-    D->>B: 本次代码与本格可调用的工具函数
-    B->>K: 在会话中执行代码格
-    K->>B: 调用工具
-    B->>T: 通过本格绑定交给 DSH 分派
-    T-->>B: 工具返回值
-    B-->>K: 用变量保留并计算
-    K-->>B: 打印或展示末表达式
-    B-->>D: 按输出预算展示给模型
-```
-
-当前实现还有一个选型条件。插件关掉官方 Node 后端，在同一个 `ptcRuntime` 服务位置注册 Python。官方执行器继续把当前可见的工具绑定给本次调用。DSH 的工作流引擎会检查运行时语言并要求 TypeScript，因此插件也关掉对应的工作流条目。现有 TypeScript 程序需要继续用 Node 组合。需要在 Python 里派 DSH 子代理并拿到结果时，可用 `repl.agent`。
-
-## 两格复用同一份结果
-
-从仓库根目录，在插件的 Python 环境中分两格运行。第一格通过 DSH 的 `bash` 调用公开测量脚本。`await run` 会收齐命令结果，`repl.require_complete` 检查退出状态和标准输出的完整性，然后才解析 JSON。
+以下两格在运行中的 DSH 工具桥上执行同一份基准检验脚本。第一格通过 `bash` 跑完脚本，并用 `repl.require_complete` 确认命令正常退出且标准输出未被截断：
 
 ```python
-run = await bash("python3 benchmarks/run.py --check benchmarks/results.json", "复核公开的虚构日志测量")
+# Cell 1: 执行一次并把完整结果留给变量 report
+run = await bash("python3 benchmarks/run.py --check benchmarks/results.json", "校验基准结果")
 report = json.loads(await repl.require_complete(await run))
 counts = report["locality"]["result"]
 counts["total_rows"], counts["error_rows"]
+# -> (10000, 104)
 ```
 
-第一格得到 `(10000, 104)`。第二格直接读取同一份计数和样本。
+第二格不重启命令，直接从内存里的 `counts` 提取分组与样本序号：
 
 ```python
+# Cell 2: 零额外 I/O 直接追问同一份数据集
 counts["errors_by_service"], [row["seq"] for row in counts["first_error_samples"]]
+# -> ({'catalog': 35, 'checkout': 35, 'search': 34}, [0, 97, 194])
 ```
 
-结果是 `({'catalog': 35, 'checkout': 35, 'search': 34}, [0, 97, 194])`。两个服务并列最多。脚本只执行了一次。变量 `report` 保存的是脚本交回的完整报告，里面有分组与三个样本。要分析逐条日志，需要取得原始记录。
+即使工具本身返回了 120 万字符，或者某格末尾意外算出了一个 20 万项的列表，展示预算也只把精简头尾送回对话（完整文本存入宿主溢出存储），下一格在 Python 里执行 `len(_)` 依然是 `200000`。
 
-工具原本返回多少数据，与对话里展示多少，是两个边界。结果安全测试用本地替身提供写工具的返回值，真实内核只显示简短摘要，下一格仍能读取长达 1,200,000 个字符的原字段。另一个测试让最后表达式生成 200,000 项列表，压短展示后，下一格 `len(_)` 仍为 `200000`。反过来，搜索跳过了不可读路径、读文件只到其中一页、上游已截短字段，都要在统计前处理。保留一个对象只能保留已经收到的部分。
+## 状态寿命、快照恢复与逐格撤权
 
-## 哪些状态会留下
+持久命名空间带来两个工程问题：旧变量无限堆积怎么办？上个格子的遗留异步任务会不会借用下个格子的工具权限？
 
-变量的寿命按未使用的用户代码格计数。默认连续 100 格未用的名字会归档，200 格会删除。空闲时间不计入。后续代码明确使用这个名字时可自动取回归档，动态查找则可能漏过。`repl.keep` 可保护代价高的中间结果，`repl.list`、`repl.describe` 能查到内核里实际有哪些名字。
+1. **按未使用格数衰减**：变量不按挂钟时间过期，而是按“未经使用的用户代码格”计数——默认连续 100 格未引用进入归档（后续点名仍可自动取回），200 格删除。高开销结果可用 `repl.keep` 钉住，状态可用 `repl.list` / `repl.describe` 查看。
+2. **1.5 秒防抖快照与安全恢复**：成功代码格结束后 1.5 秒防抖写盘（正常重启前补存）。新进程拉起后先重建工具和技能，再恢复可序列化变量与函数；若恢复不完整，关闭内核时保留原快照以免覆盖现场。
+3. **变量跨格，权限随格销毁**：[`LeaseRegistry`](../../dsh-python-repl/src/lease.ts) 按 `(runId, epoch)` 绑定每次 `run_code` 的宿主工具能力。格子结束或取消时，该租约在外层 Promise 兑现前同步撤销：
 
-成功的代码格结束后，宿主会等待 1.5 秒再保存快照，期间连续完成的格子可合并保存。正常关闭或重启前也会尽量补存。新内核先重建工具和技能，再恢复可序列化的数据、函数和类。模块和技能引用在新环境中按名字重新解析，手工挂在旧模块上的属性可能丢失。恢复报告列出保存或恢复失败的名字，恢复不完整时，关闭内核会保留原快照。若在最近一次保存前崩溃，近期修改仍可能丢失。打开的连接要重连，进程和任务要单独查状态。
+```ts
+// dsh-python-repl/src/lease.ts: 绝不回退到“当前最新格子”
+resolve(runId: string, epoch: number, tool: string): LeaseLookup {
+  const lease = this.#leases.get(runId)
+  if (lease === undefined) return { ok: false, denial: { reason: 'unknown-run', runId } }
+  if (lease.epoch !== epoch) {
+    return { ok: false, denial: { reason: 'stale-epoch', runId, expected: lease.epoch, got: epoch } }
+  }
+  const call = lease.tools.get(tool)
+  return call === undefined ? { ok: false, denial: { reason: 'unknown-tool', runId, tool } } : { ok: true, call }
+}
+```
 
-**变量能跨格，工具授权逐格结算。** 工具桥按格标识和内核代次找到 DSH 为这次调用绑定的工具。格子结束或取消后，上一格遗留的普通异步任务再用旧授权会被拒绝。显式用 `repl.background` 启动的工作有单独的任务记录，工具范围受原格限制，任务结束时撤权。Python 进程本身能直接访问主机文件、网络和进程，因此适合运行受信代码。桥上的审批覆盖经过 DSH 的调用。
+来自上一格或上一代内核（旧 `epoch`）的游离异步任务会被明确拒绝；真正需要跨格运行的后台作业必须显式走 `repl.background`，受限于原格工具范围并在任务结束时撤权。
 
-异常和取消都可能发生在一次操作的中途。已经完成的赋值、写文件等效果会保留。工具等待超时还可能意味着动作已经执行，只是回执没有到。先看已有状态和目的地，再决定要不要重试。取消以 `asyncio.CancelledError` 传入，普通工具失败以 `ToolCallError` 传入，应让取消继续向外传递。
+## 实测收益与坦诚的边界
 
-## 实测回到对话的文字有多少
+在 48 轮长程状态测评中（含第 9 轮强制重启进程后的跨进程恢复）：
 
-公开测量从同一批 10,000 条生成的 JSONL 记录出发，核对记录数、异常数、各组总和及样本。返回全部记录是 1,976,098 个 UTF-16 码元，返回计数和三个带标识的样本是 345 个。采用 `ceil(UTF-16 码元数 / 4)` 估算，两份文本分别是 494,025 和 87 个 token。测量脚本使用标准 Python，只计算返回文本。模型分词、提示词、工具定义、传输、推理和缓存计费都在该口径之外。
+| 测评宿主 | 通过率 | 工具调用 / 步数 | Token 变化 | 累计耗时 |
+| --- | ---: | ---: | --- | ---: |
+| **DSH (`round-002`)** | 42/48 → **48/48** | 请求 374 → **357** | 输出 **-31.3%** · 输入 **-14.0%** | 1,337s → 1,493s (**+11.7%**) |
+| **AGY (`round-001`)** | 48/48 → **48/48** | 调用 **-49.1%** · 步数 **-22.9%** | 缓存输入 **-44.3%** · 错误 **-87.5%** | 1,175s → 1,651s (**+40.5%**) |
 
-两格示例使用了运行中的 DSH 工具桥。短展示、按格撤权、取消和快照恢复则有独立的组件测试。快照测试用同一个临时状态目录替换会话对象并启动新内核，覆盖恢复后的函数能否读取当前变量。桌面应用重启和外部服务执行属于另外的验证范围。
+必须承认的代价与适用边界：
 
-## 出处与复核
+- **单轮墙钟更慢**：内核冷启动、IPC 与快照落盘会拉长单次执行耗时（DSH +11.7%，AGY +40.5%）；如果你的任务只做一两次轻量文件读写，直接调原生工具更快。
+- **占用 DSH 的 `ptcRuntime` 槽位**：启用 `dsh-python-repl` 会替换官方 Node PTC 后端并禁用依赖 TypeScript 检查的 `workflow-ptc` 预设；现有 TypeScript 工作流仍需原生 Node 后端。
+- **只保留工具真正交回的数据**：若上游搜索跳过无权限目录、或读取只拿到单页片段，把结果存进变量不会凭空补全缺失行——统计前仍需检查 `repl.read_window` 与分页边界。
+- **执行环境边界**：Python 内核本身运行受信任代码，可直接访问宿主文件系统与网络；宿主审批策略覆盖的是经由工具桥转发的 DSH 工具调用。
 
-- DSH 0.2.2-rc.3 的调用与运行方式见[直接工具调用](https://github.com/deepseek-ai/deepseek-harness/blob/38a6a5c965aa99ab525161efb7cc5cf1fe62fced/packages/core/tool-executor-native/README.zh.md)、[PTC 执行器](https://github.com/deepseek-ai/deepseek-harness/blob/38a6a5c965aa99ab525161efb7cc5cf1fe62fced/packages/core/tool-executor-ptc/README.zh.md)、[Node 执行方式与状态寿命](https://github.com/deepseek-ai/deepseek-harness/blob/38a6a5c965aa99ab525161efb7cc5cf1fe62fced/packages/ptc-runtime/ptc-runtime-node/README.zh.md)、[网页 PTC 预设](https://github.com/deepseek-ai/deepseek-harness/blob/38a6a5c965aa99ab525161efb7cc5cf1fe62fced/packages/bundle/web-app/presets/ptc.patch.yml)、[工作流的语言检查](https://github.com/deepseek-ai/deepseek-harness/blob/38a6a5c965aa99ab525161efb7cc5cf1fe62fced/packages/workflow/workflow-ptc/src/index.ts)。
-- Prime Agent 的定版资料：[项目说明](https://github.com/PrimeIntellect-ai/prime-agent/blob/efb25e2be62507f8a13a157545d031da213abac9/README.md)、[代码格与快照协议](https://github.com/PrimeIntellect-ai/prime-agent/blob/efb25e2be62507f8a13a157545d031da213abac9/prime-agent-runtime/src/rlm/repl.md)、[MIT 许可证](https://github.com/PrimeIntellect-ai/prime-agent/blob/efb25e2be62507f8a13a157545d031da213abac9/LICENSE)。仓库内有[来源与文件哈希](../../dsh-python-repl/vendor/PROVENANCE.md)、[本地兼容层](../../dsh-python-repl/python/compat/README.md)、[插件许可证](../../dsh-python-repl/LICENSE)和[上游文件与真实内核协议测试](../../dsh-python-repl/test/python/test_vendor_integration.py)。
-- DSH 与 Python 的衔接可从[组合补丁](../../dsh-python-repl/cordis.patch.yml)、[运行时注册与工具绑定](../../dsh-python-repl/src/index.ts)、[会话协调](../../dsh-python-repl/src/session.ts)、[逐格授权](../../dsh-python-repl/src/lease.ts)、[后台任务授权](../../dsh-python-repl/src/background-tools.ts)追踪。
-- 回归用例覆盖[工具结果完整性](../../dsh-python-repl/test/result-safety.test.ts)、[展示上限](../../dsh-python-repl/test/output-budget.test.ts)、[旧格撤权](../../dsh-python-repl/test/lease.test.ts)、[取消与已发生的效果](../../dsh-python-repl/test/cancel.test.ts)、[变量寿命](../../dsh-python-repl/test/name-lifecycle.test.ts)、[换内核后的恢复](../../dsh-python-repl/test/kernel-snapshot.test.ts)。
-- 同一批虚构日志可按[运行方法](../../benchmarks/README.md)、[生成与校验脚本](../../benchmarks/run.py)与[公开测量结果](../../benchmarks/results.json)复核。
+## 参考实现与测试
+
+- 组件说明：[dsh-python-repl](../../dsh-python-repl/README.md) · [agy-python-repl](../../agy-python-repl/README.md) · [python-repl-core](../../python-repl-core/README.md)
+- 上游内核来源：[Prime Agent `v0.10.3` 溯源](../../dsh-python-repl/vendor/PROVENANCE.md) · [本地兼容层](../../dsh-python-repl/python/compat/README.md)
+- 核心实现：[运行时注册](../../dsh-python-repl/src/index.ts) · [会话协调](../../dsh-python-repl/src/session.ts) · [逐格租约](../../dsh-python-repl/src/lease.ts) · [后台授权](../../dsh-python-repl/src/background-tools.ts)
+- 回归测试：[结果完整性](../../dsh-python-repl/test/result-safety.test.ts) · [展示上限](../../dsh-python-repl/test/output-budget.test.ts) · [租约撤销](../../dsh-python-repl/test/lease.test.ts) · [取消语义](../../dsh-python-repl/test/cancel.test.ts) · [跨进程快照](../../dsh-python-repl/test/kernel-snapshot.test.ts) · [10K 行微基准](../../benchmarks/README.md)

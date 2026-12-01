@@ -2,31 +2,25 @@
 
 # Shared Python support (`agentkit`)
 
-[← oh-my-harness](../../README.en.md#components)
+[← oh-my-harness](../../README.en.md)
 
-The native desktop and remote tools use this library for connections and target-machine selection.
-
-Internal Python support for the native desktop and SSH tools. Use this library through its consumers. Keep it out of the callable agent skill list and avoid global compatibility aliases.
+Shared Python support library providing CLI adaptation, per-tool target selection, and SSH transport for sibling skills (`computer-use`, `remote-host`, and `shot-sheet`). Keep this internal library out of the callable agent skill list and avoid global compatibility aliases.
 
 ## Layout and dependencies
 
-Keep `_shared` beside `computer-use` and `remote-host` for source use. Consumers locate it relative to their own source. Their installation builds bundle the required library code, so installed command line packages do not need a separate global `agentkit` installation.
+Keep `_shared` alongside `computer-use`, `remote-host`, and `shot-sheet` for source execution; each skill's wheel/sdist build bundles the modules it uses so installed packages do not require a separate global `agentkit` install.
 
-The implementation uses the Python standard library. The supported calling platform is macOS; SSH payloads may run on compatible Unix destinations. Native UI adaptation requires macOS and the native companion's own permissions.
+- **`agentkit.cli`**: Exposes Python functions as CLI actions (`agentkit.cli.main(module, prog=..., actions=...)`), validating signatures, awaiting coroutines, and preserving nonzero exits and structured output.
+- **`agentkit.remote`**: Implements per-tool target pins, SSH transport and config parsing, reachability diagnostics, reverse proxy tunneling, verified transfers, and notifications.
+- **`agentkit.deps`**: Resolves the `computer_use` companion from the sibling source directory or an installed package (overridable via `COMPUTER_USE_SKILL`).
 
-- `agentkit.cli` adapts explicitly exported Python functions into CLI actions, validates arguments, awaits asynchronous work, and preserves nonzero failures and structured output.
-- `agentkit.remote` provides explicit/per-tool target selection, SSH configuration and transport, reachability diagnostics, proxy forwarding, artifact transfer, and notification support.
-- `agentkit.deps` loads the separate native companion from the sibling source directory or an importable `computer_use` package. `COMPUTER_USE_SKILL` can explicitly select the companion source directory. It does not embed the native executor.
-
-Consumers import modules such as `agentkit.remote.target` and `agentkit.remote.ssh`; agents normally use the owning tool's Python skill or CLI. This library has no standalone user command. CLI adapters use `agentkit.cli.main(module, prog=..., actions=...)` and return its status through `SystemExit`.
+Implemented with the Python standard library only. Calling host support targets macOS; SSH payloads run on compatible Unix destinations; native UI adaptation requires macOS and OS permissions.
 
 ## Configuration and boundaries
 
-Machine selection is separate for each tool. Pins use `${XDG_STATE_HOME:-~/.local/state}/<tool>/pin.json`; SSH identities and routing come from the user's SSH configuration, not a compiled machine inventory. Optional diagnostic labels use `${XDG_CONFIG_HOME:-~/.config}/remote-host/networks.json`. Native companion lookup can use `COMPUTER_USE_SKILL`. Each consumer documents its own additional environment variables.
-
-Remote use needs the real SSH executable, a known alias, the destination interpreter and the destination's named command where applicable. Failure to locate a required library, command or permission is an error, never permission to execute on another machine. This library does not provision remote machines.
-
-Code and payloads execute with real user permissions. This is not a security sandbox. Screenshots, transferred files and command output may be sensitive. A notification that a request was recorded is not proof that a model acted on it; preserve the distinction between recorded, scheduled and completed work.
+- **Per-tool pins & SSH config**: Tool defaults persist in `${XDG_STATE_HOME:-~/.local/state}/<tool>/pin.json`. SSH authentication, ports, and jumps come directly from the user's SSH config rather than any compiled inventory. Optional diagnostic network labels come from `${XDG_CONFIG_HOME:-~/.config}/remote-host/networks.json`.
+- **Fail loudly**: Missing libraries, remote commands, or permissions raise errors rather than falling back to another host or provisioning destinations automatically.
+- **Execution scope**: Payloads run with the authenticated user's real permissions; this is not a sandbox. Preserve the distinction between recorded, scheduled, and completed work in notifications.
 
 ## Tests and license
 
@@ -36,4 +30,4 @@ From this directory:
 python3 -m unittest discover -s tests -q
 ```
 
-Tests use their own fixture directories and commands. Repository-wide checks for private skill inventories belong outside this distributable directory. This directory is licensed under [MIT](LICENSE).
+MIT. See [LICENSE](LICENSE).

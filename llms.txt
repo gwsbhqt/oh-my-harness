@@ -1,58 +1,60 @@
 # oh-my-harness
 
-> Independently maintained extensions for DeepSeek Harness and Antigravity, plus standalone Python tools for browser, desktop, SSH and image work. The kernels run trusted code with the permissions of their host.
+> Persistent Python execution kernels, multi-session orchestration, bounded context hygiene, and standalone device skills for DeepSeek Harness (DSH) and Antigravity.
 
-The Chinese README is the primary, default documentation; the paired English documents cover the same behavior. Exact settings and platform constraints live in component READMEs. Complete values can remain in a session kernel while only evidence is displayed. Do not assume a short display proves a complete source or that an accepted request completed an external action.
+The default documentation is Chinese (`README.md`); paired English docs (`*.en.md`) mirror the same content and technical details. Authoritative flags, config fields, and platform limits live in each component's own README.
 
-## Start
+## Core Guides
 
-- [Overview](README.en.md): Purpose, main capabilities, recorded example, and trust boundary.
-- [Documentation](docs/README.en.md): Scenario-based reading paths.
-- Follow the install path for your host or try an independent CLI. [Getting started](docs/getting-started.en.md)
-- [Component catalog](docs/components.en.md): All public components grouped by problem.
-- [Architecture](docs/architecture.en.md): Host, upstream kernel, extension responsibilities, and source map.
-- [Dotfiles integration](docs/dotfiles.en.md): Public code, private configuration, and optional integrations.
-- [Maintenance](docs/maintenance.en.md): Checks, contribution priorities, and release review.
-- [中文说明](README.md): Primary Chinese introduction.
-- [Security](SECURITY.en.md): Trust boundaries and GitHub private vulnerability reporting.
-- [Contributing](CONTRIBUTING.en.md): Scope, component environments, evidence, and review.
-- [Agent guidance](AGENTS.md): Instructions for authorized changes in this repository.
+- [Overview (EN)](README.en.md) / [首页 (ZH)](README.md): Value proposition, Turn 1/Turn 2 kernel locality snippet, 48-turn and offline benchmark results, 3-track 2-minute quickstarts, 4-tier component map, and trust boundary.
+- [Documentation Index](docs/README.en.md) / [文档导航](docs/README.md): Scenario-based reading paths across hosts, components, and essays.
+- [Getting Started](docs/getting-started.en.md) / [上手指南](docs/getting-started.md): Step-by-step setup for Track A (standalone CLI skills), Track B (`agy-python-repl` on Antigravity), and Track C (`dsh-*` plugins on DeepSeek Harness).
+- [Component Catalog](docs/components.en.md) / [部件目录](docs/components.md): All 16 `dsh-*` plugins, `agy-python-repl`, `python-repl-core`, and 5 `skills/` grouped by problem.
+- [Architecture & Source Map](docs/architecture.en.md) / [架构与源码地图](docs/architecture.md): Host, upstream Prime kernel, and repository responsibilities plus source file entry points.
+- [Dotfiles Integration](docs/dotfiles.en.md) / [与 dotfiles 配合](docs/dotfiles.md): Keeping generic public code separate from personal profiles, symlinks, and optional integrations.
+- [Maintenance](docs/maintenance.en.md) / [维护指南](docs/maintenance.md): Verification matrix, pinned-commit build with SHA-256 verification, and rollback procedures.
+- [Security](SECURITY.en.md) · [Contributing](CONTRIBUTING.en.md) · [Changelog](CHANGELOG.en.md) · [AGENTS.md](AGENTS.md)
 
-## Capability guides
+## Components
 
-- [Python kernel](docs/dsh-python-repl.en.md): Persistent cells, complete values, snapshots, and limits.
-- Install the desktop workbench and reuse variables across cells in an Antigravity conversation. [Antigravity workbench](agy-python-repl/README.md#install)
-- [Control and supervision](docs/dsh-use.en.md): Existing-instance access, receipts, settled state, and controller/worker workflow.
-- [Monitor](docs/dsh-monitor.en.md): Producer events, delivery modes, lifecycle, and gaps.
-- [Output guard](docs/dsh-output-guard.en.md): Model-stream detection and bounded retry.
-- [Compaction](docs/dsh-compaction-bound.en.md): Retention, exact-user-text indexing, and history-reader guidance.
-- [Message tidy](docs/dsh-message-tidy.en.md): Instruction diffs and provenance-aware notices.
-- [Image cap](docs/dsh-image-cap.en.md): Request image limits and resizing constraints.
-- [History cap](docs/dsh-history-cap.en.md): UI history pagination, not model token limits.
-- [Browser control](docs/browser-use.en.md) covers shared page and debugging APIs for Cra and Chrome, with an explicit tab ID.
-- [Computer control](docs/computer-use.en.md): Native macOS targets, input, and result inspection.
-- [Remote host](docs/remote-host.en.md): Real SSH destinations and content verification.
+### Tier 1 — Persistent Python Core
+- [python-repl-core](python-repl-core/README.en.md): Shared Prime kernel client, bounded preview, snapshot recovery, and skill dependency runtime.
+- [dsh-python-repl](dsh-python-repl/README.en.md): Persistent Python execution environment for DeepSeek Harness (replaces built-in TS PTC; upstream provenance in [dsh-python-repl/vendor/PROVENANCE.md](dsh-python-repl/vendor/PROVENANCE.md)).
+- [agy-python-repl](agy-python-repl/README.en.md): Antigravity MCP workbench with Kernel Inspector, `PreToolUse` command redirect hook, and `agy-use`.
 
-- [Runtime maintenance](dsh-runtime/README.en.md): Login environment, symlink-preserving saves, and profile YAML normalization.
-- [Startup diagnostics](dsh-doctor/README.en.md): CLI, tool, and remote checks with actual App startup auditing.
+### Tier 2 — Multi-Session & Event Loops
+- [dsh-use](dsh-use/README.en.md): Local Unix socket, CLI, Python API, and MCP server for dispatch receipts, settled waits, notifications, and `dsh-supervise`.
+- [dsh-monitor](dsh-monitor/README.en.md): Producer-driven background event wakeups without polling.
+- [dsh-session-link](dsh-session-link/README.en.md): Compact session pointers that fetch turns and search hits on demand.
 
-- [Screenshot and media review](skills/shot-sheet/README.en.md): Contact sheets, extracted frames, before/after comparisons, and annotations from fictional media.
+### Tier 3 — Context Hygiene & Runtime Stability
+- [dsh-compaction-bound](dsh-compaction-bound/README.en.md): Bounded compaction with fixed recent tail and capped exact user-message index.
+- [dsh-guard](dsh-guard/README.en.md): Stream anomaly detection (repetition, whitespace, oversized args, fake-done) plus goal-drift brakes.
+- [dsh-message-tidy](dsh-message-tidy/README.en.md): Reminder provenance, task-named background jobs, and diff-only config updates.
+- [dsh-image-cap](dsh-image-cap/README.en.md): Request image downscaling and per-turn attachment limits.
+- [dsh-history-cap](dsh-history-cap/README.en.md): UI transcript pagination (does not alter model context).
+- [dsh-grep-scope](dsh-grep-scope/README.en.md): Adds `all` search scope for hidden/ignored files and surfaces unreadable bounds.
+- [dsh-prompt-prefix](dsh-prompt-prefix/README.en.md): Stable ordering of instructions, skill catalogs, and memory profiles for prefix caching.
+- [dsh-runtime](dsh-runtime/README.en.md): Login-shell env restoration, symlink-preserving config saves, and patch normalization.
+- [dsh-doctor](dsh-doctor/README.en.md): Offline profile checks, build manifest verification, and isolated startup probe.
+- [dsh-settings](dsh-settings/README.en.md): Unified settings UI for presets, skill tiers, and quick replies.
+- [dsh-session-tidy](dsh-session-tidy/README.en.md): Bulk archive of finished one-off workspace sessions with undo.
+- [dsh-session-ui](dsh-session-ui/README.en.md): Live active job header, clickable paths, stall diagnostics, and session ID copy.
 
-## Design and evidence
+### Tier 4 — Device & Media Skills
+- [browser-use](skills/browser-use/README.en.md): Unified Cra (native MCP) and Chrome (DevTools MCP) page API and visual diffing.
+- [computer-use](skills/computer-use/README.en.md): Handle-bound macOS Accessibility and input via Swift runner.
+- [remote-host](skills/remote-host/README.en.md): Explicit SSH target selection, verified file transfer, and remote jobs.
+- [shot-sheet](skills/shot-sheet/README.en.md): Local screenshot contact sheets, before/after comparisons, annotations, and video/GIF frame extraction.
+- [_shared](skills/_shared/README.en.md): Shared SSH transport, target pinning, and CLI adapter.
 
-- [Python on DSH](docs/design/python-data-locality.en.md) explains how programmatic tool calling, Prime Agent’s execution core, and the DSH bridge fit together.
-- [Choosing a browser tool](docs/design/browser-control.en.md) explains how Cra and Chrome target a tab and links the archived two-tab experiment.
-- [Choosing a Mac desktop tool](docs/design/desktop-control.en.md) compares screen-driven interaction with addressing a native window.
-- [Three generations of compaction](docs/design/three-generations-of-compaction.en.md): Historical choices and the current bounded host extension.
-- [Controller and worker](docs/design/controller-worker.en.md): Receipts, observation, and independent acceptance.
-- [Task isolation](docs/design/task-isolation.en.md): Shared accounts/desktops and target ownership.
-- [Output boundaries](docs/design/output-guard.en.md): Display budgets, stream guards, and producer history.
-- [Reproducible measurements](benchmarks/README.en.md): Fictional workloads, explicit estimates, and offline commands.
-- [Measured output](benchmarks/results.json): Actual deterministic results with production source hashes.
-- [Recording checklist](docs/assets/README.en.md): Real-media recording and verification requirements; a placeholder is not a completed demonstration.
+## Design Essays & Benchmarks
 
-## Project policies
-
-- [MIT license](LICENSE): Project license; vendored notices remain applicable.
-- [Code of Conduct](CODE_OF_CONDUCT.en.md): Contributor Covenant.
-- [Changelog](CHANGELOG.en.md): Release scope; a prepared entry does not prove a tag exists.
+- [Python Data Locality](docs/design/python-data-locality.en.md): Cross-turn variables, programmatic tool calling, and Prime snapshots.
+- [Controller & Worker](docs/design/controller-worker.en.md): Dispatch receipts, settled-state observation, and independent verification.
+- [Three Generations of Compaction](docs/design/three-generations-of-compaction.en.md): Prompt heuristics vs protocol proxies vs bounded host extensions.
+- [Browser Control](docs/design/browser-control.en.md): Explicit tab-ID targeting across Cra and Chrome.
+- [Desktop Control](docs/design/desktop-control.en.md): Binding macOS actions to window handles instead of coordinates.
+- [Output Guard](docs/design/output-guard.en.md): Separating display budgets, stream anomaly guards, and monitor event bounds.
+- [Task Isolation](docs/design/task-isolation.en.md): Isolating browser profiles, native windows, and SSH hosts across parallel tasks.
+- [Offline Benchmarks](benchmarks/README.en.md) · [Deterministic Results](benchmarks/results.json) · [48-Turn Evals](benchmarks/python-repl/results/README.md) · [Assets Inventory](docs/assets/README.en.md)

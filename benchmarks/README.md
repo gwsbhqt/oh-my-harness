@@ -1,67 +1,115 @@
 中文 | [English](README.en.md)
 
-# 可重复运行的文本量测量
+# 基准测试与实测数据
 
-DSH 和 AGY 的长程模型实测另有[逐轮题本与评分程序](python-repl/README.md)、[测评记录与会话档案](python-repl/results/README.md)和[迭代记录](python-repl/iterations/README.md)。
+`oh-my-harness` 在两类场景下做量化对比：跨 **DeepSeek Harness (DSH)** 与 **Antigravity (AGY)** 的 48 轮长程状态工作流实测，以及可本地离线复现的数据局域性与上下文压缩微基准。
 
-这些测量只使用虚构数据和本地代码。它们不调用模型或接口，也不操作浏览器或访问网络。它们测量返回给对话的文本量，以及当前压缩附录的实现。它们不测量回答质量、延迟、服务商账单、缓存命中，也不测量真实 DSH 会话。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../docs/assets/benchmark-impact-dark.svg">
+  <img alt="oh-my-harness 四项核心指标对比：DSH 48 轮、AGY 48 轮、10K 行数据局域性与 10K 消息有界压缩" src="../docs/assets/benchmark-impact-light.svg">
+</picture>
 
-## 运行两项测量
+## 核心结论
 
-需要 Python 3.10 或更新版本，以及支持直接处理 TypeScript 类型标注的 Node.js 22.18 或更新版本。不需要第三方包、模型密钥或插件安装。在仓库根目录运行：
+| 测评维度 | 基线 / 对照 | `oh-my-harness` | 变化幅度 | 数据来源 |
+| --- | ---: | ---: | ---: | --- |
+| **DSH 48 轮交付通过率** (`round-002`) | 42/48 (87.5%) | **48/48 (100%)** | +6 轮（费用对账 11→16） | [DSH 重跑实测](python-repl/results/round-002/README.md) |
+| **DSH 48 轮输出 Token** (`round-002`) | 158,453 | **108,834** | **-31.3%** | [DSH 重跑数据](python-repl/results/round-002/records.json) |
+| **DSH 48 轮输入 Token（含缓存读）** | 24,522,838 | **21,081,778** | **-14.0%** | [DSH 重跑数据](python-repl/results/round-002/records.json) |
+| **AGY 48 轮顶层工具调用** (`round-001`) | 273 次 | **139 次** | **-49.1%**（通过率同为 48/48） | [AGY 首轮实测](python-repl/results/round-001/README.md) |
+| **AGY 48 轮模型步数 / 缓存输入** | 236 步 · 18.0M | **182 步 · 10.0M** | **-22.9% · -44.3%** | [AGY 首轮数据](python-repl/results/round-001/records.json) |
+| **AGY 48 轮工具错误次数** | 8 次 | **1 次** | **-87.5%** | [AGY 首轮数据](python-repl/results/round-001/records.json) |
+| **10,000 行日志返回文本量** | 494,025 估算 token | **87 估算 token** | **-99.98%** | [results.json](results.json) |
+| **10,000 条消息压缩附录长度** | 3,619,298 字符 | **10,645 字符** | 恒定上界（~2,662 估算 token） | [results.json](results.json) |
+
+---
+
+## 1. 48 轮长程状态工作流实测
+
+三项合成工作流各包含 16 轮连续委托（共 48 轮），覆盖跨轮状态复用、进程重启恢复、迟到数据修正与最终产物交付：
+
+- **A · 发布故障复盘**：4 台机器、48 份小时日志、12 万条事件，校验时钟漂移、重投去重与回滚名单。
+- **B · 多仓插件升级与回退**：4 个合成仓库、48 个包与 6 套配置，完成升级、部分回退与跨进程测试验证。
+- **C · 用量与费用对账**：5 万条请求尝试，按缓存合同、调价、退款与迟到回执核对月度账单。
+
+### DSH 48 轮对比（DeepSeek V4.1 Flash · `round-002`）
+
+| 指标 | DSH 标准模式 | DSH Python REPL | 差值 |
+| --- | ---: | ---: | ---: |
+| **正式交付通过** | 42/48（A 16 · B 15 · C 11） | **48/48（A 16 · B 16 · C 16）** | **+6 轮** |
+| **首答即合规通过** | 1/48 | **29/48** | **+28 轮** |
+| **触发格式补交** | 46 次 | **19 次** | -27 次 |
+| **模型请求数** | 374 | **357** | -4.5% |
+| **顶层工具调用** | 296 | **291** | -1.7% |
+| **工具错误（均在当轮恢复）** | 1 | 8 | +7 |
+| **输入 Token（含缓存读取）** | 24,522,838 | **21,081,778** | **-14.0%** |
+| **输出 Token** | 158,453 | **108,834** | **-31.3%** |
+| **三项累计耗时（秒）** | 1,337.4 | 1,493.4 | +11.7% |
+
+> **关键发现**：当工作流跨越多轮状态与复杂对账逻辑（如 C 题），标准模式因反复用自然语言或一次性脚本重算而丢掉边缘条件（C 题仅 11/16）；持久 Python 工作区把中间表和校验函数留在内核变量中，拿到 48/48 全通过，同时减少 31.3% 的输出生成量。
+
+### AGY 48 轮对比（Gemini 4 Hydrogen High · `round-001`）
+
+| 指标 | AGY 标准模式 | AGY Python REPL | 差值 |
+| --- | ---: | ---: | ---: |
+| **正式交付通过** | 48/48 | **48/48** | 持平 |
+| **模型步数** | 236 | **182** | **-22.9%** |
+| **顶层工具调用** | 273 | **139** | **-49.1%** |
+| **工具错误次数** | 8 | **1** | **-87.5%** |
+| **新输入 Token** | 763,936 | **563,058** | **-26.3%** |
+| **缓存读取 Token** | 17,976,829 | **10,006,648** | **-44.3%** |
+| **输出 Token** | 173,261 | **137,280** | **-20.8%** |
+| **三项累计耗时（秒）** | 1,175.0 | 1,651.0 | +40.5% |
+
+深入查看：[题本与评分器说明](python-repl/README.md) · [测评汇总与离线交互看板](python-repl/results/README.md) · [DSH round-002](python-repl/results/round-002/README.md) · [AGY/DSH round-001](python-repl/results/round-001/README.md) · [DSH 交卷修复验收](python-repl/results/dsh-format-repair/README.md) · [提交迭代记录](python-repl/iterations/README.md)
+
+---
+
+## 2. 可离线复现的确定性微基准
+
+需要 Python 3.10+ 与 Node.js 22.18+（原生剥离 TypeScript 类型），无需 API 密钥或网络请求：
 
 ```sh
-python3 benchmarks/run.py --output benchmarks/results.json
+python3 benchmarks/run.py --output benchmarks/results.json   # 生成并写入结果
+python3 benchmarks/run.py --check benchmarks/results.json    # 校验源码哈希与全部断言
 ```
 
-脚本会根据自身位置找到根目录。对于尚未发布的临时副本，可以用 `--source-root` 指向含有 `dsh-compaction-bound` 的源码副本。这里只读取源码。报告只包含相对于仓库的源码名称和 SHA-256 哈希，不包含源码副本的实际位置。
+### 数据局域性：10,000 行日志过滤
 
-要校验已有结果而不覆盖它，运行：
+对比“把整份合成 JSONL 日志直接吐回对话”与“在 Python 变量中解析后仅返回分组统计与 3 条样本”：
 
-```sh
-python3 benchmarks/run.py --check benchmarks/results.json
-```
+| 方案 | 返回 UTF-16 码元 | UTF-8 字节 | 估算 Token (`ceil(UTF-16/4)`) |
+| --- | ---: | ---: | ---: |
+| 返回整份 JSONL 日志 | 1,976,098 | 1,976,098 | 494,025 |
+| Python 本地计算后返回摘要 | **345** | **345** | **87 (-99.98%)** |
 
-任何不一致都会以非零状态退出，包括源码哈希不一致。重新生成基准前，先审查变化。仓库中的 [results.json](results.json) 是这些命令实际生成的输出，不是手工填写的表格。结果不含时间戳和机器身份信息，因此相同源码和样例会产生相同结果。
+可通过 `--export-log` 与 `--export-conclusion` 导出同一份合成样本与规范答案。
 
-## 1. 返回整份日志，还是把日志留在本地只返回答案
+### 有界上下文压缩：`dsh-compaction-bound` 附录体积
 
-[run.py](run.py) 默认以固定方式生成 10,000 条 JSONL 记录。每条记录包含序号、虚构服务、状态、延迟和重复的示例诊断文字。没有导入用户日志。要查看完整样例和结论，运行：
+[compaction-budget.mjs](compaction-budget.mjs) 直接导入生产实现 [summary.ts](../dsh-compaction-bound/src/summary.ts) 的 `boundItems`、`itemLine`、`attachmentText` 与 `parseAttachment`，验证默认预算（`retainTokens=12000`、`summaryChars=12000`、`userMessageChars=8000`、`userIndexChars=2000`）下随消息数增长的附录体积：
 
-```sh
-python3 benchmarks/run.py --export-log example-log.jsonl --export-conclusion example-answer.json
-```
+| 样例场景 | 用户消息数 | 无界逐字附录 (UTF-16) | 有界压缩附录 (UTF-16) | 估算 Token | 完整条目 / 索引 / 合并范围 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `short` | 10 | 1,132 | **1,132** | 283 | 10 / 0 / 0 |
+| `medium` | 100 | 36,394 | **10,636** | 2,659 | 22 / 23 / 55 |
+| `long` | 1,000 | 361,296 | **10,598** | 2,650 | 22 / 22 / 956 |
+| `extended` | 10,000 | 3,619,298 | **10,645** | 2,662 | 22 / 22 / 9,956 |
+| `oversize-message` | 1 | 16,444 | **816** | 204 | 0 / 1 / 0 |
+| `escaped-unicode` | 200 | 75,094 | **10,574** | 2,644 | 21 / 22 / 157 |
 
-生成器就是样例的定义，大体积原始日志有意不提交。报告包含原始日志哈希。`--rows` 接受 1 到 100000，只改变本地保留数据这一测量的工作量。
+---
 
-两种方式都读取同一份完整日志。对照方式返回全部 JSONL 文本。本地方式把日志解析到 Python 变量。随后统计各服务错误数和慢记录数，并找出最大延迟。最后返回结论和三条带序号的示例错误记录。报告大小前，它会检查记录是否完整、独立算出的预期错误数、各服务计数总和，以及从原始数据中查找样本的结果。
+## 方法论与边界说明
 
-估算方法是 **ceil(UTF-16 code units / 4)**，分别应用于每份返回文本。UTF-8 字节数另行报告。这是固定的字符估算方法，不是任何服务商的分词器。它对部分语言、大量符号和图片输入会不准确。文本减少来自这次查询和这个冗长的虚构样例，不是插件普遍能达到的比例。如果任务需要每一行日志，就必须返回或查看更多数据。
+- **为什么 REPL 耗时更长但 Token 更少**：Python 内核启动、进程间通信与快照序列化会拉长单轮等待时间（DSH +11.7%，AGY +40.5%）；而模型把多步读取、关联与校验合并进单个代码格，显著压低了交互步数与重复读入历史上下文的开销。
+- **双端 Token 口径差异**：DSH 上游报出的 `input_tokens` 已包含 `cache_read_tokens`；AGY 则分别报告新输入 `input_tokens` 与 `cache_read_tokens`。本文各表均按宿主原始口径列示，不强行换算为统一账单。
+- **DSH 首轮归档与重跑**：`round-001` 中 DSH 题面与宿主指令存在交卷格式冲突（94/96 轮在 JSON 外夹带文字说明），保留为历史归档；`round-002` 在统一启用格式检查钩子后同条件完整重跑，作为当前 DSH 基准。
+- **离线微基准口径**：数据局域性与压缩附录的估算 token 使用固定启发式 `ceil(UTF-16 code units / 4)`，不包含系统提示词、工具 schema、模型推理与图片输入；微基准度量的是协议与数据流边界的文本量特性，而非通用任务下的固定压缩比。
+- **样本量**：长程工作流各模式每项均为单种子（`234942809`）完整 16 轮连续观测；确定性趋势检验需在相同题包下跨多种子配对展开。
 
-[results.json](results.json) 中的 `locality.raw` 和 `locality.filtered` 是可比较的两份返回内容。`locality.result` 是筛选后大小所对应的确切答案。可选导出的结论是这个答案的规范 JSON 序列化形式。两边都不计入提示词、Python 代码、工具定义、中间推理、服务商封装、输出 token 和缓存计价。脚本用标准 Python 演示数据流原则，不声称测量 DSH 传输或内核恢复。
+## 相关设计文档
 
-## 2. 压缩后的保留量与附录预算
-
-Python 入口从[真实插件配置定义](../dsh-compaction-bound/src/index.ts)读取数字默认值，再调用 [compaction-budget.mjs](compaction-budget.mjs)。后者直接从[生产实现](../dsh-compaction-bound/src/summary.ts)导入 `boundItems`、`itemLine`、`attachmentText` 和 `parseAttachment`，没有另写一份限额算法。找不到源码、无法解析默认值、无法导入 TypeScript，或任一必须成立的条件不满足，都会以非零状态退出。
-
-样例覆盖短历史、逐渐变长的历史、单条超过原文预算的消息，以及包含引号、换行和补充平面 Unicode 字符的文字。每次运行都检查几项条件：序列化后的原文行不超过 `userMessageChars`。索引与范围行不超过 `userIndexChars`。每个原始条目仍由完整条目、索引条目或范围计数代表。附录还能解析回限额后的条目。所有样例轮次、时间戳和会话标识都是虚构的。
-
-`verbatim_line_utf16_units` 和 `index_line_utf16_units` 包含每条 JSON 行及其换行。`framing_utf16_units` 计算剩余的标题、标签和历史读取说明。这些说明不在两类条目预算内。`appendix_estimated_tokens` 使用与日志测量相同的字符估算方法。`unbounded_appendix_utf16_units` 是对照值：使用同一生产渲染逻辑和全部原始样例消息，但不限制长度。
-
-保留量设置 `retainTokens` 本身已经使用 DSH 近似的文本 token 单位。脚本给出一个有前提的示意计算：
-
-```text
-ceil((retainTokens * 4 + summaryChars + measured_appendix_utf16_units) / 4)
-```
-
-这是**在所述前提下的文本目标量**，不是下一次请求的严格最大值。它假设保留的近期历史符合 DSH 估算，且模型摘要没有超过目标。DSH 可能会保留一条跨越边界、不能拆分的消息。如果唯一一次缩短尝试未通过验证，插件会保留超长摘要。系统指令、工具、图片、协议编码，以及任意长度的自定义 `historyReaderHint` 都不在这个示意计算内。测量样例使用通用默认读取说明和固定长度的虚构会话 ID。
-
-因此，报告不会把合计目标量说成真实模型 token、注意力质量、吞吐或费用。要测量这些，需要另行规定协议和模型，并在有权处理数据的前提下收集完整最终请求与服务商用量。这份离线测量不做这些事。
-
-## 结合设计文档阅读结果
-
-- [数据留在本地](../docs/design/python-data-locality.md)解释为什么可以把数据保留在内核变量中。
-- [三代压缩方案](../docs/design/three-generations-of-compaction.md)解释当前的安全与可观察性选择。
-- [输出防护](../docs/design/output-guard.md)区分对话展示预算与防止模型输出失控的措施。
-
-引用数字时，链接到相关报告字段，并紧邻说明估算方法、工作量和未计入项。源码默认值或附录格式变更后，重新运行。
+- [数据留在本地](../docs/design/python-data-locality.md) — 为什么持久 Python 内核能把中间结果留在变量中。
+- [三代上下文压缩](../docs/design/three-generations-of-compaction.md) — 从协议接管退回两处有界扩展的演进过程。
+- [输出防护与预览边界](../docs/design/output-guard.md) — 展示预算、模型失控防护与事件流契约的边界划分。

@@ -1,88 +1,98 @@
 [中文](python-data-locality.md) | English
 
-# Keep the data in Python, put the evidence in the conversation
+# Keep the Data in Python, Put the Evidence in the Conversation
 
-A report counts 104 errors in 10,000 fictional log records. A reader asks which service had the most errors. The report already contains the counts by service. Fetching again could sample a different set of records, while printing the whole report gives the model a filtering job a program can do. How long does the program need to keep its answer around?
+Dump 10,000 JSONL log rows straight into an agent conversation and that single tool return consumes **1,976,098 UTF-16 code units (~494,025 estimated tokens)**. Follow up with “which service had the most errors?” and a stateless tool loop forces the model to either re-scan half a million tokens of noise or re-run the query against logs that may already have rotated.
 
-## One tool, one program, or a series of questions?
+Parse that same log inside a persistent Python kernel and return only the service counts plus three sample IDs: the conversation payload drops to **345 UTF-16 units (87 estimated tokens, -99.98%)**, while the complete `report` structure stays live in memory for follow-up questions.
 
-**Call the tool directly for a small, self-contained answer.** To check one setting, read the relevant lines. DSH's native executor exposes the tools available to the agent by name. It works well when the result is short and a person or the model needs to decide what to do next.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/python-loop-dark.en.svg">
+  <img alt="Traditional tool loop versus a persistent Python kernel with snapshot recovery" src="../assets/python-loop-light.en.svg">
+</picture>
 
-**Use built-in programmatic tool calling (PTC) when the steps are already known.** The model makes one `run_code` call. Its program can search for a term, read the matching files and return just the passages of interest. DSH still dispatches each search and read under its own tool policy. Intermediate values can pass between tools without a model turn to carry them.
+## Why Stateless `run_code` Breaks on Multi-Turn Work
 
-The Node runtime shipped with DSH 0.2.2-rc.3 takes TypeScript. Its default `per-call` setting runs an async function body in a fresh process. Within that call, `await` can connect several tools and `return` can supply the answer. DSH also offers `persistent-in-memory`, and `vm-script` with `scriptPersistence` enabled. Both can keep top-level state in memory for a live agent across calls. Disposing the agent or restarting the host clears that state. The built-in runtime is a good fit when a program needs DSH's process-level file sandbox or its TypeScript workflows.
+Three execution models fit different shapes of work:
 
-**Choose a persistent Python REPL for repeated questions about the same data in Python.** With `dsh-python-repl`, each `run_code` invocation executes a cell in the session's Python process. A later cell can use variables and functions from earlier ones. Snapshots let serializable values survive replacement of that process. Cells support top-level `await` and display a trailing non-`None` expression. Its value is available as `_` until another such expression replaces it. Give reusable results names of their own.
+| Model | Best Fit | Failure Mode |
+| --- | --- | --- |
+| **Direct tool calls** | Reading a few config lines, single-file edits | Every filter or join burns a full model inference round |
+| **Stateless PTC (`per-call`)** | Fixed, single-turn pipelines | Top-level variables vanish on return; follow-ups re-fetch or re-compute |
+| **Persistent Python REPL** | Iterative investigation, multi-repo edits, late data fixes | Requires variable lifecycle, snapshot recovery, and per-cell lease isolation |
 
-The web interface's **PTC mode** is a preset that exposes `run_code` as the model's only direct tool. Other tools are callable inside a program. The runtime mounted on the host determines which language that program uses. The plugin also has a separate, off-by-default option to give Creator mode the same tool presentation. Choosing a preset and choosing an interpreter control different parts of a call.
+DSH's stock Node runtime defaults to `per-call` (a fresh process per invocation); its in-memory persistent options still wipe state when an agent is disposed or the host restarts. Conversely, swapping in the full Prime Agent harness bypasses DSH's tool catalog, approval prompts, and session transcript.
 
-## Borrowing Prime's kernel while keeping the DSH tool path
+Both `dsh-python-repl` and `agy-python-repl` share [`python-repl-core`](../../python-repl-core/README.en.md)—wrapping Prime Agent `v0.10.3`'s `repl.py` kernel and snapshot serializer—behind each host's native entry point:
 
-The design started with two requirements. Ordinary Python variables and functions should work in the next cell, and DSH should continue to schedule tools, handle approvals and record calls in the session. One design considered a Python function body per invocation, with explicit reads and writes to shared state. Another paired a new REPL entry point with the full Prime SDK. The first placed state management in each program. The second left the plugin to reconnect execution and output to the host. The choice was to keep DSH's `run_code` entry point, supply the runtime behind it and reuse Prime's core.
+- **DSH (`dsh-python-repl`)**: Registers in DSH's `ptcRuntime` slot behind the stock `run_code` entry point, routing tool calls back through DSH's approval and dispatch pipeline.
+- **Antigravity (`agy-python-repl`)**: Exposes a conversation-scoped kernel via MCP (`mcp_repl_py_run`), paired with a `PreToolUse` hook that redirects non-daemon shell commands into the kernel.
 
-Prime Intellect's Prime Agent is a standalone coding and research agent. Its persistent Python environment is the agent's built-in tool. It can orchestrate files, shell commands, MCP tools and child agents in code. The complete harness suits a long-running experiment whose operator wants to disconnect a terminal and reattach later. From the upstream revision pinned for `v0.10.3`, this plugin ships the executable kernel `repl.py`, its protocol description `repl.md` and the upstream MIT license with its copyright notice. All three files are unchanged. The plugin distributes its own code under MIT as well and retains Prime’s separate notice. The persistent Python namespace and its snapshot serializer come from that kernel.
+## One Run, Two Cells: A Real Execution Trace
 
-The plugin supplies the DSH tool bridge, manages processes and snapshots per session, bounds cell output and imports trusted Python skills. Locally maintained modules under `python/compat/rlm` satisfy the kernel's `bash` and `factory` imports. Commands, MCP calls and subagents go through DSH's own facilities. DSH retains ownership of the tool catalog and execution policy. The plugin is responsible for adapting to kernel protocol changes.
-
-```mermaid
-sequenceDiagram
-    participant D as DSH run_code executor
-    participant B as Plugin session and bridge
-    participant K as Prime Python kernel
-    participant T as Registered DSH tool
-    D->>B: Program and available tool functions
-    B->>K: Execute the cell in this session
-    K->>B: Request a tool call
-    B->>T: Dispatch through the cell's DSH binding
-    T-->>B: Tool result
-    B-->>K: Retain the value and compute on it
-    K-->>B: Printed output or final expression
-    B-->>D: Budgeted output for the model
-```
-
-There is a concrete compatibility limit in the current composition. The bundle disables the official Node backend and registers Python in the same `ptcRuntime` service slot. The official executor still binds the tools visible to the agent for that call. DSH's workflow engine checks for TypeScript when it starts, so the Python composition disables the corresponding workflow entries. Use the Node composition for existing TypeScript programs. In Python, `repl.agent` can delegate to a DSH subagent and retrieve its result.
-
-## A follow-up question without a second fetch
-
-Run the following as two cells in the plugin, from the repository root. The first calls the public benchmark through the DSH `bash` tool. Awaiting `run` collects the command result. `repl.require_complete` checks the exit status and the completeness of standard output before JSON parsing.
+Running against the live DSH bridge, Cell 1 executes the verification script once and uses `repl.require_complete` to verify zero exit and untruncated stdout before parsing:
 
 ```python
-run = await bash("python3 benchmarks/run.py --check benchmarks/results.json", "Check the fictional log measurement")
+# Cell 1: Run once and keep the parsed report in memory
+run = await bash("python3 benchmarks/run.py --check benchmarks/results.json", "Check fictional log benchmark")
 report = json.loads(await repl.require_complete(await run))
 counts = report["locality"]["result"]
 counts["total_rows"], counts["error_rows"]
+# -> (10000, 104)
 ```
 
-The first cell yields `(10000, 104)`. The follow-up reads the counts and sample IDs from the same object.
+Cell 2 answers a follow-up directly from `counts` with zero additional I/O:
 
 ```python
+# Cell 2: Query the same in-memory object
 counts["errors_by_service"], [row["seq"] for row in counts["first_error_samples"]]
+# -> ({'catalog': 35, 'checkout': 35, 'search': 34}, [0, 97, 194])
 ```
 
-Its result is `({'catalog': 35, 'checkout': 35, 'search': 34}, [0, 97, 194])`. Two services tie for first place. The benchmark ran once. `report` contains the entire report the script returned, including the group totals and three samples. A new analysis of individual records would require the source rows.
+Even when a tool delivers 1.2M characters or a cell ends on a 200,000-item list, the display budget sends only a bounded head/tail preview to the model (spilling the full text to host storage), while `len(_)` in the next cell still evaluates to `200000`.
 
-A tool's returned value and the model's view of it have different limits. A result-safety test supplies a synthetic write response to a real kernel. The display stays short and the next cell reads a field 1,200,000 characters long. Another test ends a cell on a 200,000-item list. After the host bounds the display, `len(_)` in the next cell returns `200000`. A search that skipped unreadable paths, a single page of results or a field clipped at the source still needs attention before counting. Retaining an object preserves only the data the tool actually delivered.
+## State Lifetime, Snapshots, and Per-Cell Authority
 
-## What carries over
+Keeping a Python namespace alive across turns introduces two failure modes: unbounded variable accumulation and stale async tasks borrowing permissions from later cells.
 
-Names age by the number of user cells that haven't used them. By default an unpinned name is archived after 100 such cells and deleted after 200. Idle time does not count. Referencing a name in later source can bring it back from the archive. Dynamic lookup can hide a dependency, so `repl.keep` is useful for expensive intermediate results. `repl.list` and `repl.describe` inspect the live namespace.
+1. **Cell-aged eviction**: Variables age by unused user cells rather than wall-clock time—archived after 100 idle cells (auto-restored if referenced by name later) and evicted after 200. Expensive intermediates can be pinned with `repl.keep` and inspected via `repl.list` / `repl.describe`.
+2. **1.5-second debounced snapshots**: After each successful cell, the host debounces a snapshot write (and flushes on orderly shutdown). A restarted kernel rebuilds its tools and skills before restoring serializable variables and functions; if restoration is partial, closing the kernel preserves the prior snapshot rather than overwriting it.
+3. **Variables outlive a cell; tool grants do not**: [`LeaseRegistry`](../../dsh-python-repl/src/lease.ts) keys every tool grant by `(runId, epoch)` and revokes it synchronously before the outer `run_code` promise resolves:
 
-After a successful cell the host schedules a snapshot with a 1.5-second debounce. It also tries to save before an orderly close or restart. A new kernel rebuilds its tools and skills before restoring serializable data, functions and classes. It resolves modules and skills by name in the new environment. Attributes added to the old module by hand may be lost. The restore report identifies values that could not be saved or restored, and closing the kernel after an incomplete restore preserves the previous snapshot. A crash can lose changes since the last save. Connections need reopening, and processes and tasks have their own status to check.
+```ts
+// dsh-python-repl/src/lease.ts: never fall back to "the current cell"
+resolve(runId: string, epoch: number, tool: string): LeaseLookup {
+  const lease = this.#leases.get(runId)
+  if (lease === undefined) return { ok: false, denial: { reason: 'unknown-run', runId } }
+  if (lease.epoch !== epoch) {
+    return { ok: false, denial: { reason: 'stale-epoch', runId, expected: lease.epoch, got: epoch } }
+  }
+  const call = lease.tools.get(tool)
+  return call === undefined ? { ok: false, denial: { reason: 'unknown-tool', runId, tool } } : { ok: true, call }
+}
+```
 
-**Variables can outlive a cell. Its tool permissions expire when it settles.** The bridge uses the cell identifier and kernel generation to select the functions DSH bound to that invocation. A stray async task from a completed or cancelled cell cannot borrow the next cell's grant. Explicit work started with `repl.background` has a separate, tracked grant restricted to the originating cell's tools. It expires when the job ends. The interpreter itself runs trusted Python with access to host files, the network and processes. DSH approvals govern calls routed through DSH.
+A leftover `asyncio` task from Cell 1 or a previous kernel `epoch` is rejected explicitly instead of riding Cell 2's bindings. Long-running work must use `repl.background`, which gets a tracked grant scoped to the originating cell and revoked on job completion.
 
-An exception or cancellation can interrupt a sequence after assignments or file writes have taken effect. A timeout can also leave an action completed with its reply still missing. Inspect the existing state and the destination before retrying. Tool failures arrive as `ToolCallError`. Cancellation arrives as `asyncio.CancelledError` and should propagate.
+## Empirical Gains & Honest Tradeoffs
 
-## Measuring the text returned to the conversation
+Across 48-turn stateful evaluations (including forced process replacement after turn 9):
 
-The published measurement starts both paths with the same 10,000 generated JSONL records and checks row counts, error totals, the sum of group counts and sample lookup. Returning all records takes 1,976,098 UTF-16 code units. Returning the counts and three identified samples takes 345. The chosen `ceil(UTF-16 units / 4)` estimator gives 494,025 and 87 estimated tokens respectively. The script uses standard Python and measures the returned text alone. Model-specific tokenization, prompts, tool definitions, transport, reasoning and cache accounting fall outside that measurement.
+| Host | Pass Rate | Tool Calls / Steps | Token Impact | Cumulative Duration |
+| --- | ---: | ---: | --- | ---: |
+| **DSH (`round-002`)** | 42/48 → **48/48** | 374 → **357** requests | Output **-31.3%** · Input **-14.0%** | 1,337s → 1,493s (**+11.7%**) |
+| **AGY (`round-001`)** | 48/48 → **48/48** | Calls **-49.1%** · Steps **-22.9%** | Cached **-44.3%** · Errors **-87.5%** | 1,175s → 1,651s (**+40.5%**) |
 
-The two-cell example used the running DSH tool bridge. Separate component tests exercise bounded display, per-cell authority, cancellation and snapshot recovery. The snapshot test starts a new kernel by replacing the session object while keeping its temporary state directory, then checks that restored functions read current variables. Desktop application restarts and external service execution require separate verification.
+Where this design pays a cost or reaches its boundary:
 
-## Sources and reproducible checks
+- **Higher per-turn wall-clock latency**: Kernel startup, IPC, and snapshot serialization add real overhead (+11.7% on DSH, +40.5% on AGY). One-off file edits are faster with direct tool calls.
+- **Exclusive `ptcRuntime` slot on DSH**: Enabling `dsh-python-repl` disables the stock Node PTC runtime and DSH's TypeScript-checked `workflow-ptc` entries; existing TypeScript PTC workflows still require the Node backend.
+- **Persistence does not fix partial reads**: Storing a truncated read, single search page, or skipped-directory listing in a Python variable preserves only what arrived. Callers still need `repl.read_window` and pagination checks before computing totals.
+- **Trusted Python execution**: The interpreter runs trusted code with direct host filesystem and network access; DSH approvals govern calls routed through the tool bridge, not arbitrary Python syscalls.
 
-- DSH 0.2.2-rc.3 documents [direct calls](https://github.com/deepseek-ai/deepseek-harness/blob/38a6a5c965aa99ab525161efb7cc5cf1fe62fced/packages/core/tool-executor-native/README.md), [the PTC executor](https://github.com/deepseek-ai/deepseek-harness/blob/38a6a5c965aa99ab525161efb7cc5cf1fe62fced/packages/core/tool-executor-ptc/README.md) and [Node execution and state lifetime](https://github.com/deepseek-ai/deepseek-harness/blob/38a6a5c965aa99ab525161efb7cc5cf1fe62fced/packages/ptc-runtime/ptc-runtime-node/README.md). The shipped sources include the [web PTC preset](https://github.com/deepseek-ai/deepseek-harness/blob/38a6a5c965aa99ab525161efb7cc5cf1fe62fced/packages/bundle/web-app/presets/ptc.patch.yml) and the [workflow language check](https://github.com/deepseek-ai/deepseek-harness/blob/38a6a5c965aa99ab525161efb7cc5cf1fe62fced/packages/workflow/workflow-ptc/src/index.ts).
-- Prime Agent publishes its [project guide](https://github.com/PrimeIntellect-ai/prime-agent/blob/efb25e2be62507f8a13a157545d031da213abac9/README.md), [cell and snapshot protocol](https://github.com/PrimeIntellect-ai/prime-agent/blob/efb25e2be62507f8a13a157545d031da213abac9/prime-agent-runtime/src/rlm/repl.md) and [MIT license](https://github.com/PrimeIntellect-ai/prime-agent/blob/efb25e2be62507f8a13a157545d031da213abac9/LICENSE) at the pinned revision. This repository keeps [upstream provenance and hashes](../../dsh-python-repl/vendor/PROVENANCE.md), the [local compatibility layer](../../dsh-python-repl/python/compat/README.md), the [plugin license](../../dsh-python-repl/LICENSE) and [vendor and wire-protocol tests](../../dsh-python-repl/test/python/test_vendor_integration.py).
-- Follow the integration through the [bundle patch](../../dsh-python-repl/cordis.patch.yml), [runtime registration and bindings](../../dsh-python-repl/src/index.ts), [session coordinator](../../dsh-python-repl/src/session.ts), [per-cell leases](../../dsh-python-repl/src/lease.ts) and [background job grants](../../dsh-python-repl/src/background-tools.ts).
-- Regression tests cover [returned values](../../dsh-python-repl/test/result-safety.test.ts), [display limits](../../dsh-python-repl/test/output-budget.test.ts), [expired leases](../../dsh-python-repl/test/lease.test.ts), [cancellation and completed effects](../../dsh-python-repl/test/cancel.test.ts), [variable lifetime](../../dsh-python-repl/test/name-lifecycle.test.ts) and [kernel replacement](../../dsh-python-repl/test/kernel-snapshot.test.ts).
-- Reproduce the log measurement with the [benchmark guide](../../benchmarks/README.en.md), [generator and checks](../../benchmarks/run.py) and [published results](../../benchmarks/results.json).
+## Sources & Verification
+
+- Components: [dsh-python-repl](../../dsh-python-repl/README.en.md) · [agy-python-repl](../../agy-python-repl/README.en.md) · [python-repl-core](../../python-repl-core/README.en.md)
+- Upstream kernel: [Prime Agent `v0.10.3` provenance](../../dsh-python-repl/vendor/PROVENANCE.md) · [compat layer](../../dsh-python-repl/python/compat/README.md)
+- Implementation: [runtime registration](../../dsh-python-repl/src/index.ts) · [session coordinator](../../dsh-python-repl/src/session.ts) · [per-cell leases](../../dsh-python-repl/src/lease.ts) · [background grants](../../dsh-python-repl/src/background-tools.ts)
+- Tests & benchmarks: [result safety](../../dsh-python-repl/test/result-safety.test.ts) · [output budget](../../dsh-python-repl/test/output-budget.test.ts) · [leases](../../dsh-python-repl/test/lease.test.ts) · [cancellation](../../dsh-python-repl/test/cancel.test.ts) · [snapshots](../../dsh-python-repl/test/kernel-snapshot.test.ts) · [10K-row benchmark](../../benchmarks/README.en.md)

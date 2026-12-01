@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="560" viewBox="0 0 1200 560" role="img" aria-label="Controller Worker Flow">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 2 L 8 5 L 1 8 z" fill="#94A3B8"/>
+    </marker>
+    <marker id="arr-em" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 2 L 8 5 L 1 8 z" fill="#10B981"/>
+    </marker>
+    <marker id="arr-in" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 2 L 8 5 L 1 8 z" fill="#6366F1"/>
+    </marker>
+    <marker id="arr-am" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 2 L 8 5 L 1 8 z" fill="#F59E0B"/>
+    </marker>
+  </defs>
+<rect x="0" y="0" width="1200" height="560" rx="16" fill="#FAFAFA"/>
+<text x="40" y="40" fill="#4F46E5" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11" font-weight="700" letter-spacing="1.6">MULTI-SESSION SUPERVISION · RECEIPTS &amp; SETTLED WAKEUP</text>
+<text x="40" y="74" fill="#0F172A" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="26" font-weight="800">主控 — 回执 — 长工 — 非阻塞唤醒 — 独立验收</text>
+<text x="40" y="100" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="13">两个普通可见的 DSH 会话通过结构化回执、防抖完成观察与独立证据交接，无需主控 LLM 轮询进度</text>
+<rect x="40" y="128" width="208" height="224" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+<rect x="40" y="128" width="208" height="4" rx="2" fill="#4F46E5"/>
+<rect x="54" y="144" width="32" height="20" rx="10.0" fill="#EEF2FF" stroke="#C7D2FE" stroke-width="1"/>
+<text x="70.0" y="155.0" fill="#4F46E5" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="600" text-anchor="middle" dominant-baseline="central">01</text>
+<text x="94" y="158" fill="#0F172A" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="14" font-weight="700">主控定边界</text>
+<text x="54" y="182" fill="#4F46E5" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10.5" font-weight="600">dsh-supervise</text>
+<line x1="54" y1="196" x2="234" y2="196" stroke="#E2E8F0" stroke-width="1"/>
+<text x="54" y="222" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="12">先查清范围与方案</text>
+<text x="54" y="250" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="12">写出自成一体的任务书</text>
+<text x="54" y="278" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="12">（终态/清单/验证/禁区）</text>
+<text x="54" y="306" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="12">派发后暂停自身目标</text>
+<line x1="248" y1="240.0" x2="266" y2="240.0" stroke="#94A3B8" stroke-width="1.8" marker-end="url(#arr)"/>
+<rect x="268" y="128" width="208" height="224" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+<rect x="268" y="128" width="208" height="4" rx="2" fill="#0369A1"/>
+<rect x="282" y="144" width="32" height="20" rx="10.0" fill="#F0F9FF" stroke="#BAE6FD" stroke-width="1"/>
+<text x="298.0" y="155.0" fill="#0369A1" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="600" text-anchor="middle" dominant-baseline="central">02</text>
+<text x="322" y="158" fill="#0F172A" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="14" font-weight="700">派发留回执</text>
+<text x="282" y="182" fill="#0369A1" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10.5" font-weight="600">dsh-use send --notify</text>
+<line x1="282" y1="196" x2="462" y2="196" stroke="#E2E8F0" stroke-width="1"/>
+<text x="282" y="222" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="12">立即返回结构化凭据：</text>
+<text x="282" y="250" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="12">sessionId + requestId</text>
+<text x="282" y="278" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="12">since 序号 + watchId</text>
+<text x="282" y="306" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="12">断联先查 receipt，不盲重发</text>
+<line x1="476" y1="240.0" x2="494" y2="240.0" stroke="#94A3B8" stroke-width="1.8" marker-end="url(#arr)"/>
+<rect x="496" y="128" width="208" height="224" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+<rect x="496" y="128" width="208" height="4" rx="2" fill="#059669"/>
+<rect x="510" y="144" width="32" height="20" rx="10.0" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1"/>
+<text x="526.0" y="155.0" fill="#059669" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="600" text-anchor="middle" dominant-baseline="central">03</text>
+<text x="550" y="158" fill="#0F172A" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="14" font-weight="700">长工独立执行</text>
+<text x="510" y="182" fill="#059669" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10.5" font-weight="600">worker session</text>
+<line x1="510" y1="196" x2="690" y2="196" stroke="#E2E8F0" stroke-width="1"/>
+<text x="510" y="222" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="12">独立可见的 DSH 会话</text>
+<text x="510" y="250" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="12">按分段目标（10 轮）推进</text>
+<text x="510" y="278" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="12">本地改代码并运行测试</text>
+<text x="510" y="306" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="12">完成或受阻时停下交接</text>
+<line x1="704" y1="240.0" x2="722" y2="240.0" stroke="#94A3B8" stroke-width="1.8" marker-end="url(#arr)"/>
+<rect x="724" y="128" width="208" height="224" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+<rect x="724" y="128" width="208" height="4" rx="2" fill="#B45309"/>
+<rect x="738" y="144" width="32" height="20" rx="10.0" fill="#FFFBEB" stroke="#FDE68A" stroke-width="1"/>
+<text x="754.0" y="155.0" fill="#B45309" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="600" text-anchor="middle" dominant-baseline="central">04</text>
+<text x="778" y="158" fill="#0F172A" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="14" font-weight="700">事件稳态唤醒</text>
+<text x="738" y="182" fill="#B45309" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10.5" font-weight="600">done-watch + watchdog</text>
+<line x1="738" y1="196" x2="918" y2="196" stroke="#E2E8F0" stroke-width="1"/>
+<text x="738" y="222" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="12">空闲 + 无排队/后台/子代理</text>
+<text x="738" y="250" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="12">稳态防抖 3 秒才算停稳</text>
+<text x="738" y="278" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="12">watchdog 120s 查 30m 停滞</text>
+<text x="738" y="306" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="12">状态变更才唤醒主控</text>
+<line x1="932" y1="240.0" x2="950" y2="240.0" stroke="#94A3B8" stroke-width="1.8" marker-end="url(#arr)"/>
+<rect x="952" y="128" width="208" height="224" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+<rect x="952" y="128" width="208" height="4" rx="2" fill="#059669"/>
+<rect x="966" y="144" width="32" height="20" rx="10.0" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1"/>
+<text x="982.0" y="155.0" fill="#059669" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="600" text-anchor="middle" dominant-baseline="central">05</text>
+<text x="1006" y="158" fill="#0F172A" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="14" font-weight="700">主控独立验收</text>
+<text x="966" y="182" fill="#059669" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10.5" font-weight="600">independent audit</text>
+<line x1="966" y1="196" x2="1146" y2="196" stroke="#E2E8F0" stroke-width="1"/>
+<text x="966" y="222" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="12">读目标阶段与停止原因</text>
+<text x="966" y="250" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="12">核对实际 diff、文件与测试</text>
+<text x="966" y="278" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="12">不轻信口头“已完成”</text>
+<text x="966" y="306" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="12">达标收口，或纠偏重派</text>
+<path d="M 1056 352 L 1056 374 L 144 374 L 144 356" fill="none" stroke="#6366F1" stroke-width="1.5" stroke-dasharray="5,4" marker-end="url(#arr-in)"/>
+<rect x="340" y="362" width="520" height="24" rx="12" fill="#FAFAFA"/>
+<text x="600" y="375" fill="#4F46E5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" text-anchor="middle" dominant-baseline="central">未达标 / 到达轮数上限 → 沿原会话与 since 继续纠偏或续派</text>
+<rect x="40" y="408" width="548" height="128" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+<rect x="58" y="424" width="146" height="20" rx="10.0" fill="#F0F9FF" stroke="#BAE6FD" stroke-width="1"/>
+<text x="131.0" y="435.0" fill="#0369A1" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.5" font-weight="600" text-anchor="middle" dominant-baseline="central">RECEIPT CONTRACT</text>
+<text x="216" y="438" fill="#0F172A" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700">不确定派发时先取证，不重复新建</text>
+<rect x="58" y="456" width="512" height="62" rx="8" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+<text x="72" y="477" fill="#0369A1" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10.5" font-weight="600">send-unconfirmed -&gt; { sessionId, requestId, since, sent: null }</text>
+<text x="72" y="500" fill="#475569" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10.2">1) receipt &lt;sessionId&gt; &lt;requestId&gt;   2) wait --since &lt;since&gt; --settled</text>
+<rect x="612" y="408" width="548" height="128" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+<rect x="630" y="424" width="134" height="20" rx="10.0" fill="#FFFBEB" stroke="#FDE68A" stroke-width="1"/>
+<text x="697.0" y="435.0" fill="#B45309" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.5" font-weight="600" text-anchor="middle" dominant-baseline="central">SETTLED CHECK</text>
+<text x="776" y="438" fill="#0F172A" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700">一轮结束 ≠ 任务完成（wait --settled）</text>
+<rect x="630" y="456" width="512" height="62" rx="8" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+<text x="644" y="477" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Helvetica, Arial, sans-serif" font-size="11">全部清除并稳定 3s：运行轮次 · 排队消息 · 后台任务 · 子代理 · 自动续跑目标</text>
+<text x="644" y="500" fill="#B45309" font-family="'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10.8" font-weight="600">done-watch.ts: 状态事件驱动 + 5s 补查 + 持久化重启恢复</text>
+</svg>

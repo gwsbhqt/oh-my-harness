@@ -1,25 +1,36 @@
 [中文](README.md) | English
 
-# Diagrams and demo media
+# Diagrams and Demo Media
 
-The home page uses an editable concept diagram and excerpts from the existing log demo. The diagram explains capability groups; it is not a runtime capture. GIFs and screenshots show real operations with fictional inputs.
+This directory holds light/dark GitHub-native SVG diagrams (`prefers-color-scheme: dark`) alongside screen captures and GIFs recorded against fictional fixtures.
 
-The table describes existing media and the evidence to retain when recording again. Private source sessions and account data are not distributed. Component READMEs link the corresponding recordings and screenshots.
+## Architecture and Data Diagrams (SVG)
 
-| Planned file | Real action and evidence to capture | Placement |
+Each SVG diagram ships in four variants—Chinese (`*-light.svg` / `*-dark.svg`) and English (`*-light.en.svg` / `*-dark.en.svg`)—embedded via `<picture>`:
+
+| Asset set | What it shows | Placement |
 | --- | --- | --- |
-| [overview.en.svg](overview.en.svg) · [Chinese](overview.svg) · [Mobile](overview-mobile.en.svg) · [Mobile Chinese](overview-mobile.svg) | Hand-authored SVG concept diagram: persistent data, session coordination, and computer tools. No performance claims or simulated interface. | [Home page](../../README.en.md). |
-| `python-data-locality.gif` | Pair captured raw terminal output with a real DSH session replay that filters the same fictional log and reuses the in-memory variable. Label the excerpts and show both reproducible text-payload estimates from [results.json](../../benchmarks/results.json). | [dsh-python-repl component README](../../dsh-python-repl/README.en.md). |
-| `controller-worker.gif` | Use two authorized test sessions. The controller sends a concrete brief, records its receipt and stops polling. The worker does the task. Show the resulting notification, controller inspection, and an actual correction or acceptance. Do not invent usage or elapsed-time counters. | [dsh-use component README](../../dsh-use/README.en.md). |
-| [two-tabs.png](two-tabs.png) | The archived browser-use opened the same fictional checklist twice. Only the first copy was checked. The capture shows the counters at 1/3 and 0/3. | [Original steps and capture](../browser-use.en.md#two-tabs) · [Browser design](../design/browser-control.en.md). |
-| [browser-use.gif](browser-use.gif) | The archived browser-use filled in a local example page, checked a box, and read back the result. | [Archived version and recording](../browser-use.en.md#two-tabs). |
-| `computer-use.gif` | Recorded and reviewed: a bound macOS TextEdit window with a fictional checklist, two edited items, and native text read-back verification. The 16-second GIF shows eight labeled capture excerpts. | [skills/computer-use component README](../../skills/computer-use/README.en.md). |
-| `monitor.gif` | Follow one local producer that emits a known example event. End the agent turn, emit that event, and show the session waking and acting. State which delivery mode is used. No model polling, duplicate monitor, or fake arrival. | [dsh-monitor component README](../../dsh-monitor/README.en.md). |
-| `bounded-display.png` | Capture a real large fictional output with the actual beginning/end display and saved-full-text location. Verify the saved text and retained Python value. This demonstrates the REPL (read-evaluate-print loop) output budget, not the model-stream guard. | [dsh-python-repl component README](../../dsh-python-repl/README.en.md). |
-| `remote-host.png` | Use explicitly authorized test destinations to run a read-only check or copy a fictional fixture. Show actual host selection and content verification. Hide account and network details. | [skills/remote-host component README](../../skills/remote-host/README.en.md). |
+| `hero-{light,dark}{,.en}.svg` | Dual-host overview linking DeepSeek Harness and Antigravity to all four capability tiers | [Home](../../README.en.md) |
+| `benchmark-impact-{light,dark}{,.en}.svg` | Four-panel comparison: DSH 48-turn, Antigravity 48-turn, 10K-row locality, and bounded compaction | [Home](../../README.en.md) · [Benchmarks](../../benchmarks/README.en.md) |
+| `architecture-{light,dark}{,.en}.svg` | Layered responsibilities across hosts, Prime kernel, orchestration, context hygiene, and device skills | [Architecture](../architecture.en.md) |
+| `python-loop-{light,dark}{,.en}.svg` | Traditional tool loop vs persistent Python kernel with snapshot recovery | [dsh-python-repl](../../dsh-python-repl/README.en.md) · [agy-python-repl](../../agy-python-repl/README.en.md) · [Data locality](../design/python-data-locality.en.md) |
+| `controller-worker-{light,dark}{,.en}.svg` | Controller dispatch, receipt capture, worker run, non-blocking wakeup, and independent verify | [dsh-use](../../dsh-use/README.en.md) · [Controller/worker](../design/controller-worker.en.md) |
+| `compaction-curve-{light,dark}{,.en}.svg` | Log-scale comparison of unbounded verbatim vs bounded compaction across 10 to 10K messages | [dsh-compaction-bound](../../dsh-compaction-bound/README.en.md) · [Three generations](../design/three-generations-of-compaction.en.md) |
 
-Keep personal windows, notifications, account data, host identifiers, usernames, private paths, menu-bar identifiers, and credentials outside the captured surface. Prefer recording only the relevant window. Review extracted frames before publishing. Never log into an account just to make a demo look realistic.
+## Screen Captures and Recordings (PNG / GIF)
 
-Target compact media suitable for the component READMEs. If playback is sped up, show the multiplier in the frame. An interrupted producer stream or unconfirmed action must remain visible as uncertainty, not be cut into a false success. Check all named paths after the recordings are merged. Once a recording passes review, remove the corresponding pending-recording sentences from the relevant documents; leave notices for recordings that remain unfinished.
+All captures run in isolated test environments with fictional data and zero account or host leakage:
 
-The CI badge in the [README](../../README.en.md) links to GitHub Actions; the license badge links to the MIT license.
+| File | Contents | Placement |
+| --- | --- | --- |
+| `python-data-locality.gif` | Side-by-side comparison on a 10K-row fictional log: raw dump vs in-kernel filtering and variable reuse | [dsh-python-repl](../../dsh-python-repl/README.en.md) |
+| `bounded-display.png` | Bounded head/tail REPL output for 6,000 fictional lines alongside the saved full-text path | [dsh-python-repl](../../dsh-python-repl/README.en.md) |
+| `controller-worker.gif` | Two test sessions: controller dispatches with receipt, yields, then wakes to verify independently | [dsh-use](../../dsh-use/README.en.md) |
+| `monitor.gif` | Local producer emitting an event that wakes a settled session into action | [dsh-monitor](../../dsh-monitor/README.en.md) |
+| `computer-use.gif` | Bound macOS TextEdit window editing a fictional checklist with native text read-back | [computer-use](../../skills/computer-use/README.en.md) |
+| `remote-host.png` | Read-only SSH execution on a selected test target with independently verified digest | [remote-host](../../skills/remote-host/README.en.md) |
+| [two-tabs.png](two-tabs.png) · [browser-use.gif](browser-use.gif) | Two identical local checklist tabs (`1/3` vs `0/3` after clicking only tab 1) and form interaction capture | [browser-use](../../skills/browser-use/README.en.md#two-tabs) · [Browser design](../design/browser-control.en.md) |
+
+Additional repository visuals live at `.github/social-preview.png` (1280×640 GitHub OpenGraph card) and [benchmarks/python-repl/results/round-002/scores.png](../../benchmarks/python-repl/results/round-002/scores.png) (DSH rerun turn-by-turn chart).
+
+When regenerating assets, inspect rendered frames for typography and alignment, audit for private data, and run `pnpm run check:public` to validate all links.

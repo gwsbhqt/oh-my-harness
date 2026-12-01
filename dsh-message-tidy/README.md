@@ -2,24 +2,47 @@
 
 # dsh-message-tidy
 
-[← 返回首页](../README.md#由哪几块组成) · [教程](../docs/dsh-message-tidy.md)
+[← oh-my-harness](../README.md)
 
-**一句话：** 整理 DSH 自动塞进对话的提示：标明哪些是系统提示、不是你说的话，去掉重复的通知，给后台任务起看得懂的名字，说明文件只改一点时只发改动的部分。
+整理 DSH 塞进模型上下文的系统消息：给插件通知加来源标签、去掉同一步里的重复提醒、把后台任务的长命令换成用途说明，以及把指令文件的小幅改动转成 unified diff。
 
-整理 DSH 加进助手上下文的消息。四项功能各有开关：给插件通知标来源、去掉同一步里完全相同的通知、给后台任务起好懂的名字，以及只发送指令文件的小幅改动。
+DeepSeek Harness 的部分内置通知以 `user` 角色进入对话，后台任务的完成通知又会把整条命令原封不动再抄一遍：
 
-## 使用条件和安装
+```text
+# 开启前：模型看到的一条 user 消息
+background job bash-4 (bash: ssh -o BatchMode=yes example-host 'echo ...' 2>&1) finished [status: completed, exit code: 0]
 
-需要兼容的 DeepSeek Harness（DSH），提供助手生命周期、工具结果和会话事件的接入点。还需要 Node.js `^22.19.0 || >=24.0.0` 和 pnpm。包清单记录已测试的宿主依赖；当前测试使用 DSH 0.2.2-rc.1。保留所在仓库中与插件相邻的共用 `tooling/` 目录。不能只拿这个源码目录单独构建。
+# 开启后：带来源标注 + 短任务名
+<system-reminder source="tool-jobs">
+Automatic system notice (the user did not write this)
 
-在本插件目录执行：
+background job bash-4 (bash: Build sample preview) finished [status: completed, exit code: 0]
+</system-reminder>
+```
+
+## 它解决什么问题
+
+插件包在 `agent/pre-step` 的最外层（`prepend: true`），在内层宿主插件写入消息之后、送给模型之前做四项独立处理，同时原样保留 `source` 元数据供宿主记账：
+
+- **通知来源标注（`noticeLabel`）**：将命中 `noticeSources` 的插件通知首段文本包进 `<system-reminder>`，注明插件来源且非用户输入。已有外框的消息保持不变。这只标明来源，不授予权限。
+- **同一步精确去重（`noticeDedupe`）**：同一步内，若两条通知的角色、完整 `source` 与正文完全一致，只保留第一条。用户与助手消息不去重；宿主已安排的唤醒也不会被撤回。
+- **后台任务用途名（`jobLabel`）**：监听 `tools/result`，为成功的后台或转后台 `bash` 调用按 Agent 记住 `jobId → description`；后续完成通知和 `source.summary` 用短说明替换整条命令。未记录 `description` 的旧任务保留原样。
+- **指令文件差异（`instructionsDiff`）**：将更新后的指令文件与该会话已实际写入的上一版基线对比，两版均完整且改动比例不超过 `maxDiffRatio` 时只发 unified diff。缺基线、被预算截断、改动过大或未提交的失败/取消步骤都会回退发全文；关闭开关时立即清空缓存。
+
+宿主对重复提醒的排除规则仍由宿主配置控制，本插件不修改。
+
+## 安装
+
+需要兼容的 DeepSeek Harness（测试基线 `0.2.2-rc.1` / `0.2.2-rc.5`）、Node.js `^22.19.0 || >=24.0.0` 和 pnpm。构建依赖仓库根目录相邻的 `tooling/`。
+
+在插件目录验证构建与测试：
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm run check
 ```
 
-在 DSH profile 的包清单中合入链接依赖和组合包：
+在 DSH profile 的 `package.json` 中接入依赖与 bundle：
 
 ```json
 {
@@ -34,22 +57,11 @@ pnpm run check
 }
 ```
 
-把示例链接改成相对于你的 profile 目录的路径。使用 DSH 支持的 pnpm 安装 profile 依赖。提供启动检查器时先校验 profile，再重启 DSH。组合包已经登记条目，不要重复插入。
-
-## 行为和与 DSH 的分工
-
-DSH 提供消息及其来源记录。插件包在最外层的 `agent/pre-step` 接入点，才能看到内层加入的消息。来源对象始终保留，供宿主记录状态。
-
-- **通知标记：** 把选中插件通知的第一个文本块包进系统提醒标记，说明来源以及这不是用户说的话。已有标记的文本保持不变。这不会授予权限，也不会把通知重新解释成用户要求。
-- **通知去重：** 同一步中，角色、完整来源和全部内容都完全相同的通知只留第一份。重复的用户消息和助手消息照常保留。不按语义猜重复，也不能撤回宿主已经安排的唤醒。
-- **任务名称：** 记住成功的后台 Bash 调用，或转入后台的 Bash 调用的任务 ID 和非空说明，在完成通知及摘要中使用。没记到的任务保留原通知。命令中的括号和后面附带的输出不会破坏边界。
-- **指令差异：** 把更新后的指令文件与真正写进该助手会话的上一版比较。只有两版都完整、差异也足够小时，才发送统一格式的差异。没有基准、预算截断、差异太大或比较规模过大时发送全文。失败或取消且未写入的步骤不会更新基准。各助手分开保存状态，随助手释放。
-
-指令解析依赖宿主消息的标题格式。认不出的消息原样通过。可选的固定指令标记兼容使用共用标记和进程内映射，不要求安装或导入该固定指令插件。宿主重复提醒的排除规则仍是宿主配置，本插件不改。
+用 DSH 支持的 pnpm 安装依赖，校验 profile 后重启 DSH。bundle 自带 `cordis.patch.yml` 插入条目 `id: message-tidy`，不要在 profile 里重复手写 `insert`。
 
 ## 配置
 
-在 profile 补丁里覆盖现有条目，或使用 DSH 网页界面中的设置卡片：
+所有字段均为 `volatile`，在 DSH 设置页或 profile 补丁中修改后立即对后续步骤生效，无需重启：
 
 ```yaml
 - id: message-tidy
@@ -59,34 +71,31 @@ DSH 提供消息及其来源记录。插件包在最外层的 `agent/pre-step` �
     instructionsDiff: true
 ```
 
-所有字段均即时生效。虽然 schema 默认值是 `['*']`，随包配置明确选择了两个通知来源。profile 中的覆盖值优先。
+禁用整个插件时设 `disabled: true`。
 
-| 设置 | schema 默认值 | 随包值 | 含义 |
+| 字段 | Schema 默认值 | Bundle 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `noticeLabel` | `true` | `true` | 给选中的插件通知加标记。 |
-| `noticeSources` | `['*']` | `['repeat-tool-reminder', 'tool-jobs']` | 要标记的通知来源类型；`*` 选择所有插件通知。 |
-| `noticeDedupe` | `true` | `true` | 去掉同一步内完全相同的通知。 |
-| `jobLabel` | `true` | `true` | 在完成通知中使用记录下来的任务说明。 |
-| `jobLabelMaxChars` | `120` | `120` | 名称最大长度，最小为 8；超长名称以省略号结尾。 |
-| `instructionsDiff` | `true` | `true` | 小幅指令改动只发差异；关闭时清空缓存。 |
-| `maxDiffRatio` | `0.5` | `0.5` | 差异占全文的最大比例，范围 0 到 1。超过就发全文。 |
-| `contextLines` | `2` | `2` | 每处改动前后保留的原文行数。 |
+| `noticeLabel` | `true` | `true` | 为选中的插件通知添加 `<system-reminder>` 来源标注 |
+| `noticeSources` | `['*']` | `['repeat-tool-reminder', 'tool-jobs']` | 要标注的 `source.kind` 列表；`'*'` 匹配全部插件通知 |
+| `noticeDedupe` | `true` | `true` | 去掉同一步内角色、来源、内容完全相同的通知 |
+| `jobLabel` | `true` | `true` | 在后台任务完成通知中使用 `description` |
+| `jobLabelMaxChars` | `120` | `120` | 任务名称最大字符数（最小 `8`，超出截断加省略号） |
+| `instructionsDiff` | `true` | `true` | 小幅指令变更只发 unified diff；关闭时清空缓存 |
+| `maxDiffRatio` | `0.5` | `0.5` | 允许发 diff 的最大改动比例（`0`–`1`），超出则发全文 |
+| `contextLines` | `2` | `2` | diff 每处改动前后保留的上下文行数 |
 
-禁用整个条目时，在 `id: message-tidy` 上设 `disabled: true`。代码改动需要重新构建并重启 DSH。即时设置作用于后续处理，无需重新挂载。
-
-## 开发和验证
+## 验证与维护
 
 ```sh
 pnpm run typecheck
 pnpm run build
 pnpm run test
-# All three:
-pnpm run check
+pnpm run check   # 依次执行以上三项
 ```
 
-虚构测试数据覆盖来源保留、不可变对象、重复通知、任务名称、指令差异、已写入的基准、失败步骤、预算省略和可选的固定指令互通。宿主重复提醒的约定测试从 `DSH_APP_ASAR` 或 macOS 标准安装路径读取桌面应用归档；不存在就跳过。它通过测试回调核对宿主来源排除，不会配置正在运行的会话，也不能证明界面投递成功。
+单测覆盖来源保留、不可变消息对象、同一步去重、后台任务名（含带括号命令与追加输出）、已写入基线的指令 diff、失败步骤不推进基线及预算截断回退。`host-repeat.test.ts` 会从 `DSH_APP_ASAR` 或标准 macOS 应用路径读取桌面端归档校验宿主排除约定，未安装 App 时自动跳过。
 
-宿主提供等效能力后，移除对应功能。这些测试不能证明真实服务商会固定节省多少 token。
+排查效果时直接检查后续模型步收到的消息正文。DSH 升级后若改动了指令消息标题格式，未识别文本会原样放行；上游原生支持对应能力时移除对应模块即可。
 
 ## 许可
 

@@ -2,61 +2,60 @@
 
 # computer-use
 
-[← 返回首页](../../README.md#由哪几块组成) · [教程](../../docs/computer-use.md)
+[← oh-my-harness](../../README.md)
 
-**一句话：** 操作 Mac 上的普通应用窗口：读界面、点按钮、打字、截图，输入只发给指定的那个窗口。
+读取并操作明确选定的 macOS 原生应用、浏览器外壳与网页外对话框，把键盘和点击精准投递给指定窗口而不抢前台。网页内部操作请用 [browser-use](../browser-use/README.md)。
 
-通过辅助功能、截图和定向输入，读取和操作明确选中的 macOS 原生应用。Swift 执行程序负责系统操作；Python 提供异步应用和窗口对象、归属检查及命令行接口。Cra 和 Chrome 的网页操作由同一个 browser-use 接口处理。[浏览器技能](../browser-use/README.md)
-
+原生能力由随包本地编译的 Swift 执行程序通过 Accessibility、CoreGraphics 和定向事件实现；Python 层提供异步窗口/应用绑定、快照元素查找、任务归属检查与统一命令行入口。
 
 ## 实际效果
 
-下面都是真实录屏，用的是虚构数据和本地示例网页，没有登录任何账号。
-
-**操作 Mac 桌面应用。** 在系统自带的文本编辑里写一份虚构清单，再改两项；每一步都把窗口里的文字读回来核对。画面是真实窗口的分步截图。
+在系统自带文本编辑的真实窗口中写入虚构清单、修改两项，并在每一步后从同一窗口读回内容核对：
 
 ![computer-use 在真实文本编辑窗口里写入并修改虚构清单，逐步读回核对](../../docs/assets/computer-use.gif)
 
-## 使用条件和安装
+## 使用条件与安装
 
-只支持 macOS。需要 Python 3.12 或更新版本，以及带有可用 Swift 编译器的 Xcode Command Line Tools。原生执行程序会在本机编译并缓存；不要从另一台机器或不同架构复制二进制程序。
+仅支持 macOS。需要 Python 3.12+ 与带有可用 `swift` 编译器的 Xcode Command Line Tools。原生执行程序会在目标机按当前架构编译并缓存在 `${XDG_CACHE_HOME:-~/.cache}/computer-use/build`，不要跨机器或跨架构复制缓存二进制。
 
-使用源码启动器时，把本目录与 `_shared` 放在同一层。把 `scripts/computer-use` 加入 PATH，或用 `uv tool install ./computer-use` 安装已声明的命令行入口。wheel 安装包带有 Swift 源码、启动器和共享路由代码。把本目录放进助手可发现的技能搜索路径。支持 Python 技能内核的助手读 [PYSKILL.md](PYSKILL.md)，通过 `skills.computer_use` 使用；命令行助手读 [SKILL.md](SKILL.md)。
+- **命令行安装**：`uv tool install ./skills/computer-use`（wheel 会打包 Swift 源码、启动器及共享路由代码）；从源码目录运行需保留同级的 `skills/_shared` 并把 `scripts/computer-use` 加入 `PATH`。
+- **Agent 入口**：将本目录放入宿主技能搜索路径。Python 技能内核读 [PYSKILL.md](PYSKILL.md)（`skills.computer_use`），命令行助手读 [SKILL.md](SKILL.md)。
 
 ```sh
 computer-use --local version --json
 computer-use --local capabilities --json
+computer-use --local perms --json
 ```
+
+## 绑定、检查、操作，再核对
+
+操作任何真实窗口前先查权限（辅助功能用于读树与操作，屏幕录制用于截图；`version` 通过不代表已获授权），并用唯一 `scope` 与稳定窗口引用锁定目标：
 
 ```python
 permissions = await skills.computer_use.perms(host="local")
 windows = await skills.computer_use.windows("Calculator", host="local")
 ```
 
-先读[共用操作规则](references/common.md)、[Python 接口](references/interfaces.md)、[命令行参考](references/cli.md)和[维护指南](references/maintenance.md)。浏览器窗口需要稳定的窗口引用；只有标题不能证明窗口归属。
+标准操作循环：
 
-## 权限、配置和远程使用
+1. **绑定与取态**：按 `windows()` 返回的稳定窗口引用（含 `id` / `pid` / `startedAt`）建句柄并 `snap`，只看窗口标题不足以区分多窗口浏览器。
+2. **定位与执行**：优先用开发者 `id` 或唯一 `label` 定位；界面变化或提示截断/超时后重读快照，绝不复用旧元素编号。
+3. **二次核对**：输入或点击成功后再次读取同一窗口状态或产物文件，确认业务状态真正变化。
 
-原生界面读取与操作需要辅助功能权限。截图需要屏幕录制权限。权限属于实际执行的宿主进程，每台目标机都要检查；查版本不能证明权限可用。不要悄悄申请权限，也不能因为命令换名就认定旧授权仍有效。
+完整接口与规则见 [共用操作规则](references/common.md)、[Python 接口](references/interfaces.md)、[命令行参考](references/cli.md) 与 [维护指南](references/maintenance.md)。
 
-编译缓存使用 `${XDG_CACHE_HOME:-~/.cache}/computer-use/build`；运行状态和本工具自己的机器选择使用对应的 XDG 目录。`COMPUTER_USE_CONTEXT_ID` 标记任务上下文。`COMPUTER_USE_NO_AUTOLAUNCH=1` 禁止自动启动应用。`COMPUTER_USE_SKILL` 供使用方选择这个源码目录。进阶服务和运行选项见参考文档。
+## 边界、配置与远程执行
 
-远程操作需要 `_shared/agentkit`、真实 SSH 客户端、明确配置的 SSH 别名、远端 `computer-use` 命令，以及远端自己的 macOS 权限。缺工具或权限就报错，不会退回这台电脑执行。远程调用不会安装或更新目标机。
+- **定向输入与私有接口**：定向键盘/鼠标不会静默退回全局前台输入；显式启用全局系统按键（`--system` / `key(..., system=True)`）或坐标点击（`--coord`）会影响当前前台应用。部分定向鼠标与模拟焦点操作依赖 **macOS SkyLight 私有接口**，系统大版本更新后可能失效并直接报错，不会切换成全局鼠标路径。
+- **环境变量**：`COMPUTER_USE_CONTEXT_ID` 指定默认任务上下文；`COMPUTER_USE_NO_AUTOLAUNCH=1` 禁止取态时自动启动未运行的应用；`COMPUTER_USE_SKILL` 指定源码目录；`COMPUTER_USE_NO_SERVE=1` 关闭常驻 `serve` 进程。
+- **远程执行**：通过 `skills/_shared/agentkit` 走真实 SSH 别名，要求目标机预先装好 `computer-use` 并授予 macOS 权限；缺工具或权限直接报错，不会退回本机或自动安装。工具及其 Python 运行环境均非沙箱。
 
-## 安全和私有接口
+## 测试与许可
 
-这个工具可以修改真实文档、操作真实应用。动作前绑定机器、应用、任务和稳定窗口。先查看，只执行已授权动作，再核对结果。明确使用全局输入会影响前台应用；定向输入不会自动退回全局输入。
-
-执行程序使用公开的 Accessibility 和 CoreGraphics 能力；部分定向鼠标与模拟焦点操作也使用 **SkyLight 私有接口**。这些接口和事件格式可能在 macOS 更新后失效。不支持的定向操作会报错，不会悄悄改用全局鼠标路径。工具及其 Python 环境都不是沙箱。
-
-## 开发和许可
-
-在这些同级源码目录的上一层执行：
+从 `skills/` 目录执行单元测试（GUI 测试需显式开启并具备系统权限）：
 
 ```sh
 uv run --project computer-use --extra test python -m unittest discover -s computer-use/tests -q
 ```
 
-界面测试需要明确启用，并已有相应权限。单元测试不能证明真实应用一定可控。
-
-本地实现按 [MIT](LICENSE) 许可发布。定向输入实现改编自上游工作；再分发时保留 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 和 [VENDORED.md](VENDORED.md)。
+MIT。见 [LICENSE](LICENSE)；定向输入改编自上游实现，再分发须保留 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与 [VENDORED.md](VENDORED.md)。

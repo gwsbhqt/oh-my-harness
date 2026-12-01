@@ -2,24 +2,47 @@
 
 # dsh-message-tidy
 
-[← oh-my-harness](../README.en.md#components) · [Tutorial](../docs/dsh-message-tidy.en.md)
+[← oh-my-harness](../README.en.md)
 
-**In short:** Cleans up notices DSH adds to the chat: marks them as system notices rather than your words, drops duplicates, gives background jobs readable names, and sends only the changed part of an updated instruction file.
+Clean up host-injected notices before they hit the model: tag automatic plugin notices with their source, drop duplicate notices within a step, replace raw background command dumps with short job descriptions, and send small instruction-file edits as unified diffs.
 
-Tidy messages that DSH adds to an agent's model context. Four independently switchable features identify plugin notices, remove identical notices within a step, give background jobs useful labels, and send small instruction-file updates as diffs.
+In DeepSeek Harness, plugin notices arrive under the `user` role, and background job completions repeat the entire shell command verbatim:
+
+```text
+# Before: raw user-role message sent to the model
+background job bash-4 (bash: ssh -o BatchMode=yes example-host 'echo ...' 2>&1) finished [status: completed, exit code: 0]
+
+# After: explicit source frame + recorded job description
+<system-reminder source="tool-jobs">
+Automatic system notice (the user did not write this)
+
+background job bash-4 (bash: Build sample preview) finished [status: completed, exit code: 0]
+</system-reminder>
+```
+
+## How it works
+
+The plugin wraps the outermost `agent/pre-step` hook (`prepend: true`) so it sees messages added by inner host plugins right before the model step runs. Original `source` metadata is preserved intact for host bookkeeping:
+
+- **Notice labels (`noticeLabel`)**: Wraps the first text block of matching plugin notices (`source.form === 'notice'`) in `<system-reminder>`, explicitly stating the source and that the user did not write it. Already framed notices pass through untouched. This records provenance, not permission.
+- **Per-step deduplication (`noticeDedupe`)**: Within one step, keeps only the first notice when multiple notices share identical role, full `source`, and full content. Repeated user or assistant turns are left alone; already-scheduled host wake-ups are not cancelled.
+- **Job labels (`jobLabel`)**: Listens on `tools/result` and remembers `jobId -> description` per agent whenever a background or promoted `bash` call succeeds with a non-empty `description`. Subsequent completion notices and `source.summary` substitute that short purpose for the raw command. Jobs started before state was recorded keep their original labels.
+- **Instruction diffs (`instructionsDiff`)**: Compares an updated instruction file against the last baseline actually committed to that agent's session (`user/message` / `turn/end`). Sends a unified diff only when both versions are complete and the change ratio stays within `maxDiffRatio`. Missing baselines, budget truncation, large edits, oversized matrices, or failed/cancelled uncommitted steps fall back to full text. Disabling the flag clears the cache immediately.
+
+Host repeat-reminder exclusions remain governed by DSH host configuration.
 
 ## Requirements and installation
 
-Requires a compatible DeepSeek Harness (DSH) installation with the agent lifecycle, tool result, and session event hooks, Node.js `^22.19.0 || >=24.0.0`, and pnpm. The package manifest records the tested host dependencies; the current tests use DSH 0.2.2-rc.1. Keep the shared `tooling/` directory alongside this plugin in the containing repository. This source directory is not a standalone build project.
+Requires a compatible DeepSeek Harness installation (tested against `0.2.2-rc.1` / `0.2.2-rc.5`), Node.js `^22.19.0 || >=24.0.0`, and pnpm. Building requires the shared `tooling/` directory beside this plugin.
 
-From this plugin directory:
+Verify build and tests from the plugin directory:
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm run check
 ```
 
-Merge a linked dependency and bundle into your DSH profile's package manifest:
+Add the linked dependency and bundle to your DSH profile's `package.json`:
 
 ```json
 {
@@ -34,22 +57,11 @@ Merge a linked dependency and bundle into your DSH profile's package manifest:
 }
 ```
 
-Replace the example link with a path relative to your profile directory. Install the profile's dependencies using the pnpm version supported by DSH, validate the profile if a startup checker is available, and restart DSH. The bundle registers its entry; do not insert a duplicate entry.
-
-## Behavior and relationship to DSH
-
-DSH supplies the messages and their source metadata. This plugin wraps the outer `agent/pre-step` hook so it can see messages added by inner hooks, and preserves their source objects for host bookkeeping.
-
-- **Notice labels:** wrap the first text block of selected plugin notices with a system-reminder marker identifying the source and stating that the user did not write it. Already wrapped text stays intact. This does not grant permissions or reinterpret the notice as a user request.
-- **Notice deduplication:** within one step, keep only the first notice whose role, full source, and full content exactly match. Repeated user or assistant messages remain. This is not semantic deduplication and does not undo a wake-up already scheduled by the host.
-- **Job labels:** remember a successful background or promoted Bash result's job ID and nonempty description, then use it in the completion notice and summary. Unknown jobs keep the original notice. Parentheses inside commands and appended output retain their boundaries.
-- **Instruction diffs:** compare an updated instruction file with the last version actually committed to that agent's session. Send a unified diff only when it is small enough and both versions are complete. Missing baselines, budget truncation, large diffs, or excessive comparison sizes use full text. Failed or cancelled uncommitted steps do not advance the baseline. State is per agent and is released with it.
-
-The instruction parser depends on host message headings. Unrecognized messages pass through. Optional compatibility with pinned-instruction markers uses a shared marker and an in-process map; the pinning plugin is not required or imported. Host repeat-reminder exclusions remain host configuration, which this plugin does not change.
+Install profile dependencies using DSH's supported pnpm, validate the profile, and restart DSH. The bundle's `cordis.patch.yml` registers `id: message-tidy`; do not add a duplicate `insert` entry.
 
 ## Configuration
 
-Override the existing entry in your profile patch, or use its settings card in the DSH Web UI:
+All fields are `volatile` and take effect on subsequent steps via the DSH Web UI settings card or a profile override without restarting:
 
 ```yaml
 - id: message-tidy
@@ -59,20 +71,18 @@ Override the existing entry in your profile patch, or use its settings card in t
     instructionsDiff: true
 ```
 
-All fields are volatile. The shipped bundle explicitly selects two notice sources even though the schema default is `['*']`. A profile override takes precedence.
+Set `disabled: true` on `id: message-tidy` to disable the plugin.
 
-| Setting | Schema default | Shipped bundle value | Meaning |
+| Key | Schema default | Bundle value | Meaning |
 | --- | --- | --- | --- |
-| `noticeLabel` | `true` | `true` | Label selected plugin notices. |
-| `noticeSources` | `['*']` | `['repeat-tool-reminder', 'tool-jobs']` | Notice source kinds to label; `*` selects all plugin notices. |
-| `noticeDedupe` | `true` | `true` | Remove identical notices within one step. |
-| `jobLabel` | `true` | `true` | Use recorded descriptions in completion notices. |
-| `jobLabelMaxChars` | `120` | `120` | Maximum label length, minimum 8; long labels end with an ellipsis. |
-| `instructionsDiff` | `true` | `true` | Send small instruction changes as diffs; disabling clears the cache. |
-| `maxDiffRatio` | `0.5` | `0.5` | Maximum diff-to-full-text ratio, from 0 to 1. Larger diffs use full text. |
-| `contextLines` | `2` | `2` | Context lines around each changed region. |
-
-To disable the entire entry, set `disabled: true` on `id: message-tidy`. Code changes require rebuilding and restarting DSH. Volatile settings apply to subsequent processing without remounting.
+| `noticeLabel` | `true` | `true` | Wrap matching plugin notices in `<system-reminder>` |
+| `noticeSources` | `['*']` | `['repeat-tool-reminder', 'tool-jobs']` | `source.kind` list to label; `'*'` matches all plugin notices |
+| `noticeDedupe` | `true` | `true` | Drop identical notices within the same step |
+| `jobLabel` | `true` | `true` | Replace raw commands with recorded `description` in completion notices |
+| `jobLabelMaxChars` | `120` | `120` | Max job label length (min `8`, truncated with ellipsis) |
+| `instructionsDiff` | `true` | `true` | Send small instruction updates as diffs; disabling clears cache |
+| `maxDiffRatio` | `0.5` | `0.5` | Max diff-to-full-text ratio (`0`–`1`) before falling back to full text |
+| `contextLines` | `2` | `2` | Context lines kept around each diff hunk |
 
 ## Development and verification
 
@@ -80,13 +90,12 @@ To disable the entire entry, set `disabled: true` on `id: message-tidy`. Code ch
 pnpm run typecheck
 pnpm run build
 pnpm run test
-# All three:
-pnpm run check
+pnpm run check   # runs all three
 ```
 
-Synthetic fixtures cover source preservation, immutable objects, duplicate notices, job labels, instruction diffs, committed baselines, failed steps, budget omissions, and optional pinned-instruction interoperability. A host repeat-reminder contract test reads a desktop archive from `DSH_APP_ASAR` or the standard macOS installation path and skips if absent. It verifies host source exclusions with test callbacks; it does not configure running sessions or prove GUI delivery.
+Tests cover source preservation, frozen message objects, exact per-step deduplication, job labeling (including parenthesized commands and appended output), committed-baseline instruction diffs, aborted turns, budget omissions, and optional pinned-instruction interoperability. `host-repeat.test.ts` inspects the desktop archive via `DSH_APP_ASAR` or the standard macOS app path and skips if absent.
 
-Remove each feature when the host supplies equivalent behavior. These tests do not establish a fixed token saving for a live provider.
+If a DSH upgrade alters instruction message headings, unrecognized text passes through unchanged. Remove each feature once DSH provides equivalent behavior natively.
 
 ## License
 

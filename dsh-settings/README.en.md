@@ -1,23 +1,48 @@
+[中文](README.md) | English
+
 # dsh-settings
 
-A DSH settings package that folds three settings pages into one settings-sidebar entry:
+[← oh-my-harness](../README.en.md)
 
-- **Preset preferences**: pick the default agent preset per workspace for new sessions.
-- **Skills**: adjust how much of each skill the model sees, globally and per project.
-- **Quick replies**: a button in the input toolbar that sends a preset phrase with one click; a settings page to edit the presets.
+Fold three DSH settings pages — **Preset preferences**, **Skills**, and **Quick replies** — into a single settings-sidebar entry sharing one draft / revert / save header (bundled together because DSH client plugins cannot share UI code across packages).
 
-All three share one draft / revert / save page header; client plugins cannot share code across plugins, so the header is
-shared inside this one package.
+Across multiple workspaces and dozens of skills, starting a new session meant repeatedly picking the right preset, loading every skill into the prompt regardless of project, and retyping common review prompts by hand.
 
-## Install
+## Settings pages
 
-In the profile's `package.json`, point `dependencies` at this directory with `link:` and add `dsh-settings` to
-`dsh.profile.bundles`. The plugin ships a patch layer that inserts a single `id: settings-prefs` entry; do not add a second
-same-id insert in the profile yourself.
+| Page | Behavior | Storage |
+| --- | --- | --- |
+| **Preset preferences** | Set the default agent preset per workspace; when `agents.createSession(request)` omits a preset, fills it from the project matching `request.cwd` | `presetPreferences` section in `preferences.json` |
+| **Skills** | Adjust per-skill exposure globally and per project (managing standard skills and `python-repl` skills separately), and expose `skillExposure.disabledPySkills` to `python-repl` | `~/.agents/skill-exposure.json` |
+| **Quick replies** | Adds a composer-toolbar button to send preset phrases in one click, plus a settings page to edit presets | `quickReplies` section in `preferences.json` |
 
-## Configuration
+## Installation and configuration
 
-The only host config is one switch (write `- id: settings-prefs` with `config:` in the profile's `cordis.patch.yml`):
+Requires a compatible DeepSeek Harness installation, Node.js `^22.19.0 || >=24.0.0`, and pnpm, keeping the shared `tooling/` directory alongside this plugin.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm run check
+```
+
+Add to your profile's `package.json`:
+
+```json
+{
+  "dependencies": {
+    "dsh-settings": "link:../../path/to/oh-my-harness/dsh-settings"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": ["dsh-settings"]
+    }
+  }
+}
+```
+
+The bundle ships `cordis.patch.yml` registering a single `id: settings-prefs` entry (same settings namespace); do not add a duplicate `insert`.
+
+The only host configuration option is the `volatile` `quickReply` switch (default `true`):
 
 ```yaml
 - id: settings-prefs
@@ -25,19 +50,10 @@ The only host config is one switch (write `- id: settings-prefs` with `config:` 
     quickReply: false
 ```
 
-With `quickReply: false` the toolbar button and the Quick replies settings page disappear; set it back to `true` and they
-reappear immediately, no restart.
+Setting `quickReply: false` hides both the composer toolbar button and the Quick replies settings page immediately without restarting. All other preferences are edited directly in the UI.
 
-Everything else is edited in the UI:
+## Verification and license
 
-- Preset preferences and quick replies live in the `presetPreferences` / `quickReplies` sections of `preferences.json`.
-- Skill rules live in `~/.agents/skill-exposure.json`.
+`pnpm run check` runs both Node and web typechecks (`tsconfig.json` + `tsconfig.web.json`), builds both targets, and runs unit tests. See [AGENTS.md](AGENTS.md) for internal layout details.
 
-## Development
-
-```bash
-pnpm install
-pnpm run check   # typecheck + build + test
-```
-
-See [AGENTS.md](AGENTS.md) for details.
+MIT. See [LICENSE](LICENSE).

@@ -1,21 +1,47 @@
+[中文](README.md) | English
+
 # dsh-session-ui
 
-Four small improvements to the DSH session UI, merged into one plugin with one loader entry and one settings namespace `session-ui`. Each of the four switches can be turned off on its own.
+[← oh-my-harness](../README.en.md)
 
-| Switch | What it does |
-| --- | --- |
-| `hideFinished` | The session panel lists only running background jobs and subagents. On rc.5 they appear in the header, where the team board remains accessible while it has content. |
-| `pathMention` | A path written in backticks in an assistant reply that really exists on this machine becomes a clickable mention: files preview in the sidebar, directories open in the system; right-click opens with an app; can be dragged into the composer. |
-| `runStatus` | A line above the composer says exactly what "thinking" is stuck on and for how long; a stats card below the composer replaces the built-in one with more accurate session statistics; the expanded card shows session timings and Magpie output speed. |
-| `copySessionId` | A "copy session id" button in the header copies the bare session id; on the web it appends `#machine`. Pasting into the composer turns it into a reference chip via dsh-composer. |
+Four DSH session-UI ergonomics upgrades combined into a single plugin (loader entry ID and settings namespace: `session-ui`). Each feature lives in its own child fiber and toggles independently via `volatile` settings without restarting.
 
-All four default to on. Turning one off registers no slot, route or event listener for it.
+## Modules
 
-## Install
+| Switch | Default | Behavior |
+| --- | --- | --- |
+| `hideFinished` | `true` | Filters "Background jobs" and "Subagents" in the session panel (`0.2.3-alpha.3`) or header menus (`0.2.2-rc.5`) to active items only, while keeping the current subagent, its ancestors, and non-empty team boards accessible |
+| `pathMention` | `true` | Turns backticked paths in assistant replies that actually exist locally into clickable chips: left-click previews files or opens directories, right-click opens with an app, and dragging drops into the composer (subject to host connection permissions) |
+| `runStatus` | `true` | Listens to public host events (`session/event`, `agent/status`, `session/disposed`, `agent/assistant-stream`) and hook timing to show the active step and elapsed duration above the composer, plus an expanded stats card below showing wait medians and Magpie output speed |
+| `copySessionId` | `true` | Adds a "Copy session ID" button to `conversation.session.header.utilities`; on web appends `#machine` from `/api/session-ui.machine`, turning into a reference chip when pasted into `dsh-composer` |
 
-Point the profile `dependencies` at this directory with `link:`, and add `dsh-session-ui` to `dsh.profile.bundles`.
-Do not hand-write an `insert` with the same id in the profile `cordis.patch.yml` — the bundled patch layer already inserts `id: session-ui`; a duplicate fails with `duplicate loader entry id`.
-To turn one feature off, write an override line with only the id (no `name`):
+Disabling any switch unmounts its child fiber, slots, routes, and listeners cleanly; re-enabling remounts them immediately.
+
+## Installation and configuration
+
+Requires a compatible DeepSeek Harness installation, Node.js `^22.19.0 || >=24.0.0`, and pnpm, keeping the shared `tooling/` directory alongside this plugin.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm run check
+```
+
+Add to your profile's `package.json`:
+
+```json
+{
+  "dependencies": {
+    "dsh-session-ui": "link:../../path/to/oh-my-harness/dsh-session-ui"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": ["dsh-session-ui"]
+    }
+  }
+}
+```
+
+The bundle ships `cordis.patch.yml` registering `id: session-ui`; do not add a duplicate `insert`. Override settings on an id-only profile patch row:
 
 ```yaml
 - id: session-ui
@@ -23,40 +49,24 @@ To turn one feature off, write an override line with only the id (no `name`):
     runStatus: false
 ```
 
-## Configuration
-
-Both the entry id and the settings namespace are `session-ui`. All six fields are volatile:
-
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `hideFinished` | `true` | Show only active background jobs and subagents |
-| `pathMention` | `true` | Existing paths in replies are clickable, right-click openable, draggable |
-| `runStatus` | `true` | Status line above and stats card below the composer |
-| `copySessionId` | `true` | Copy-session-id button in the header |
-| `magpieBaseUrl` | `''` | Magpie gateway for routing speed. An empty setting uses a locally installed Magpie |
-| `magpieKeyRef` | `''` | Credential reference name of the gateway key (not the key itself) |
+| `hideFinished` | `true` | Show only running background jobs and subagents |
+| `pathMention` | `true` | Make existing local paths clickable, right-click openable, and draggable |
+| `runStatus` | `true` | Status line above composer and expanded stats card below |
+| `copySessionId` | `true` | Header copy-session-ID button |
+| `magpieBaseUrl` | `''` | Magpie gateway URL; when empty and `magpie` is on `PATH`, defaults to `http://127.0.0.1:3425` (remote gateways require `https`) |
+| `magpieKeyRef` | `''` | Credential reference name for a remote gateway key (never the raw key); empty uses the local key in local mode |
 
-Gateway selection: if a local Magpie is installed (a `magpie` on PATH), use the local address and local key; otherwise use the explicitly configured remote address and reference; with neither, the card displays DSH’s own statistics. No gateway address or key is hard-coded; both come from configuration.
+When no local or remote Magpie is available, the card still displays DSH's own wait-inclusive speed and session statistics.
 
-## Reading the speed figures
+## Speed metrics
 
-- **Magpie average output** matches the unfiltered live Routing page. The gateway keeps up to 60 recent requests across all sessions. Within that window, the card divides this session’s total measurable output by its total measured generation time. In-flight and failed routes count toward the request count. Retries within a route count once.
-- Timing starts at the first observed output or reasoning signal. When the reasoning start is unknown, only an answer with a timed first text can be measured. A buffered reply may show a `≥` lower bound or no rate. The card shows how many requests contribute to the average and the most recent individual results.
-- **Speed including waits** uses DSH’s step start and completed reply times. It includes preparation, waiting and reasoning. The pill shows the latest turn. The expanded card adds the session average since the last model change and the median wait for content. These figures come from session history and remain available when a session leaves the gateway window or the gateway is offline.
+- **Magpie average output**: Computed across the gateway's unfiltered 60-request live Routing window for measurable replies belonging to the current session (total output tokens divided by total generation seconds; buffered replies display a `>=` lower bound or unmeasured).
+- **Wait-inclusive speed**: Computed directly from DSH session history (step start to completed reply, including prep, queueing, and reasoning), showing the latest turn, session average since the last model switch, and median time-to-first-content even for older sessions outside the gateway window.
 
-## How it works
+## Development and license
 
-See the Chinese [README.md](README.md) for detail. In short: `hideFinished` filters the native session panel sections on 0.2.3-alpha.3 and the native header menus on 0.2.2-rc.5. Both versions keep the current child and its ancestors in the title switcher; `pathMention` resolves existing files through authenticated host routes and uses the host application chooser to open directories; `runStatus` listens only to public host events and hook timing, exposes a read-only state route and a `runStatusTotals` session projection; `copySessionId` adds a header button whose machine name comes from its own `/api/session-ui.machine` route.
+`pnpm run check` runs typechecks, host/client builds, and unit tests using synthetic fixtures.
 
-## Development
-
-```sh
-pnpm install
-pnpm run check   # typecheck + build (host and client) + test
-```
-
-Test fixtures are synthetic or fictional, with no real session ids, paths, logs or private endpoints.
-
-## License
-
-MIT
+MIT. See [LICENSE](LICENSE).

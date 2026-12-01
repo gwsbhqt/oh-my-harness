@@ -59,6 +59,11 @@ def render(record, destination):
         },
     )
     labels = {"standard": "标准", "repl": "REPL"}
+    campaign_names = {
+        "A": "发布故障 A",
+        "B": "多仓升级 B",
+        "C": "费用对账 C",
+    }
     for axis, host in zip(axes[:, 0], hosts):
         rows = sorted(
             (r for r in runs if r["host"] == host),
@@ -68,7 +73,11 @@ def render(record, destination):
         axis.set_xticks(range(1, 17))
         axis.xaxis.tick_top()
         axis.set_yticks(
-            range(len(rows)), [f"{r['campaign']}   {labels[r['mode']]}" for r in rows]
+            range(len(rows)),
+            [
+                f"{campaign_names.get(r['campaign'], r['campaign'])} · {labels[r['mode']]}"
+                for r in rows
+            ],
         )
         for y, row in enumerate(rows):
             scores = {t["turn"]: t.get("passed") for t in row["turns"]}
@@ -106,8 +115,13 @@ def render(record, destination):
         for c, s, label in STYLES.values()
     ]
     figure.legend(handles=handles, ncol=4, loc="lower center", frameon=False)
+    title = (
+        "DSH 逐轮完整交付成绩"
+        if hosts == ["dsh"]
+        else f"{' 与 '.join(h.upper() for h in hosts)} 的逐轮成绩"
+    )
     figure.suptitle(
-        "DSH 与 AGY 的逐轮成绩",
+        title,
         x=0.02,
         y=0.995,
         ha="left",

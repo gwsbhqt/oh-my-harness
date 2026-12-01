@@ -1,29 +1,62 @@
+[中文](README.md) | English
+
 # dsh-prompt-prefix
 
-Pins workspace instructions, the skill catalog and the memory profile as system-prompt sections for the session. Cache reuse depends on the model service and the actual request prefix.
+[← oh-my-harness](../README.en.md)
 
-## What it does
+Pin workspace instructions (`AGENTS.md`), the skill catalog, and the memory profile to the end of the system prompt and persist that pin per session so stable prefixes stay cacheable across turns, resumes, and forks.
 
-- **DSH 0.2.2-rc.5** renders the system prompt after pre-step. A fresh session can place all three contributions at the end of its first system prompt.
-- **DSH 0.2.3-alpha.3** captures system sections before pre-step. The first step of a fresh session delivers the original messages in full. Once they are committed, the next step appends the pinned sections as a system update. The originals remain in history. Resumes and forks recover existing content during assembly.
-- A baseline already covered by the current assembly becomes a pointer. Matching catalog and profile messages are deduplicated. Changed workspace instructions and profiles pass through in full.
-- A skill catalog change keeps the official update message in the step where it arrives. rc.5 also changes the pinned section that step. alpha.3 updates the section at the next assembly after the message commits.
-- The `<available-memories>` path list inside the memory profile is unstable, so it is not put in the cached segment (models find memories with the OpenViking search tools).
-- Pinned content is stored per session under `$DSH_HOME/plugins/prompt-prefix/sessions/<hashed session id>.json`; files not read for 30 days are cleaned at startup.
+By default, DSH injects workspace instructions, the skill list, and the memory profile after the first user message, shifting or repeating blocks across mid-session updates, resumes, and forks and breaking provider prompt-cache prefixes.
 
-## Install
+## How it works
 
-Point the profile `dependencies` `link:` here and add `dsh-prompt-prefix` to `dsh.profile.bundles`. The plugin ships its own patch layer inserting one `id: prompt-prefix`; do not add a second insert. No configuration.
+The plugin coordinates `system-prompt/assemble` and `agent/pre-step` across both DSH prompt-assembly models:
 
-## Dependencies and degradation
+- **DSH `0.2.2-rc.5`** (assembles system prompt after pre-step): Captures the baseline on step 1 and appends `prefix:instructions`, `prefix:skills`, and `prefix:memory` at the end of the system prompt immediately, deduplicating or replacing user-turn injections in the same step.
+- **DSH `0.2.3-alpha.3`** (finalizes system prompt before pre-step): Lets step 1 deliver the full original messages, records them once `session/event` commits them, and injects the pinned sections on the next assembly while leaving history intact. Resumes and forks reconstruct pins from stored files and inherited events.
 
-- Works with no external service dependency; the main benefit is pinning stable content to the end of the system prompt for cross-session cache reuse (a hit depends on the model service and an identical prefix).
-- On rc.5, the optional `profileMessage(agent, { consume: true })` hook retrieves the profile when the memory plugin wraps this plugin. alpha.3 reads the committed profile message in either plugin order.
+Deduplication and filtering rules:
 
-## Verify
+- Workspace instruction baselines already covered by the active assembly become a short pointer referencing the system prompt section. The original message is recorded in `PINNED_ORIGINALS` (a `WeakMap` shared with `dsh-message-tidy` for later diffing without attaching non-serializable keys). Modified instructions pass through in full.
+- Unchanged skill catalogs and memory profiles are omitted. When the skill catalog changes, the official update message is kept in that step and the pinned section updates immediately (`rc.5`) or on the next assembly after commit (`alpha.3`).
+- Volatile `<available-memories>` path listings are stripped before pinning so they do not churn the cached suffix (models query memories through OpenViking search tools).
 
-`pnpm run check` runs type checking, the build and Cordis event regressions. Set `DSH_TEST_NODE_MODULES` to the `node_modules` directory of a DSH release when running the command to also exercise its system-prompt and session services for the first step, deduplication, catalog changes, resume and fork. The test uses temporary sessions and fictional content.
+Pins are stored atomically per session at `$DSH_HOME/plugins/prompt-prefix/sessions/<hashed-session-id>.json`. Reads touch `mtime`, and startup prunes files unread for 30 days.
 
-## Upgrade notes
+## Installation
 
-Depends on host `agent/pre-step`, `system-prompt/assemble` details (workspace-instructions `source.baseline`, skill catalog `source.kind`, memory profile `source.kind`, fork inherited segment). Check these after a DSH or memory-plugin upgrade; if unrecognized it passes content through and never drops it.
+Requires a compatible DeepSeek Harness installation, Node.js `^22.19.0 || >=24.0.0`, and pnpm, keeping the shared `tooling/` directory alongside this plugin. No configuration options.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm run check
+```
+
+Add to your profile's `package.json`:
+
+```json
+{
+  "dependencies": {
+    "dsh-prompt-prefix": "link:../../path/to/oh-my-harness/dsh-prompt-prefix"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": ["dsh-prompt-prefix"]
+    }
+  }
+}
+```
+
+The bundle ships `cordis.patch.yml` registering `id: prompt-prefix`; do not add a duplicate `insert`.
+
+## Verification and upgrade notes
+
+Requires no external services; actual cache hits depend on the upstream provider and full request prefix. On `rc.5`, when the memory plugin wraps this plugin, it reads the profile via optional `openvikingMemory.profileMessage(agent, { consume: true })` with a 2-second timeout; `alpha.3` reads committed messages regardless of plugin ordering.
+
+`pnpm run check` runs typechecking, build, and Cordis event regressions. Setting `DSH_TEST_NODE_MODULES` to a DSH release's `node_modules` additionally tests real system-prompt and session services for first-step pinning, deduplication, catalog updates, resume, and fork.
+
+After upgrading DSH or the memory plugin, verify `source.baseline`, `source.kind`, and fork inherited segments. Unrecognized payloads pass through unchanged so instructions are never dropped.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

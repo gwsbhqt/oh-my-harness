@@ -1,34 +1,51 @@
 中文 | [English](browser-control.en.md)
 
-# 同一个网址开了两次，助手该改哪一页？
+# 同一个网址开了两页，点击会落在哪一页？
 
-判断点到了哪一页，要看打开标签时返回的编号。旧版 browser-use 做过一次对照：在独立的 Chrome 里把同一份虚构的笔记本校对清单打开两遍，只在先开的标签里勾选一项。两页的标题和网址相同，分别读回的计数却是 1/3 和 0/3。下图记录的是归档版本的结果。[归档步骤与实拍](../browser-use.md#two-tabs)
+在 Chrome 里把同一份本地校对清单打开两次，两个标签的标题和 URL 完全相同。只在第一个标签里勾选一项后分别读回计数，先开的页面显示 `1/3`，后开的页面仍是 `0/3`。
 
-![同一份本地清单开了两页，先开的页勾了一项，显示 1/3，后开的页仍是 0/3](../assets/two-tabs.png)
+![同一份本地清单开了两页，先开的页勾了一项显示 1/3，后开的页仍是 0/3](../assets/two-tabs.png)
 
-## 为什么把网页操作和调试分开
+如果自动化脚本按“当前活跃标签”、“页面标题”或“URL 前缀”找目标，只要用户切了一下标签或者同网址开了两页，点击就会落错地方；如果点击“添加一行”后回复恰好丢包，再盲点一次就会多插一条重复记录。[归档实拍与步骤](../../skills/browser-use/README.md#two-tabs)
 
-已有助手知道要读哪一页、点击哪个控件。browser-use 让它对 Cra 和 Chrome 写相同的网页调用，例如 `page_snapshot(tabId=...)`。Cra 把调用交给自己的官方 MCP。Chrome 把相同的参数转换成 Google 的 Chrome DevTools MCP 操作。需要检查网络时，两端都调用 `debug_network(tabId=...)`，都由 Google 的工具读取。调试需要属于所选浏览器的调试地址。[Python 与命令行示例](../browser-use.md)
+## 为什么按 `tabId` 绑定连接，并把网页操作与调试拆开
 
-这种分工也保留了浏览器各自的能力。Cra 的侧栏、空间和置顶标签属于 Cra。需要某项浏览器专有操作时，可以先用 `capabilities` 核对当前目标的支持范围。Chrome 连接调用方明确选定、已开启调试的实例，使用那份资料中的登录状态。
+[`browser-use`](../../skills/browser-use/README.md) 把所有控制动作建立在两条硬约束上：
 
-## 在一个连接里保留标签编号
+1. **连接内保留精确 `tabId`**：在 Python 中通过同一个 `Browser` 对象（或在命令行通过 `mcp` 子命令维持持久连接）调用 `tab_open`，保存回执里的 `tabId`。后续每次快照、点击、网络抓取都必须显式传入该 `tabId`，收尾只关闭自己打开的标签。
+2. **网页操作与底层调试分走不同接口**：已有 Agent 只需要知道“读哪一页、点哪个控件”，因此 `page_snapshot(tabId=...)` 等操作在 Cra 上走 Cra 官方 MCP，在 Chrome 上转成 Google Chrome DevTools MCP；而查请求、看报错（`debug_network(tabId=...)`）两端统一走 Chrome DevTools MCP（前提是目标浏览器开启了调试端口）。
 
-用 Python 时，在同一个 `Browser` 对象里打开标签、保存回执中的 `tabId`，后续网页操作和调试都传这个编号。用命令行接入 MCP 客户端时，`mcp` 子命令可以维持同一条连接。把同一网址打开两次时，分别保存两个编号，清理时只关闭本任务创建的标签。
+```python
+async with skills.browser_use.chrome as browser:
+    tab = await browser.tab_open("https://example.com/checklist")
+    tab_id = tab["tabId"]
+    # 即使另一个标签也打开了同一 URL，后续调用只作用于 tab_id
+    snap = await browser.page_snapshot(tabId=tab_id)
+    requests = await browser.debug_network(tabId=tab_id)
+```
 
-假设助手点了“添加清单项”，网站已加上一行，回复却丢了。再点一次可能多添一行。先回原标签重新读取清单，如果不能确认原标签，就停下核对目标。旧版的后台服务、远程 SSH 路由和页面恢复机制记录在[归档设计](https://github.com/gwsbhqt/oh-my-harness/blob/archive/browser-use-before-mcp/docs/design/browser-control.md)。
+同时，两条路径不抹平浏览器差异：Cra 的侧栏、空间和置顶标签属于 Cra 专有能力，调用前先用 `capabilities` 核对目标支持范围，不靠猜测降级。
 
-## 读者该选哪种工具
+## 回复丢失时，先读原标签再决定是否重试
 
-**要把整件事交给模型规划，选开源项目 Browser Use 的 Agent。** `browser-use/browser-use` 是另一个项目。它的 1.0 `Agent` 接收任务，让模型在能保留变量的 Python 环境里写代码，调用 `browser-harness` 提供的函数或直接使用 Chrome 调试协议（CDP），读取结果后决定下一步。同一团队也把底层的 Browser Harness 提供给已有的编码助手。只需直接操作已登录的 Chrome 时，上游推荐的 Browser Use CLI 就能完成这件事。它可以连接已开放调试的本机 Chrome，也能连接指定的 CDP 地址。希望让服务商运行浏览器、自己控制每一步时，Browser Use Cloud 能提供可供 Playwright 等客户端直接连接的浏览器。
+假设模型点击“添加清单项”，服务端已经写入但回执超时丢失。正确恢复顺序是先对原 `tabId` 重新读取 `page_snapshot` 核对行数是否已经变化；只有确认动作未生效，或者无法再确认原标签身份时，才决定重试或停下报错。（旧版后台服务、SSH 路由和页面恢复机制保留在 [archive/browser-use-before-mcp](https://github.com/gwsbhqt/oh-my-harness/blob/archive/browser-use-before-mcp/docs/design/browser-control.md) 标签中。）
 
-**已有一套固定流程，可以从现成的命令行或测试库入手。** Vercel 的 `agent-browser` 能按确切的标签页标识选页，多条命令也能复用后台进程。如果目标是让每次代码改动都跑同一组验收，Playwright 可按角色或标签找到元素，自动等待可操作状态，并让新的测试环境复用先前保存的登录状态。它也能通过 CDP 连接已运行的 Chromium 系浏览器。Playwright 官方文档说明，这样连接时，部分高级能力不及它自己的连接协议。
+## 什么时候选本仓库，什么时候选上游工具
 
-**需要一段脚本同时适配 Cra 和 Chrome 时，本仓库提供相同的网页操作和调试接口。** 脚本选择浏览器连接，保留该连接返回的标签编号，就能把动作和结果对应到同一页。共享浏览器资料也会共享登录，退出账号可能影响使用其他标签的人。
+| 工具 | 适用场景 | 核心优势 |
+| --- | --- | --- |
+| **本项目 `browser-use`** | 同一套脚本要同时驱动 **Cra 与 Chrome** | 共享网页操作 + DevTools 调试接口，直接复用本机登录态 |
+| **`browser-use/browser-use`** | 让模型自主规划整条网页任务 | 自带 1.0 `Agent`、CDP 控制与 Cloud 托管浏览器 |
+| **Vercel `agent-browser`** | 固定 Shell 序列脚本 | 按精确目标 ID 选页，守护进程可跨命令复用 |
+| **Playwright** | 每次代码改动的回归测试套件 | 原生角色/标签定位器、自动等待可操作状态与独立 auth 状态注入 |
 
-## 源码与官方资料
+## 边界与注意事项
 
-- 查看浏览器选择、网页调用和调试调用如何分发。[Python 入口](../../skills/browser-use/src/browser_use/browser.py) · [网页与调试示例](../browser-use.md) · [桌面与任务隔离的边界](task-isolation.md)
-- 两个上游接口分别列出了其支持的操作。[Cra 官方 MCP](https://github.com/VictorKildahl/cra/blob/v0.1.53/docs/mcp.md) · [Chrome DevTools MCP](https://github.com/ChromeDevTools/chrome-devtools-mcp)
-- Browser Use 对任务规划、浏览器选择、命令行直控和托管浏览器分别有说明。[Agent](https://docs.browser-use.com/open-source/agent) · [底层 Browser Harness](https://github.com/browser-use/browser-harness) · [浏览器与已有登录](https://docs.browser-use.com/open-source/browsers) · [Browser Use CLI](https://docs.browser-use.com/open-source/browser-use-cli) · [直接连接云浏览器](https://docs.browser-use.com/cloud/browser/playwright-puppeteer-selenium)
-- 两个可直接用于脚本的选择。[Vercel agent-browser 定版说明](https://github.com/vercel-labs/agent-browser/blob/v0.39.0/README.md) · [Playwright 元素定位](https://playwright.dev/python/docs/locators) · [复用登录状态](https://playwright.dev/python/docs/auth) · [通过 CDP 连接](https://playwright.dev/python/docs/api/class-browsertype#browser-type-connect-over-cdp)
+- **同配置标签共享登录状态**：`tabId` 隔离的是操作目标，不隔离 Cookie 与本地存储；在共用浏览器资料的一个标签里退出登录，会同时影响另一个任务正在使用的标签。需要隔离账号状态时，必须连接启动了独立资料目录的浏览器实例。
+- **调试能力依赖调试端口**：Chrome 连接要求调用方显式指定开启了远程调试的实例；未开启调试端点时，底层网络与控制台检查不可用。
+
+## 参考实现与上游文档
+
+- 本仓库实现与边界：[browser-use 说明](../../skills/browser-use/README.md) · [分发入口 `browser.py`](../../skills/browser-use/src/browser_use/browser.py) · [多任务隔离边界](task-isolation.md)
+- 上游接口：[Cra 官方 MCP](https://github.com/VictorKildahl/cra/blob/v0.1.53/docs/mcp.md) · [Chrome DevTools MCP](https://github.com/ChromeDevTools/chrome-devtools-mcp)
+- 生态参考：[Browser Use Agent](https://docs.browser-use.com/open-source/agent) · [Browser Harness](https://github.com/browser-use/browser-harness) · [Browser Use CLI](https://docs.browser-use.com/open-source/browser-use-cli) · [Browser Use Cloud](https://docs.browser-use.com/cloud/browser/playwright-puppeteer-selenium) · [Vercel agent-browser](https://github.com/vercel-labs/agent-browser/blob/v0.39.0/README.md) · [Playwright Locators](https://playwright.dev/python/docs/locators) · [Playwright Auth](https://playwright.dev/python/docs/auth)

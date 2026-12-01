@@ -4,35 +4,34 @@
 
 [← Project home](../README.en.md)
 
-Start with a problem. Component READMEs own installation, options, and limits. Guides walk through an operation. Design articles explain the tradeoffs.
+Pick an entry point by the problem you want to solve. Component READMEs own installation, options, and limits; `docs/` covers onboarding, architecture, and maintenance; `docs/design/` unpacks architecture tradeoffs.
 
-| Your goal | Start here |
+| Goal | Entry point |
 | --- | --- |
-| Install one component for the first time | [Start with one plugin](getting-started.en.md) |
-| Find a component for a specific problem | [Component catalog](components.en.md) |
-| Study how an agent keeps working | [Architecture and source map](architecture.en.md) |
-| Connect your own configuration setup | [Using dotfiles](dotfiles.en.md) |
-| Contribute, fix, or maintain | [Contributing](../CONTRIBUTING.en.md) · [Maintenance roadmap](maintenance.en.md) |
+| Run your first host plugin or standalone CLI | [Getting started](getting-started.en.md) |
+| Browse plugins and skills by problem | [Component catalog](components.en.md) |
+| Understand hosts, Prime kernel, and source layout | [Architecture and source map](architecture.en.md) |
+| Wire components into your own dotfiles | [Using dotfiles](dotfiles.en.md) |
+| Verify, build pinned commits, roll back, and release | [Maintenance](maintenance.en.md) · [Contributing](../CONTRIBUTING.en.md) |
 
 ## Read by scenario
 
-| Scenario | Guide | Design |
+| Scenario | Component docs | Design essay |
 | --- | --- | --- |
-| Keep large results in Python and analyze them again | [Persistent kernel](dsh-python-repl.en.md) | [DSH tool calls and Prime’s persistent kernel](design/python-data-locality.en.md) |
-| Let one session dispatch work to another | [Control a running DSH](dsh-use.en.md) | [Receipts, state, and acceptance](design/controller-worker.en.md) |
-| Wake an agent when a background source changes | [Monitoring](dsh-monitor.en.md) | [Output and event boundaries](design/output-guard.en.md) |
-| Preserve user requirements through compaction | [Bounded compaction](dsh-compaction-bound.en.md) | [Three generations of compaction](design/three-generations-of-compaction.en.md) |
-| Give an existing agent control of a page or Mac window | [Browser](browser-use.en.md) · [Desktop](computer-use.en.md) | [Choosing a browser tool](design/browser-control.en.md) · [Choosing a desktop tool](design/desktop-control.en.md) |
-| Share a device across tasks or reach a remote machine | [SSH](remote-host.en.md) | [Task and target isolation](design/task-isolation.en.md) |
+| Keep Python state across turns in DSH or Antigravity | [dsh-python-repl](../dsh-python-repl/README.en.md) · [agy-python-repl](../agy-python-repl/README.en.md) | [Keep the data in Python, put the evidence in the conversation](design/python-data-locality.en.md) |
+| Dispatch across sessions with receipts and verification | [dsh-use](../dsh-use/README.en.md) | [A controller and a worker need receipts, state, and an acceptance boundary](design/controller-worker.en.md) |
+| Wake an agent on background events and guard bad streams | [dsh-monitor](../dsh-monitor/README.en.md) · [dsh-guard](../dsh-guard/README.en.md) | [Long outputs, bad streams, and background events need separate boundaries](design/output-guard.en.md) |
+| Retain exact user requirements across compaction | [dsh-compaction-bound](../dsh-compaction-bound/README.en.md) | [Three generations of context compaction](design/three-generations-of-compaction.en.md) |
+| Control Cra / Chrome pages and macOS windows | [browser-use](../skills/browser-use/README.en.md) · [computer-use](../skills/computer-use/README.en.md) | [Browser tab targeting](design/browser-control.en.md) · [Desktop window binding](design/desktop-control.en.md) |
+| Operate remote hosts over SSH and isolate targets | [remote-host](../skills/remote-host/README.en.md) | [Task isolation is a set of boundaries](design/task-isolation.en.md) |
 
-More guides: [message tidy](dsh-message-tidy.en.md) · [image budgets](dsh-image-cap.en.md) · [history pagination](dsh-history-cap.en.md) · [output guards](dsh-output-guard.en.md).
+Additional context and UI plugins: [dsh-message-tidy](../dsh-message-tidy/README.en.md) · [dsh-image-cap](../dsh-image-cap/README.en.md) · [dsh-history-cap](../dsh-history-cap/README.en.md) · [dsh-session-link](../dsh-session-link/README.en.md) · [dsh-grep-scope](../dsh-grep-scope/README.en.md) · [dsh-prompt-prefix](../dsh-prompt-prefix/README.en.md) · [dsh-runtime](../dsh-runtime/README.en.md) · [dsh-doctor](../dsh-doctor/README.en.md) · [dsh-settings](../dsh-settings/README.en.md) · [dsh-session-tidy](../dsh-session-tidy/README.en.md) · [dsh-session-ui](../dsh-session-ui/README.en.md).
 
-## Demos and evidence
+## Benchmarks and visual assets
 
-Use [shot-sheet](../skills/shot-sheet/README.en.md) to review screenshots or video frames together and compare results.
+- [shot-sheet](../skills/shot-sheet/README.en.md): local screenshot contact sheets, video/GIF frame extraction, and before/after annotations.
+- [Reproducible measurements](../benchmarks/README.en.md): deterministic offline benchmarks for 10K-row locality and bounded compaction.
+- [Long-horizon eval records](../benchmarks/python-repl/results/README.md): 48-turn DSH and Antigravity transcripts, turn-by-turn scores, and offline dashboard.
+- [Diagrams and demo media](assets/README.en.md): inventory of architecture SVGs, benchmark charts, and screen captures.
 
-The component guides include recordings of [Python](../dsh-python-repl/README.en.md#see-it-work), [session coordination](../dsh-use/README.en.md#see-it-work), [event wakeup](../dsh-monitor/README.en.md#see-it-work), [desktop actions](../skills/computer-use/README.en.md#see-it-work), and [remote hosts](../skills/remote-host/README.en.md#see-it-work). The [archived browser demo](browser-use.en.md#two-tabs) links the original reproduction steps.
-
-Demos use fictional inputs. The [media guide](assets/README.en.md) distinguishes recorded results from concept diagrams. The [measurement guide](../benchmarks/README.en.md) lists reproduction commands, estimation methods, and exclusions. Unit tests, integration fixtures, and real external actions are reported separately.
-
-[llms.txt](../llms.txt) provides an agent-oriented index. Report security issues [privately](../SECURITY.en.md).
+See [llms.txt](../llms.txt) for an agent-readable index and [SECURITY.en.md](../SECURITY.en.md) for trust boundaries.

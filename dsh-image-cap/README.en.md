@@ -2,24 +2,41 @@
 
 # dsh-image-cap
 
-[← oh-my-harness](../README.en.md#components) · [Tutorial](../docs/dsh-image-cap.en.md)
+[← oh-my-harness](../README.en.md)
 
-**In short:** Limits the size and number of images sent to the model.
+Cap per-image long-edge dimensions and total images per model request so multi-screenshot sessions do not trigger provider rejections or blow up request payloads.
 
-Apply a long-edge limit and an image-count budget to model requests in DeepSeek Harness (DSH). This complements the host's image area, byte, encoding, and cache policies. It does not process pixels itself or add a native image dependency.
+Providers enforce strict multi-image limits (for example, Anthropic's `2000px` long-edge cap when a request carries more than 20 images). Without capping, a `4800×800` screenshot target fails server validation, and accumulating dozens of screenshots repeatedly invalidates prefixes or inflates transfer size.
+
+## How it works
+
+The plugin layers two policies onto DSH's existing attachment and LLM adapter pipelines without touching pixels or adding native image dependencies:
+
+- **Long-edge tightening (`patchAttachments`)**: Wraps `attachments.readImageRequest`. When both the source image and the host's chosen target exceed `maxLongEdge`, it computes a tighter target via DSH's `longEdgeDimensions()` (e.g., `4800×800` becomes `2000×333`). Targets that are already smaller and existing byte budgets stay intact.
+- **Batched oldest-image offloading (`patchLlm`)**: Wraps `llm.adapterStream`, covering both `llm.stream()` and `preparedCall.stream()`. When retained image blocks exceed the active provider budget, it marks the oldest batch in the **per-request copy** as `offloaded` and delegates placeholder generation (`projectOffloadedImages()` / `offloadedImageText()`) to DSH, including a read-only file path so the model can re-read omitted images via file tools.
+
+Offloading in batches (default `8`) rather than one image at a time keeps the prompt prefix stable for KV cache reuse:
+
+```text
+Example with route budget = 30, imageCountQuantum = 8:
+- 31 images -> omits oldest 8, keeps newest 23
+- 38 images -> omits the same oldest 8 (prefix stays unchanged)
+- 39 images -> omission grows to oldest 16
+- budget = 1, quantum = 8 -> effective batch is min(8, 1) = 1, keeping the newest image
+```
+
+Original session messages and stored attachments are never mutated. If policy resolution or placeholder projection fails, the original request passes through untouched. External tools making their own HTTP requests are outside this hook.
 
 ## Requirements and installation
 
-Requires a compatible DeepSeek Harness (DSH) installation with the attachment service and LLM adapter runtime, Node.js `^22.19.0 || >=24.0.0`, and pnpm. The package manifest records the host dependency versions used by the offline tests. Keep the shared `tooling/` directory alongside this plugin in the containing repository. This source directory is not a standalone build project.
-
-From this plugin directory:
+Requires a compatible DeepSeek Harness installation (providing `attachments` and `llm`), Node.js `^22.19.0 || >=24.0.0`, and pnpm, with the shared `tooling/` directory kept alongside this plugin.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm run check
 ```
 
-Merge a linked dependency and bundle into your DSH profile's package manifest:
+Add the linked dependency and bundle to your DSH profile's `package.json`:
 
 ```json
 {
@@ -34,23 +51,11 @@ Merge a linked dependency and bundle into your DSH profile's package manifest:
 }
 ```
 
-Replace the example link with a path relative to your profile directory. Install the profile's dependencies using the pnpm version supported by DSH, validate the profile if a startup checker is available, and restart DSH. The bundle registers its entry; do not insert a duplicate entry.
-
-## Behavior and relationship to DSH
-
-For an image whose request target exceeds `maxLongEdge`, the plugin asks the host's `longEdgeDimensions()` function for a smaller target, then forwards it to the host attachment service. DSH still performs the resize and encoding. Existing smaller targets and byte budgets stay intact. A synthetic 4800-by-800 image with a 2000-pixel edge limit becomes a 2000-by-333 target.
-
-For requests through `llm.stream()` or `preparedCall.stream()`, the plugin counts retained image blocks before adapter invocation. If the count exceeds the provider's configured budget, it marks the oldest images as offloaded and uses DSH's own projection to produce text placeholders with attachment information. The original session messages and attachments remain unchanged. Omitted images are absent from that model request; viewing them again requires the host's attachment-reading tools.
-
-The batch size is the smaller of the configured quantum and the route’s image limit. With a limit of 1 and a configured quantum of 8, a two-image request omits the first image and passes the newest image to the host. With a limit of 30 and a quantum of 8, requests with 31 and 38 images both omit the oldest 8. At 39 images they omit the oldest 16. Appending images within one batch preserves the history prefix.
-
-The host still applies model capabilities and route budgets to the remaining images. Text-only models receive attachment descriptions. The pi-ai and DeepSeek adapters check their own image count and byte limits and can request further omissions. When the host's image offload recovery plugin is active, it records those omissions in the session before retrying. External tools handle their own requests. The plugin passes the original request through if resolving settings or projecting images fails. It logs a warning if the host method for the count limit is missing.
-
-This is a configurable policy, not a universal provider limit or a guarantee that a provider accepts a request. Choose limits that fit your provider and quality needs. Lower long-edge limits reduce image detail; lower count limits remove older visual context from each request.
+Install profile dependencies with DSH's supported pnpm, validate the profile, and restart DSH. The bundle registers `id: image-cap`; do not add a duplicate `insert` entry.
 
 ## Configuration
 
-Override the existing entry in your profile patch, or use its settings card in the DSH Web UI:
+All four fields are `volatile` and apply to subsequent calls immediately via the DSH Web UI settings card or a profile override:
 
 ```yaml
 - id: image-cap
@@ -58,19 +63,18 @@ Override the existing entry in your profile patch, or use its settings card in t
     maxLongEdge: 2000
     maxImagesPerRequest: 16
     imageCountQuantum: 8
-    providerMaxImages: {}
+    providerMaxImages:
+      example-provider: 20
 ```
 
-All four fields are volatile and apply to subsequent calls without remounting. The bundle's count budget is deliberately lower than the schema default; existing defaults are not changed by this documentation.
-
-| Setting | Schema default | Shipped bundle value | Meaning |
+| Key | Schema default | Bundle value | Meaning |
 | --- | --- | --- | --- |
-| `maxLongEdge` | `2000` | `2000` | Maximum target long edge in pixels, minimum 1. Applies through the attachment service. |
-| `maxImagesPerRequest` | `30` | `16` | Global request image count budget, minimum 1. The lower bundle value reduces repeated image transfer. |
-| `imageCountQuantum` | `8` | `8` | Offloading batch size, at least 1 and capped at the current route’s image limit. |
-| `providerMaxImages` | `{}` | `{}` | Count budget by actual provider ID; each value is at least 1. Missing IDs use the global count budget. |
+| `maxLongEdge` | `2000` | `2000` | Max target long edge in pixels (`>= 1`); tightens only |
+| `maxImagesPerRequest` | `30` | `16` | Global per-request image cap (`>= 1`); bundle uses a tighter default |
+| `imageCountQuantum` | `8` | `8` | Offload batch size (`>= 1`, capped at the active route limit); set `1` to minimize extra omissions |
+| `providerMaxImages` | `{}` | `{}` | Per-provider count overrides keyed by actual provider ID (`>= 1` each) |
 
-Profile overrides take precedence over the bundle. To disable the entire plugin, set `disabled: true` on `id: image-cap`. Code changes require rebuilding and restarting DSH.
+Set `disabled: true` on `id: image-cap` to disable the plugin.
 
 ## Development and verification
 
@@ -78,13 +82,10 @@ Profile overrides take precedence over the bundle. To disable the entire plugin,
 pnpm run typecheck
 pnpm run build
 pnpm run test
-# All three:
 pnpm run check
 ```
 
-Image sizes, provider IDs, and attachment references in tests are synthetic. The tests call the host's real dimension and offloaded-image projection functions. Real Cordis services check wrapper ownership, prototype methods, hot reload, and unloading. A recording adapter attached to the real LLM runtime verifies both request entry points without calling an external model. These checks do not measure live provider limits, upload savings, or GUI rendering.
-
-The source depends on host internal method shapes. Run the contract tests after upgrading DSH. Remove the plugin when host policies provide both equivalent limits.
+Tests exercise DSH's real `longEdgeDimensions()` and `projectOffloadedImages()` functions and verify prototype method patching, hot reload, unload restoration, and both `stream()` and `preparedCall.stream()` entry points against real Cordis services and a recording adapter. Because `adapterStream` is a host internal, re-run `pnpm run check` after upgrading DSH, and retire this plugin once DSH ships both limits natively.
 
 ## License
 
