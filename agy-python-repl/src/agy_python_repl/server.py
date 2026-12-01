@@ -65,7 +65,8 @@ def _reply(receipt: dict[str, Any], text: str) -> CallToolResult:
 )
 async def run_code(
     code: Annotated[str, Field(description=(
-        "Persistent Python with top-level await. Assign working data silently; stdout and a non-None trailing expression display."
+        "Compact persistent Python with top-level await: omit comments, blank lines, and multi-line pretty-printing for short lists/dicts/calls. "
+        "Assign working data silently; stdout and a non-None trailing expression display."
     ))],
     timeout_seconds: Annotated[
         float | SkipJsonSchema[None],
