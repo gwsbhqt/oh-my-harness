@@ -53,7 +53,7 @@ sorted(errors, key=lambda r: r["latency_ms"], reverse=True)[:3]
 | 评测维度 | 对照基线 | 启用后 | 变化 | 详情 |
 | --- | --- | --- | --- | --- |
 | DSH 48 轮完整交付（[round-002](benchmarks/python-repl/results/round-002/README.md)） | 42/48（对账 11/16 · 升级 15/16） | **48/48**（三项全部 16/16） | **+6 轮**，首答完整交付 1 → 29 | 输出 token **158K → 109K (-31%)**，输入 **-14%** |
-| Antigravity 48 轮（[round-004](benchmarks/python-repl/results/round-004/README.md)） | 48/48（273 次工具调用 · 1,175s） | **48/48**（133 次调用 · **1,075s**） | 调用 **-51%**，耗时较首版 **-35%**（首次反超标准组） | 缓存读取 **-40%**，模型步 **181**（历史新低） |
+| Antigravity 48 轮（[round-005](benchmarks/python-repl/results/round-005/README.md)） | 48/48（273 次工具调用 · 8 报错 · 1,175s） | **48/48**（**120** 次调用 · **0 报错** · **906s**） | 调用 **-56%**，报错 **-100%**，耗时 **-23%**（较首版 **-45%**） | 缓存读 **18.0M → 7.98M (-56%)**，输出 **-30%** |
 | 10,000 行日志局部性（[results.json](benchmarks/results.json)） | 原始返回 494,025 est. tokens | Python 聚合后 87 est. tokens | **-99.98%** | 同口径离线固定字符估算 |
 | 10,000 条消息压缩（[results.json](benchmarks/results.json)） | 无界原话随历史涨至 3.62M 字符 | `dsh-compaction-bound` 稳在 **~10.6K 字符** | 附录体积封顶（~2,650 est. tokens） | 保留最近原话与全量用户索引 |
 

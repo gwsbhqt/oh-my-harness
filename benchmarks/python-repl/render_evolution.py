@@ -26,6 +26,10 @@ MILESTONES = {
         "zh": "15s防抖·快照瘦身",
         "en": "15s debounce · lean snapshots",
     },
+    "d3e2068": {
+        "zh": "持久复用·紧凑输出",
+        "en": "Persistent reuse · compact stdout",
+    },
 }
 
 THEMES = {

@@ -53,7 +53,7 @@ sorted(errors, key=lambda r: r["latency_ms"], reverse=True)[:3]
 | Benchmark | Baseline | With Harness | Delta | Notes |
 | --- | --- | --- | --- | --- |
 | DSH 48-turn suite ([round-002](benchmarks/python-repl/results/round-002/README.md)) | 42/48 (Billing 11/16 · Upgrade 15/16) | **48/48** (16/16 across all 3 tracks) | **+6 turns**, 1st-try pass 1 → 29 | Output tokens **158K → 109K (-31%)**, input **-14%** |
-| Antigravity 48-turn ([round-004](benchmarks/python-repl/results/round-004/README.md)) | 48/48 (273 calls · 1,175s) | **48/48** (133 calls · **1,075s**) | Tool calls **-51%**, wall time **-35% vs v1** (faster than Std) | Cached input **-40%**, **181** steps (lowest yet) |
+| Antigravity 48-turn ([round-005](benchmarks/python-repl/results/round-005/README.md)) | 48/48 (273 calls · 8 errors · 1,175s) | **48/48** (**120** calls · **0 errors** · **906s**) | Calls **-56%**, errors **-100%**, wall time **-23%** (**-45% vs v1**) | Cache-read **18.0M → 7.98M (-56%)**, output **-30%** |
 | 10K-row data locality ([results.json](benchmarks/results.json)) | 494,025 est. tokens raw dump | 87 est. tokens Python summary | **-99.98%** | Deterministic offline estimator |
 | 10K-message compaction ([results.json](benchmarks/results.json)) | Unbounded verbatim grows to 3.62M chars | `dsh-compaction-bound` holds at **~10.6K chars** | Flat cap (~2,650 est. tokens) | Retains recent tail + full user-message index |
 

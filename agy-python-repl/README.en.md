@@ -6,7 +6,7 @@
 
 > Persistent Prime Python kernel and side-pane inspector for Antigravity: variables and helpers persist across turns, multi-file search and test runs stay inside local Python, and only compact evidence enters chat.
 
-In Antigravity's 48-turn long-horizon benchmark (latest [`round-003`](../benchmarks/python-repl/results/round-003/README.md), vs [`round-001`](../benchmarks/python-repl/results/round-001/README.md)), both standard tools and Python REPL scored `48/48`. Across iterations (`714e9ff → df9407e`), `agy-python-repl` cut top-level tool calls from `273` to `136` (`-50%`), cache-read tokens from `18.0M` to `9.40M` (`-48%`), output tokens from `173.3k` to `129.9k` (`-25%`), and tool errors from `8` to **`0` (`-100%`)**, while cutting total wall time by **`-20.7%`** vs the initial baseline (`1,651s → 1,309s`).
+In Antigravity's 48-turn long-horizon benchmark (latest [`round-005`](../benchmarks/python-repl/results/round-005/README.md), vs [`round-001`](../benchmarks/python-repl/results/round-001/README.md)), both standard tools and Python REPL scored `48/48`. Across iterations (`714e9ff → d3e2068`), `agy-python-repl` cut top-level tool calls from `273` to **`120` (`-56.0%`)**, model steps from `236` to **`168` (`-28.8%`)**, cache-read tokens from `18.0M` to **`7.98M` (`-55.6%`)**, output tokens from `173.3k` to **`121.8k` (`-29.7%`)**, and tool errors from `8` to **`0` (`-100%`)**, while lowering total wall time to **`906s`** (**`-22.9%`** faster than standard tools, **`-45.1%`** vs the initial baseline).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../docs/assets/repl-evolution-dark.en.svg">
