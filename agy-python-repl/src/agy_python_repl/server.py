@@ -67,9 +67,9 @@ async def run_code(
     code: Annotated[str, Field(description=(
         "Compact persistent Python with top-level await: batch related reads/analysis/writes in one cell, "
         "omit comments, blank lines, and multi-line pretty-printing for short lists/dicts/calls. "
-        "Keep parsed data and reusable functions in kernel variables—never write temp .py scripts to run via bash, "
-        "and use edit(...) instead of rewriting whole files from multiline strings. "
-        "Assign working data silently; stdout and a non-None trailing expression display."
+        "Keep parsed datasets and helper functions in persistent kernel variables across turns—never re-read unchanged files, "
+        "write temp .py scripts to run via bash, or rewrite whole files from multiline strings (use edit(...)). "
+        "Assign working data silently and keep stdout concise (never print() whole files/diffs); stdout and a non-None trailing expression display."
     ))],
     timeout_seconds: Annotated[
         float | SkipJsonSchema[None],

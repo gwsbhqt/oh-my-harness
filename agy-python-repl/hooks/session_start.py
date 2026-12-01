@@ -17,9 +17,9 @@ SERVER_NAME = "repl_py"
 START_GUIDANCE = (
     f"Use mcp_{SERVER_NAME}_run for Python, multi-file search/read, data analysis, and non-daemon tests/builds; "
     f"mcp_{SERVER_NAME}_kernel_state for recovery, or call_mcp_tool(ServerName={SERVER_NAME}, ToolName=...). "
-    "Batch related reads/analysis in one cell (explore a new workspace in 1-2 cells), never print() whole files/diffs, "
-    "keep parameterized helpers in kernel variables and large scratch data local (or repl.prune) instead of temp .py scripts, "
-    "and patch existing files with edit(...) rather than rewriting whole files from strings. "
+    "Batch related reads/analysis in one cell (summarize dir counts instead of dumping rglob lists; read each turn's brief and new inputs together) and keep stdout compact (≤30 lines; never print() whole files/diffs or add print-only cells). "
+    "Keep parsed datasets and helper functions in persistent kernel variables across turns—never re-read unchanged files, prune reusable data, write temp .py scripts, or switch to native write_file mid-workflow. "
+    "Patch existing files with edit(...) rather than rewriting whole files from strings. "
     "Check saved state via repl.vars('name'), repl.preview(v), repl.helpers('name'), repl.size(v), or repl.help()."
 )
 

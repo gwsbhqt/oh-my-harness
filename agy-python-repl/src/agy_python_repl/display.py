@@ -199,8 +199,6 @@ def render_run_code(receipt: dict[str, Any]) -> str:
         parts.append(_restore_notice(receipt["restored"]))
     if message := receipt.get("snapshot_warning"):
         parts.append(message)
-    if hint := receipt.get("snapshot_bloat_hint"):
-        parts.append(hint)
     if error := receipt.get("snapshot_error"):
         parts.append(f"Snapshot save failed: {error}")
     if receipt.get("snapshot_skipped_count") == 0:
