@@ -42,7 +42,7 @@ _EDIT_MAX_BYTES = 4 * 1024 * 1024
 _BASH_MAX_BYTES = 4 * 1024 * 1024
 
 _POSITIONAL: dict[str, tuple[str, ...]] = {
-    "read": ("file_path",),
+    "read": ("file_path", "offset", "limit"),
     "write": ("file_path", "content"),
     "edit": ("file_path", "old_string", "new_string"),
     "bash": ("command", "description"),

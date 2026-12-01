@@ -964,6 +964,8 @@ class CallForms(unittest.IsolatedAsyncioTestCase):
         await read("a.txt", limit=3)
         await read(Path("a.txt"), limit=3)
         self.assertEqual([args for _, args in self.sent], [{"file_path": "a.txt", "limit": 3}] * 4)
+        await read("a.txt", 2, 3)
+        self.assertEqual(self.sent[-1][1], {"file_path": "a.txt", "offset": 2, "limit": 3})
 
     async def test_bash_positionals_follow_command_then_description(self) -> None:
         await dsh_kernel._proxy("bash")("ls", "列出文件")
@@ -979,8 +981,8 @@ class CallForms(unittest.IsolatedAsyncioTestCase):
     def test_positionals_are_refused_where_no_order_exists(self) -> None:
         with self.assertRaisesRegex(TypeError, "one dict of arguments or keyword arguments"):
             dsh_kernel._proxy("web_fetch")("https://example.com")
-        with self.assertRaisesRegex(TypeError, "at most 1 positional"):
-            dsh_kernel._proxy("read")("a", "b")
+        with self.assertRaisesRegex(TypeError, "at most 3 positional"):
+            dsh_kernel._proxy("read")("a", 1, 20, "extra")
 
     async def test_no_arguments_send_an_empty_object(self) -> None:
         job_list = dsh_kernel._proxy("job_list")

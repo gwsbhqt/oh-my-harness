@@ -956,7 +956,7 @@ async def _call_tool(tool: str, args: Any = None) -> Any:
 #: `bash("ls", "列出文件")` work like Prime's plain functions. Other tools take
 #: one dict or keyword arguments: their schemas give no natural order.
 _POSITIONAL = {
-    "read": ("file_path",),
+    "read": ("file_path", "offset", "limit"),
     "write": ("file_path", "content"),
     "edit": ("file_path", "old_string", "new_string"),
     "bash": ("command", "description"),
