@@ -1,6 +1,6 @@
 # Python REPL
 
-Route Python, path resolution, multi-file search/read, data analysis, git, tests, and builds to `mcp_repl_py_run`. Use native `read_file`/`edit_file`/`write_file` for single-file edits, and `run_command` only for `IsDaemon=True`, interactive TTY/sudo, `AGY_ACCOUNT=...`, or `# host-shell`.
+Route Python, path resolution, multi-file search/read, data analysis, git, tests, and builds to `mcp_repl_py_run`. Batch related reads, analysis, and writes in one cell instead of splitting micro-steps across cells. Use native `read_file`/`edit_file`/`write_file` only for standalone single-file edits outside an active REPL workflow, and `run_command` only for `IsDaemon=True`, interactive TTY/sudo, `AGY_ACCOUNT=...`, or `# host-shell`.
 
 ## Prebound Bindings
 
@@ -10,5 +10,7 @@ Route Python, path resolution, multi-file search/read, data analysis, git, tests
 
 ## Output & State Hygiene
 
-- Assign intermediate results and `r = await bash(...)` silently; filter or aggregate in Python before printing. For tests/builds, omit `-v`, pass `timeout_seconds=180` when needed, print `"ok"` on `r.ok` or `r.summary()`/`r.errors()` on failure, and call `await repl.require_complete(r)` if spilled.
-- Prefix unpicklable handles with `_` (e.g. `_con`), reuse named variables across turns, and call `repl.help("recovery")` or `repl.help("skills")` when needed.
+- Keep parsed data and reusable functions in kernel variables and evolve them incrementally across turns; never write standalone temp `.py` scripts just to execute them via `bash("python3 ...")`.
+- When modifying an existing file, apply targeted patches with `await edit(path, old, new)` (or `edit_file`); never rewrite whole files from large multiline strings inside a Python cell.
+- Assign intermediate results and `r = await bash(...)` silently; filter or aggregate in Python and print final outputs in the same cell instead of adding print-only follow-up cells. For tests/builds, omit `-v`, pass `timeout_seconds=180` when needed, print `"ok"` on `r.ok` or `r.summary()`/`r.errors()` on failure, and call `await repl.require_complete(r)` if spilled.
+- Prefix unpicklable handles with `_` (e.g. `_con`), and call `repl.help("recovery")` or `repl.help("skills")` when needed.

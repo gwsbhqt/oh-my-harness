@@ -65,7 +65,10 @@ def _reply(receipt: dict[str, Any], text: str) -> CallToolResult:
 )
 async def run_code(
     code: Annotated[str, Field(description=(
-        "Compact persistent Python with top-level await: omit comments, blank lines, and multi-line pretty-printing for short lists/dicts/calls. "
+        "Compact persistent Python with top-level await: batch related reads/analysis/writes in one cell, "
+        "omit comments, blank lines, and multi-line pretty-printing for short lists/dicts/calls. "
+        "Keep parsed data and reusable functions in kernel variables—never write temp .py scripts to run via bash, "
+        "and use edit(...) instead of rewriting whole files from multiline strings. "
         "Assign working data silently; stdout and a non-None trailing expression display."
     ))],
     timeout_seconds: Annotated[

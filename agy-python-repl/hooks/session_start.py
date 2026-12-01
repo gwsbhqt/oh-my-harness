@@ -17,6 +17,8 @@ SERVER_NAME = "repl_py"
 START_GUIDANCE = (
     f"Use mcp_{SERVER_NAME}_run for Python, multi-file search/read, data analysis, and non-daemon tests/builds; "
     f"mcp_{SERVER_NAME}_kernel_state for recovery, or call_mcp_tool(ServerName={SERVER_NAME}, ToolName=...). "
+    "Batch related reads/analysis in one cell, keep parsed data and functions in kernel variables instead of temp .py scripts, "
+    "and patch existing files with edit(...) rather than rewriting whole files from strings. "
     "Check saved state via repl.vars('name'), repl.preview(v), repl.helpers('name'), repl.size(v), or repl.help()."
 )
 
