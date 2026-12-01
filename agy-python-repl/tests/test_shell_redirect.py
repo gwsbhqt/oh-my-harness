@@ -116,6 +116,15 @@ class ShellRedirectHookTests(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(REDIRECT.handle(_payload(cmd)), {"decision": "allow"})
 
+    def test_blocks_inline_python_heredoc_even_with_host_shell_marker(self) -> None:
+        res = REDIRECT.handle(_payload("# host-shell\npython3 - <<'PY'\nprint(1)\nPY"))
+        self.assertEqual(res["decision"], "deny")
+        self.assertIn("mcp_repl_py_run", res["reason"])
+        self.assertIn("reconnects automatically", res["reason"])
+        # Explicit AGY_HOST_SHELL=1 or script file with # host-shell stays allowed.
+        self.assertEqual(REDIRECT.handle(_payload("AGY_HOST_SHELL=1 python3 - <<'PY'\nprint(1)\nPY")), {"decision": "allow"})
+        self.assertEqual(REDIRECT.handle(_payload("# host-shell\npython3 -u bench.py")), {"decision": "allow"})
+
     def test_env_opt_out_and_fail_open_inputs(self) -> None:
         with patch.dict(os.environ, {"AGY_PYTHON_REPL_ALLOW_RUN_COMMAND": "1"}):
             self.assertEqual(REDIRECT.handle(_payload("pytest -q")), {"decision": "allow"})

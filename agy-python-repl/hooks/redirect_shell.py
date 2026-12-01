@@ -20,6 +20,7 @@ _HOST_SHELL_MARKER_RE = re.compile(r"(?:^|\s)#\s*host-shell\b")
 _HOST_ENV_ALLOW_RE = re.compile(r"(?:^|[;&|\s])(?:AGY_HOST_SHELL=1|AGY_ACCOUNT=[^\s;&|]+)(?:\s|$)")
 _ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*")
 _PYTHON_CMD_RE = re.compile(r"^python3?(?:\.\d+)?$")
+_INLINE_PY_HEREDOC_RE = re.compile(r"(?:^|[;&|\s])(?:[^\s;&|]*/)?python3?(?:\.\d+)?\s+(?:-u\s+)?-\s*<<")
 
 _INTERACTIVE_COMMANDS = frozenset({
     "btop",
@@ -231,7 +232,19 @@ def handle(payload: dict) -> dict:
     command_line = args.get("CommandLine")
     if not isinstance(command_line, str) or not command_line.strip():
         return {"decision": "allow"}
-    if _HOST_SHELL_MARKER_RE.search(command_line) or _HOST_ENV_ALLOW_RE.search(command_line):
+    if _HOST_ENV_ALLOW_RE.search(command_line):
+        return {"decision": "allow"}
+    if _HOST_SHELL_MARKER_RE.search(command_line):
+        if _INLINE_PY_HEREDOC_RE.search(command_line):
+            return {
+                "decision": "deny",
+                "reason": (
+                    f"Blocked by repl: do not use # host-shell to run inline Python heredocs (python3 - <<). "
+                    f"Run Python directly in {RUN_CODE_TOOL}. If you reloaded the repl plugin via "
+                    f"'agy plugin disable repl && agy plugin enable repl', {RUN_CODE_TOOL} reconnects automatically—"
+                    "probe it directly instead of falling back to # host-shell."
+                ),
+            }
         return {"decision": "allow"}
 
     category = _classify_command(command_line)
