@@ -10,7 +10,7 @@ import sys
 
 from . import pins, ssh
 
-TOOLS = ("remote-host", "computer-use", "dsh-use", "clash-use")
+TOOLS = ("remote-host", "computer-use", "dsh-use", "clash-use", "agy-use")
 
 
 def resolve_target(tool: str, host: str | None = None) -> str:
@@ -226,7 +226,7 @@ def _wants_json(args, tool="computer-use"):
 def _error(tool, message, code, as_json):
     if as_json:
         error = ({"ok": False, "error": {"code": str(code), "message": message}}
-                 if tool in ("dsh-use", "clash-use") else {"ok": False, "error": message, "code": code})
+                 if tool in ("dsh-use", "clash-use", "agy-use") else {"ok": False, "error": message, "code": code})
         print(json.dumps(error, ensure_ascii=False))
     print(f"{tool}: {message}", file=sys.stderr)
 
@@ -235,7 +235,7 @@ def dispatch(tool: str, argv: list[str]) -> tuple[list[str], int | None]:
     """Consume target controls; None means local, otherwise the completed exit code."""
     args = list(argv)
     try:
-        if tool not in ("computer-use", "dsh-use", "clash-use"):
+        if tool not in ("computer-use", "dsh-use", "clash-use", "agy-use"):
             raise ValueError(f"unsupported tool {tool!r}; remote-host routes through route()")
         args, host, local = _extract(argv, tool)
         if local and host is not None and host != "local":

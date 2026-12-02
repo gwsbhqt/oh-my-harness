@@ -171,5 +171,20 @@ class LifecycleTest(unittest.TestCase):
             self.assertEqual(launched, [])
 
 
+    def test_launcher_local_and_hosts(self):
+        import subprocess
+        launcher = Path(__file__).resolve().parents[1] / "scripts/agy-use"
+        with tempfile.TemporaryDirectory() as td:
+            home = self._setup_home(Path(td))
+            res = subprocess.run(
+                [sys.executable, str(launcher), "--local", "doctor", "--offline", "--home", str(home)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            data = json.loads(res.stdout)
+            self.assertTrue(data["ok"])
+
+
 if __name__ == "__main__":
     unittest.main()

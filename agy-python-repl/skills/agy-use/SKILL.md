@@ -63,6 +63,17 @@ agy-use restart --detach
 agy-use restart-status
 ```
 
+## 跨机器控制（`-H` / `hosts` / `use`）
+
+命令行入口支持与 `dsh-use` 共用的 SSH 远程路由：通过 `-H <主机别名>` 单次转发到远端执行 `agy-use`（如 `doctor`、`health`、`sessions`、`send`、`restart`），用 `hosts` 查看可用主机，用 `use <主机别名|local>` 切换默认目标机器，用 `--local` 强制本机执行。
+
+```sh
+agy-use hosts
+agy-use -H alpha doctor
+agy-use -H alpha sessions --limit 10
+agy-use -H alpha restart --detach
+```
+
 ## 与 DSH 跨宿主派单与做完通知协作
 
 从 Antigravity 桌面会话向本机 DSH 派单并要求真做完后只回传当前 AGY 会话一次时，使用 `dsh-use` 的 `--notify`（底层由 DSH 按 `wait --settled` 终态判定后，调用本机 `agy-use send --wait-receipt` 经 `bridge.sock` 严格确认收件一次并仅传任务编号、明确状态和 watch ID，不读密钥且未确认收件不重发）：终端工具中环境带 `ANTIGRAVITY_CONVERSATION_ID` 时可直接传 `self`，Python REPL 内核不继承该环境变量，须显式传 `agy:<当前AGY会话UUID>`。

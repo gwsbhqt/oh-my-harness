@@ -184,8 +184,11 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if raw[:1] == ["--local"]:
+        raw = raw[1:]
     parser = _build_parser()
-    args = vars(parser.parse_args(argv))
+    args = vars(parser.parse_args(raw))
     function = args.pop("function")
     args.pop("action")
     try:
