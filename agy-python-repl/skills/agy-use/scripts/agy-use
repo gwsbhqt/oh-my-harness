@@ -63,7 +63,7 @@ def main() -> int:
             "ok": True,
             "tool": "agy-use",
             "protocol": 1,
-            "features": ["local-routing", "doctor", "restart"],
+            "features": ["local-routing", "doctor", "restart", "done-notify"],
         }))
         return 0
     try:

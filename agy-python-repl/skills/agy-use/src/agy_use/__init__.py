@@ -7,6 +7,7 @@ import time
 from typing import Any
 
 from ._lifecycle import doctor, restart, restart_status
+from ._notify import notify_status, resolve_notify_target, schedule_notify_watch
 from ._client import (
     call_bridge,
     diagnose_turn,
@@ -40,6 +41,7 @@ __all__ = [
     "doctor",
     "restart",
     "restart_status",
+    "notify_status",
 ]
 
 
@@ -725,15 +727,25 @@ async def new(
     model: str | None = None,
     tags: list[str] | None = None,
     wait: bool = False,
+    notify: str | None = None,
+    notify_timeout: float = 1800,
     timeout: float = 120,
     poll_interval: float = 0.5,
     socket_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """在 Antigravity App 中创建一个新的桌面会话，可选发送首条提示并等待完成。"""
+    """在 Antigravity App 中创建一个新的桌面会话，可选发送首条提示并等待完成或异步回调通知。"""
     if not isinstance(prompt, str):
         raise ValueError("prompt 必须是字符串")
     if not isinstance(wait, bool):
         raise ValueError("wait 必须是布尔值")
+    notify_resolved: tuple[str, str] | None = None
+    if notify is not None:
+        if wait:
+            raise ValueError("wait 与 notify 不能同时使用")
+        if not prompt.strip():
+            raise ValueError("使用 notify 时必须提供首条 prompt")
+        validate_seconds(notify_timeout, name="notify_timeout")
+        notify_resolved = resolve_notify_target(notify)
     seconds = validate_seconds(timeout, allow_zero=wait)
 
     params: dict[str, Any] = {}
@@ -771,7 +783,7 @@ async def new(
     if has_prompt:
         receipt["prompt"] = prompt
     if not wait or not has_prompt or not isinstance(conv_id, str):
-        return {
+        out: dict[str, Any] = {
             "ok": True,
             "timed_out": False,
             "status": "created",
@@ -780,6 +792,20 @@ async def new(
             "conversation": normalize_conversation(conv),
             "receipt": receipt,
         }
+        if notify_resolved is not None and isinstance(conv_id, str):
+            out["notify"] = schedule_notify_watch(
+                source_conversation_id=conv_id,
+                since_step=-1,
+                since_time=None,
+                prompt=prompt,
+                allow_user_input=True,
+                notify_kind=notify_resolved[0],
+                notify_target=notify_resolved[1],
+                notify_timeout=notify_timeout,
+                poll_interval=max(0.5, poll_interval),
+                socket_path=socket_path,
+            )
+        return out
 
     waited = await globals()["wait"](
         conv_id,
@@ -800,11 +826,13 @@ async def send(
     title: str | None = None,
     wait: bool = False,
     wait_receipt: bool = False,
+    notify: str | None = None,
+    notify_timeout: float = 1800,
     timeout: float = 120,
     poll_interval: float = 0.5,
     socket_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """向 Antigravity App 中指定的已有会话发送消息，返回回执并可选核对收件或等待回复。"""
+    """向 Antigravity App 中指定的已有会话发送消息，返回回执并可选核对收件、等待回复或异步回调通知。"""
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("prompt 不能为空")
     if not isinstance(wait, bool):
@@ -813,6 +841,12 @@ async def send(
         raise ValueError("wait_receipt 必须是布尔值")
     if wait and wait_receipt:
         raise ValueError("wait 与 wait_receipt 不能同时为 True")
+    notify_resolved: tuple[str, str] | None = None
+    if notify is not None:
+        if wait:
+            raise ValueError("wait 与 notify 不能同时使用")
+        validate_seconds(notify_timeout, name="notify_timeout")
+        notify_resolved = resolve_notify_target(notify)
     waiting = wait or wait_receipt
     seconds = validate_seconds(timeout, allow_zero=waiting)
     if waiting:
@@ -908,7 +942,7 @@ async def send(
         "agentapi": sent.get("agentapi"),
     }
     if not waiting:
-        return {
+        out: dict[str, Any] = {
             "ok": True,
             "timed_out": False,
             "status": "sent",
@@ -918,6 +952,20 @@ async def send(
             "baseline": baseline,
             "receipt": receipt,
         }
+        if notify_resolved is not None:
+            out["notify"] = schedule_notify_watch(
+                source_conversation_id=exact_id,
+                since_step=since_step,
+                since_time=baseline["update_time"] or None,
+                prompt=prompt,
+                allow_user_input=False,
+                notify_kind=notify_resolved[0],
+                notify_target=notify_resolved[1],
+                notify_timeout=notify_timeout,
+                poll_interval=max(0.5, poll_interval),
+                socket_path=socket_path,
+            )
+        return out
 
     try:
         waited = await globals()["wait"](
@@ -962,7 +1010,21 @@ async def send(
             }
         raise
     if wait_receipt:
-        return _compact_receipt_payload(waited, exact_id=exact_id, sent=True, since_step=since_step)
+        compact = _compact_receipt_payload(waited, exact_id=exact_id, sent=True, since_step=since_step)
+        if notify_resolved is not None and compact.get("ok"):
+            compact["notify"] = schedule_notify_watch(
+                source_conversation_id=exact_id,
+                since_step=since_step,
+                since_time=baseline["update_time"] or None,
+                prompt=prompt,
+                allow_user_input=False,
+                notify_kind=notify_resolved[0],
+                notify_target=notify_resolved[1],
+                notify_timeout=notify_timeout,
+                poll_interval=max(0.5, poll_interval),
+                socket_path=socket_path,
+            )
+        return compact
     return {**waited, "sent": True, "baseline": baseline, "receipt": receipt}
 
 

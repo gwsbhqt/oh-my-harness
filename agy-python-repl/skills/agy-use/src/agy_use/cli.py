@@ -15,6 +15,7 @@ from . import (
     health,
     last,
     new,
+    notify_status,
     read,
     rename,
     restart,
@@ -89,6 +90,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--model", help="模型或档位（flash_lite / flash / pro / 模型 ID）")
     p.add_argument("--tag", dest="tags", action="append", help="会话标签（可重复）")
     p.add_argument("--wait", action="store_true", help="等待首轮完成并返回回复")
+    p.add_argument("--notify", help="异步完成回调目标（self / agy:<UUID> / dsh:<会话ID>）")
+    p.add_argument("--notify-timeout", type=float, default=argparse.SUPPRESS, metavar="SECONDS", help="异步回调最大等待秒数")
     p.add_argument("--poll-interval", type=float, default=argparse.SUPPRESS, help="轮询间隔秒数")
     _add_app_common(p, unbounded_timeout=True)
 
@@ -99,6 +102,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--title", help="消息标题")
     p.add_argument("--wait", action="store_true", help="发送后等待本轮完成并返回回复")
     p.add_argument("--wait-receipt", action="store_true", help="发送后只核对桌面会话收件步骤，不等待回复完成")
+    p.add_argument("--notify", help="异步完成回调目标（self / agy:<UUID> / dsh:<会话ID>）")
+    p.add_argument("--notify-timeout", type=float, default=argparse.SUPPRESS, metavar="SECONDS", help="异步回调最大等待秒数")
     p.add_argument("--poll-interval", type=float, default=argparse.SUPPRESS, help="轮询间隔秒数")
     _add_app_common(p, unbounded_timeout=True)
 
@@ -179,6 +184,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p.set_defaults(function=restart_status)
     p.add_argument("--request-id", help="核对指定 request_id 的重启状态")
     p.add_argument("--state-dir", help="覆盖重启状态记录目录")
+
+    p = commands.add_parser("notify-status", help=notify_status.__doc__, description=notify_status.__doc__, allow_abbrev=False)
+    p.set_defaults(function=notify_status)
+    p.add_argument("watch_id", nargs="?", help="回调 watch_id（省略则查最近一条）")
+    p.add_argument("--state-dir", help="覆盖状态记录目录")
 
     return parser
 

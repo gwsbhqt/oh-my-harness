@@ -74,6 +74,16 @@ agy-use -H alpha sessions --limit 10
 agy-use -H alpha restart --detach
 ```
 
+## 异步完成回调（`--notify`）
+
+派发长任务给另一条 AGY 会话时，可传入完成回调目标（支持 `self`、`agy:<UUID>`、`dsh:<会话ID>`），无需阻塞等待；后台 watcher 会脱离当前进程组等待目标落定并把结果摘要投递回目标会话，随时可查回调状态。
+
+```sh
+agy-use send 11112222 "跑完回归测试并汇报结果" --notify self
+agy-use new "分析日志并给出结论" --title "log-audit" --notify agy:11112222-bbbb-0000-0000-000000000002
+agy-use notify-status
+```
+
 ## 与 DSH 跨宿主派单与做完通知协作
 
 从 Antigravity 桌面会话向本机 DSH 派单并要求真做完后只回传当前 AGY 会话一次时，使用 `dsh-use` 的 `--notify`（底层由 DSH 按 `wait --settled` 终态判定后，调用本机 `agy-use send --wait-receipt` 经 `bridge.sock` 严格确认收件一次并仅传任务编号、明确状态和 watch ID，不读密钥且未确认收件不重发）：终端工具中环境带 `ANTIGRAVITY_CONVERSATION_ID` 时可直接传 `self`，Python REPL 内核不继承该环境变量，须显式传 `agy:<当前AGY会话UUID>`。
