@@ -70,8 +70,9 @@ def _compact_cell_hint(code: str) -> str | None:
                 comments += 1
     except (tokenize.TokenError, IndentationError):
         return None
-    blank_lines = sum(1 for line in code.splitlines() if not line.strip())
-    if comments >= 2 or blank_lines >= 2:
+    lines = code.splitlines()
+    blank_lines = sum(1 for line in lines if not line.strip())
+    if comments >= 1 or blank_lines >= 2 or (blank_lines >= 1 and len(lines) < 20):
         return "Style: omit # comments and blank lines in run cells."
     return None
 

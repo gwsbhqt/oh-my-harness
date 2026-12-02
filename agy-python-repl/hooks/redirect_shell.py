@@ -245,6 +245,15 @@ def handle(payload: dict) -> dict:
                     "probe it directly instead of falling back to # host-shell."
                 ),
             }
+        if _classify_command(command_line) == "python":
+            return {
+                "decision": "deny",
+                "reason": (
+                    f"Blocked by repl: do not use # host-shell to bypass {RUN_CODE_TOOL} for Python "
+                    f"(python3 -c, -m py_compile, or scripts). Run Python directly in {RUN_CODE_TOOL}, "
+                    "or set AGY_HOST_SHELL=1 only if host-shell execution is strictly required."
+                ),
+            }
         return {"decision": "allow"}
 
     category = _classify_command(command_line)

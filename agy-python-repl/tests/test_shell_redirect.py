@@ -121,9 +121,27 @@ class ShellRedirectHookTests(unittest.TestCase):
         self.assertEqual(res["decision"], "deny")
         self.assertIn("mcp_repl_py_run", res["reason"])
         self.assertIn("reconnects automatically", res["reason"])
-        # Explicit AGY_HOST_SHELL=1 or script file with # host-shell stays allowed.
-        self.assertEqual(REDIRECT.handle(_payload("AGY_HOST_SHELL=1 python3 - <<'PY'\nprint(1)\nPY")), {"decision": "allow"})
-        self.assertEqual(REDIRECT.handle(_payload("# host-shell\npython3 -u bench.py")), {"decision": "allow"})
+        # Casual # host-shell Python bypasses (-c, -m py_compile, scripts, uv run python) are also denied.
+        for cmd in (
+            "# host-shell\npython3 -c 'print(1)'",
+            "python3 -m py_compile app.py # host-shell",
+            "# host-shell\npython3 -u bench.py",
+            "uv run python script.py # host-shell",
+        ):
+            with self.subTest(cmd=cmd):
+                denied = REDIRECT.handle(_payload(cmd))
+                self.assertEqual(denied["decision"], "deny")
+                self.assertIn("AGY_HOST_SHELL=1", denied["reason"])
+        # Explicit AGY_HOST_SHELL=1 and non-python/test-runner # host-shell commands stay allowed.
+        for cmd in (
+            "AGY_HOST_SHELL=1 python3 - <<'PY'\nprint(1)\nPY",
+            "AGY_HOST_SHELL=1 python3 -u bench.py",
+            "AGY_HOST_SHELL=1 python3 -m py_compile app.py",
+            "python3 -m pytest -q # host-shell",
+            "git status # host-shell",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(REDIRECT.handle(_payload(cmd)), {"decision": "allow"})
 
     def test_env_opt_out_and_fail_open_inputs(self) -> None:
         with patch.dict(os.environ, {"AGY_PYTHON_REPL_ALLOW_RUN_COMMAND": "1"}):

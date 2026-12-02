@@ -324,8 +324,11 @@ class StyleHintTests(unittest.IsolatedAsyncioTestCase):
         from agy_python_repl.manager import KernelManager, _compact_cell_hint
 
         self.assertIsNone(_compact_cell_hint("x = '# not a comment\n# also string'"))
-        self.assertIsNotNone(_compact_cell_hint("# step 1\nx = 1\n# step 2\ny = 2"))
-        self.assertIsNotNone(_compact_cell_hint("x = 1\n\n\ny = 2"))
+        self.assertIsNone(_compact_cell_hint("x = 1\n"))
+        self.assertIsNone(_compact_cell_hint("\n".join(f"x{i} = {i}" for i in range(10)) + "\n\n" + "\n".join(f"y{i} = {i}" for i in range(10))))
+        self.assertIsNotNone(_compact_cell_hint("# single comment\nx = 1"))
+        self.assertIsNotNone(_compact_cell_hint("x = 1\n\ny = 2"))
+        self.assertIsNotNone(_compact_cell_hint("\n".join(f"x{i} = {i}" for i in range(20)) + "\n\n\ny = 2"))
 
         with tempfile.TemporaryDirectory() as tmp:
             mgr = KernelManager(data_dir=Path(tmp))

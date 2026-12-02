@@ -1,6 +1,6 @@
 ---
 name: agy-use
-description: 通过 Antigravity App 的官方 Sidecar 列出和管理桌面会话，向指定会话发送消息、核对收件和回复，以及执行健康检查与安全重启。
+description: 通过 Antigravity App 的官方 Sidecar 列出和管理本机或远端 SSH（-H/--host）桌面会话，向指定会话发送消息、核对收件和回复、按完成回调通知（--notify），以及执行健康检查与安全重启。
 ---
 
 # agy-use
