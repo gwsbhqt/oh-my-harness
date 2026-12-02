@@ -257,7 +257,7 @@ class AgyPythonReplTests(unittest.IsolatedAsyncioTestCase):
         start = self.run_hook("SessionStart", {"conversationId": "new-review"})
         msg = start["injectSteps"][0]["systemMessage"]["systemMessage"]
         for word in (f"mcp_{SERVER_NAME}_run", f"mcp_{SERVER_NAME}_kernel_state",
-                     f"ServerName={SERVER_NAME}", "call_mcp_tool", "repl.vars('name')"):
+                     f"ServerName={SERVER_NAME}", "call_mcp_tool", "repl.help()"):
             self.assertIn(word, msg)
         self.assertEqual(invocation("new-review", 0, 2, "Compare the three implementations."), {})
         self.assertEqual(invocation("new-review", 21, 51, "Compare the three implementations."), {})
@@ -291,8 +291,10 @@ class AgyPythonReplTests(unittest.IsolatedAsyncioTestCase):
         fresh = self.run_hook("SessionStart", request)
         msg = fresh["injectSteps"][0]["systemMessage"]["systemMessage"]
         self.assertIn(f"mcp_{SERVER_NAME}_run", msg)
+        self.assertIn(f"mcp_{SERVER_NAME}_kernel_state", msg)
         self.assertIn("call_mcp_tool", msg)
-        self.assertIn("repl.vars('name'), repl.preview(v), repl.helpers('name'), repl.size(v)", msg)
+        self.assertIn("repl.help()", msg)
+        self.assertLess(len(msg), 220)
         self.assertNotIn("snapshot", msg.lower())
 
         snap_dir = self.tmp_dir / "hook_data" / "snapshots"

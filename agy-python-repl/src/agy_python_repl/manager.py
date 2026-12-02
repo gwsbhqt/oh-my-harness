@@ -24,7 +24,8 @@ from python_repl_core.output_budget import bound_text
 from python_repl_core.skill_dependencies import PREPARE_TIMEOUT_SECONDS
 from python_repl_core.skill_discovery import SkillEntry, discover_python_skills
 from python_repl_core.snapshot_store import (
-    SnapshotPair, compact_snapshot, read_manifest, reset_snapshot, resolve_snapshot, try_publish_prepared_snapshot,
+    SnapshotPair, compact_snapshot, filter_actionable_skipped, read_manifest, reset_snapshot, resolve_snapshot,
+    try_publish_prepared_snapshot,
 )
 
 from .bootstrap import REUSE_HINT_MIME, SKILL_RETRY_MIME, SNAPSHOT_BUILTINS
@@ -335,6 +336,7 @@ class ManagedKernel:
     cells_since_style_hint: int = 3
 
     def auto_save_notice(self, skipped: list[dict[str, str]], manifest: Path) -> dict[str, Any]:
+        skipped = filter_actionable_skipped(skipped)
         digest = None
         if skipped:
             # Snapshot records follow binding order. The same names and reasons are one notice in any order.

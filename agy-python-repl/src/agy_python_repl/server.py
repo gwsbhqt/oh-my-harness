@@ -59,7 +59,8 @@ def _reply(receipt: dict[str, Any], text: str) -> CallToolResult:
     name="run",
     title="Run Python Code",
     description=(
-        "Execute a persistent Python cell (default for Python, multi-file search/read via prebound glob/grep/read/repl.*, "
+        "Execute a persistent Python cell (default for Python, multi-file search/read via prebound "
+        "glob/grep(.matches[{path,lineNumber,line}])/read(.lines[{number,text}],.text)/repl.*, "
         "data analysis, and non-daemon bash tests/builds). State persists across turns; pass `timeout_seconds` above 60s for long runs."
     ),
 )

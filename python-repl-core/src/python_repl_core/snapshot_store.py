@@ -17,7 +17,28 @@ from dataclasses import dataclass
 from pathlib import Path
 
 _GENERATION = re.compile(r"[0-9a-f]{32}")
+_EPHEMERAL_SKIP_REASON_RE = re.compile(
+    r"^TypeError: cannot pickle '(?:"
+    r"re\.Match"
+    r"|_csv\.(?:reader|writer)"
+    r"|generator"
+    r"|async_generator"
+    r"|coroutine"
+    r"|_io\.(?:TextIOWrapper|BufferedReader|BufferedWriter|BufferedRandom|FileIO)"
+    r"|io\.IOBase"
+    r")' object$"
+)
 _registered = None
+
+
+def is_ephemeral_skip_reason(reason: str) -> bool:
+    """Return True for benign ephemeral handles/iterators whose skip needs no per-cell warning."""
+    return isinstance(reason, str) and bool(_EPHEMERAL_SKIP_REASON_RE.match(reason))
+
+
+def filter_actionable_skipped(skipped: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Drop benign ephemeral skip records while retaining unexpected unpicklable user state."""
+    return [item for item in skipped if not is_ephemeral_skip_reason(item.get("reason", ""))]
 
 
 class SnapshotStoreError(OSError):

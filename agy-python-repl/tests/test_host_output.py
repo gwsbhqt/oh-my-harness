@@ -187,7 +187,7 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_large_exception_retains_error_and_captured_diagnostics(self) -> None:
         async with self.server() as (_, client):
-            payload, text = await self.cell(client, "rows = (n for n in range(3))\nprint('先'*9000)\nraise ValueError('错'*9000)")
+            payload, text = await self.cell(client, "import sqlite3\nconn = sqlite3.connect(':memory:')\nprint('先'*9000)\nraise ValueError('错'*9000)")
             self.assertEqual(payload["status"], "error")
             self.assertEqual(payload["error"]["ename"], "ValueError")
             self.assertEqual(next(iter(payload)), "overflow_files")
@@ -404,7 +404,7 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_skipped_state_displays_first_reason_and_manifest_then_summarizes(self) -> None:
         async with self.server() as (_, client):
-            cell, text = await self.cell(client, "samples = (n for n in range(3))")
+            cell, text = await self.cell(client, "import sqlite3\nsamples = sqlite3.connect(':memory:')")
             self.assertEqual(cell["snapshot_skipped_count"], 1)
             self.assertIn("Variables skipped in snapshot: 1 (samples)", text)
             path = Path(cell["snapshot_manifest"])
@@ -412,7 +412,7 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
             issue, = json.loads(path.read_text(encoding="utf-8"))["skipped"]
             self.assertEqual(issue, cell["snapshot_skipped_example"])
             self.assertIn(issue["reason"], text)
-            cell, text = await self.cell(client, "a, b, c = ((n for n in range(2)) for _ in range(3))")
+            cell, text = await self.cell(client, "a, b, c = (sqlite3.connect(':memory:') for _ in range(3))")
             self.assertEqual(cell["snapshot_skipped_count"], 4)
             self.assertIn(cell["snapshot_manifest"], text)
             self.assertNotIn(issue["reason"], text)
@@ -421,9 +421,37 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("snapshot_skipped_example", reduced)
             self.assertIn(str(path), text)
             self.assertEqual(json.loads(path.read_text())["skipped"], [issue])
-            updated, text = await self.cell(client, 'import csv\norders = csv.DictReader(["price", "12"])')
+            updated, text = await self.cell(
+                client,
+                "class UnpicklableOrder:\n    def __getstate__(self):\n        raise TypeError('order state error')\n"
+                "orders = UnpicklableOrder()",
+            )
             self.assertEqual(updated["snapshot_skipped_example"]["name"], "orders")
-            self.assertIn("_csv.reader", text)
+            self.assertIn("order state error", text)
+
+    async def test_ephemeral_unpicklable_objects_do_not_emit_auto_save_noise(self) -> None:
+        async with self.server() as (_, client):
+            cell, text = await self.cell(
+                client,
+                "import csv, re\n"
+                "m = re.search('a', 'abc')\n"
+                "reader = csv.DictReader(['price', '12'])\n"
+                "gen = (n for n in range(3))\n"
+                "ok_val = 7\nok_val",
+            )
+            self.assertEqual(cell["result"], "7")
+            self.assertNotIn("snapshot_skipped_count", cell)
+            self.assertNotIn("Variables skipped in snapshot", text)
+            self.assertEqual(text, "7")
+
+            state, _ = await self.tool(client, "kernel_state", action="snapshot")
+            self.assertEqual({item["name"] for item in state["skipped"]}, {"m", "reader", "gen"})
+
+            mixed, mixed_text = await self.cell(client, "import sqlite3\nconn = sqlite3.connect(':memory:')\n8")
+            self.assertEqual(mixed["snapshot_skipped_count"], 1)
+            self.assertEqual(mixed["snapshot_skipped_names"], ["conn"])
+            self.assertIn("Variables skipped in snapshot: 1 (conn)", mixed_text)
+            self.assertNotIn("reader", mixed_text)
 
     async def test_failed_restore_is_visible_even_when_the_cell_succeeds(self) -> None:
         async with self.server() as (root, client):

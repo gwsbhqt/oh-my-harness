@@ -28,7 +28,7 @@ class RestoreIntegrityTests(unittest.IsolatedAsyncioTestCase):
     async def test_automatic_save_reports_skipped_variables_before_restart(self) -> None:
         manager = self.manager()
         response = await manager.run_code(
-            "for index in range(8):\n    globals()[f'stream_{index}'] = (v for v in range(3))\n"
+            "import sqlite3\nfor index in range(8):\n    globals()[f'stream_{index}'] = sqlite3.connect(':memory:')\n"
             "count = 42\nprint('日' * 6000)\ncount",
             cwd=self.root,
         )
@@ -47,20 +47,21 @@ class RestoreIntegrityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resumed["result"], "[42, False]")
         self.assertNotIn("snapshot_skipped_count", resumed)
 
-    async def test_csv_reader_is_reported_only_when_the_saved_skips_change(self) -> None:
+    async def test_actionable_unpicklable_is_reported_only_when_the_saved_skips_change(self) -> None:
         (self.root / "readings.csv").write_text("站点,数量\n甲,11\n乙,31\n", encoding="utf-8")
         manager = self.manager()
         load = (
-            "from pathlib import Path\nfrom csv import DictReader\n"
+            "from pathlib import Path\nfrom csv import DictReader\nimport sqlite3\n"
             "with Path('readings.csv').open(encoding='utf-8', newline='') as source:\n"
-            "    reader = DictReader(source)\n    rows = list(reader)\n"
-            "del source\nsum(int(row['数量']) for row in rows)"
+            "    rows = list(DictReader(source))\n"
+            "del source\nreader = sqlite3.connect(':memory:')\n"
+            "sum(int(row['数量']) for row in rows)"
         )
         first = await manager.run_code(load, cwd=self.root)
         self.assertEqual((first["result"], first["snapshot_skipped_names"]), ("42", ["reader"]))
         original = json.loads(self.manifest.read_text(encoding="utf-8"))["skipped"]
         self.assertEqual([item["name"] for item in original], ["reader"])
-        self.assertIn("_csv.reader", original[0]["reason"])
+        self.assertIn("sqlite3.Connection", original[0]["reason"])
 
         other = await manager.run_code(load, kernel="independent", cwd=self.root)
         self.assertEqual(other["snapshot_skipped_names"], ["reader"])
@@ -71,15 +72,18 @@ class RestoreIntegrityTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await manager.kernel_state("snapshot"))["skipped"], original)
         self.assertEqual(json.loads(self.manifest.read_text(encoding="utf-8"))["skipped"], original)
 
-        growing = await manager.run_code("stream = (n for n in range(2))")
+        growing = await manager.run_code(
+            "class CustomState:\n    def __getstate__(self):\n        raise TypeError('custom state error')\n"
+            "stream = CustomState()"
+        )
         self.assertEqual(set(growing["snapshot_skipped_names"]), {"reader", "stream"})
         reordered = await manager.run_code("globals()['reader'] = globals().pop('reader')")
         self.assertNotIn("snapshot_skipped_count", reordered)
-        changed_reason = await manager.run_code("reader = (n for n in range(3))")
+        changed_reason = await manager.run_code("reader = CustomState()")
         self.assertEqual(changed_reason["snapshot_skipped_count"], 2)
         explicit = await manager.kernel_state("snapshot")
         reasons = {item["name"]: item["reason"] for item in explicit["skipped"]}
-        self.assertIn("generator", reasons["reader"])
+        self.assertIn("custom state error", reasons["reader"])
         self.assertNotIn("snapshot_skipped_count", await manager.run_code("len(rows)"))
 
         reduced = await manager.run_code("del stream")
@@ -100,7 +104,7 @@ class RestoreIntegrityTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_repeated_snapshot_failures_are_reported_after_an_unchanged_skip(self) -> None:
         manager = self.manager()
-        first = await manager.run_code("numbers = (n for n in range(2))", cwd=self.root)
+        first = await manager.run_code("import sqlite3\nnumbers = sqlite3.connect(':memory:')", cwd=self.root)
         self.assertEqual(first["snapshot_skipped_names"], ["numbers"])
         original = self.snapshot.read_bytes(), self.manifest.read_bytes()
         staging_marker = self.snapshot.resolve(strict=True).parent.parent / ".publishing"
@@ -113,7 +117,7 @@ class RestoreIntegrityTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((self.snapshot.read_bytes(), self.manifest.read_bytes()), original)
         finally:
             staging_marker.unlink()
-        after = await manager.run_code("next(numbers)")
+        after = await manager.run_code("numbers.execute('select 0').fetchone()[0]")
         self.assertEqual(after["result"], "0")
         self.assertNotIn("snapshot_error", after)
         self.assertNotIn("snapshot_skipped_count", after)
