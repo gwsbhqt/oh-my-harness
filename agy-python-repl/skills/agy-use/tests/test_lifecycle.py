@@ -184,6 +184,15 @@ class LifecycleTest(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
             data = json.loads(res.stdout)
             self.assertTrue(data["ok"])
+            cap = subprocess.run(
+                [sys.executable, str(launcher), "--local", "--capabilities", "--json"],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(cap.returncode, 0, cap.stderr + cap.stdout)
+            cap_data = json.loads(cap.stdout)
+            self.assertTrue(cap_data["ok"])
+            self.assertEqual(cap_data["tool"], "agy-use")
 
 
 if __name__ == "__main__":

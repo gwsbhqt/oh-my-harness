@@ -55,6 +55,17 @@ def _dispatch_remote_if_needed(argv: list[str]) -> tuple[list[str], int | None]:
 
 
 def main() -> int:
+    cap_args = sys.argv[1:]
+    if cap_args[:1] == ["--local"]:
+        cap_args = cap_args[1:]
+    if cap_args == ["--capabilities", "--json"]:
+        print(json.dumps({
+            "ok": True,
+            "tool": "agy-use",
+            "protocol": 1,
+            "features": ["local-routing", "doctor", "restart"],
+        }))
+        return 0
     try:
         args, code = _dispatch_remote_if_needed(sys.argv[1:])
     except Exception as exc:
