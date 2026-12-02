@@ -6,6 +6,7 @@ from pathlib import Path
 import time
 from typing import Any
 
+from ._lifecycle import doctor, restart, restart_status
 from ._client import (
     call_bridge,
     diagnose_turn,
@@ -36,6 +37,9 @@ __all__ = [
     "archive",
     "update",
     "delete",
+    "doctor",
+    "restart",
+    "restart_status",
 ]
 
 

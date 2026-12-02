@@ -276,7 +276,8 @@ class SkillInterfaceTests(unittest.TestCase):
         )
         actions = set(agy_use.__all__)
         self.assertTrue({"sessions", "get", "send", "wait", "read"} <= actions)
-        self.assertEqual(set(re.findall(r"^    ([\w-]+)\s", help_text, re.MULTILINE)), actions)
+        cli_actions = {n.replace("-", "_") for n in re.findall(r"^    ([\w-]+)\s", help_text, re.MULTILINE)}
+        self.assertEqual(cli_actions, actions)
         self.assertFalse(any(name.startswith("cli_") for name in dir(agy_use)))
 
 

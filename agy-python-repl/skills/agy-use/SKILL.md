@@ -1,6 +1,6 @@
 ---
 name: agy-use
-description: 通过 Antigravity App 的官方 Sidecar 列出和管理桌面会话，向指定会话发送消息，并核对同一会话的收件和回复。
+description: 通过 Antigravity App 的官方 Sidecar 列出和管理桌面会话，向指定会话发送消息、核对收件和回复，以及执行健康检查与安全重启。
 ---
 
 # agy-use
@@ -50,6 +50,17 @@ agy-use read 11112222 --from-step 0 --limit 20
 agy-use last 11112222 --chars 4000
 agy-use rename 11112222 "新的会话标题"
 agy-use archive 11112222
+```
+
+## 健康检查与安全重启
+
+`doctor` 检查 `~/.gemini` 目录、`config.json`、`mcp_config.json`、插件与钩子、技能链接以及在线 `app-bridge` Sidecar（启用离线模式可仅做离线检查）。`restart` 默认先跑离线 `doctor`，通过后优雅退出 Antigravity、等主进程落净、可选执行前置命令、重新拉起 App 并等待 Sidecar 就绪；在 Antigravity 内部触发自重启时启用后台脱离模式，事后用重启状态查询核对结果。
+
+```sh
+agy-use doctor
+agy-use doctor --offline
+agy-use restart --detach
+agy-use restart-status
 ```
 
 ## 与 DSH 跨宿主派单与做完通知协作

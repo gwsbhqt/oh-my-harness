@@ -10,17 +10,21 @@ from typing import Any
 from . import (
     archive,
     delete,
+    doctor,
     get,
     health,
     last,
     new,
     read,
     rename,
+    restart,
+    restart_status,
     send,
     sessions,
     update,
     wait,
 )
+
 
 
 async def _invoke(function: Any, args: dict[str, Any]) -> dict[str, Any]:
@@ -153,6 +157,28 @@ def _build_parser() -> argparse.ArgumentParser:
     p.set_defaults(function=delete)
     p.add_argument("conversation_id", help="桌面会话完整编号或唯一前缀")
     _add_app_common(p)
+
+    p = commands.add_parser("doctor", help=doctor.__doc__, description=doctor.__doc__, allow_abbrev=False)
+    p.set_defaults(function=doctor)
+    p.add_argument("--offline", action="store_true", help="仅做离线配置、插件、钩子与技能链接检查，不连接运行中的 Sidecar")
+    p.add_argument("--home", help="覆盖主目录（测试用）")
+    _add_app_common(p)
+
+    p = commands.add_parser("restart", help=restart.__doc__, description=restart.__doc__, allow_abbrev=False)
+    p.set_defaults(function=restart)
+    p.add_argument("--app", dest="app_path", help="指定 Antigravity.app 路径")
+    p.add_argument("--before", help="App 完全退出后、重新拉起前执行的 shell 命令")
+    p.add_argument("--detach", action="store_true", help="脱离当前进程组在后台执行重启并立即返回 request_id")
+    p.add_argument("--quit-timeout", type=float, default=argparse.SUPPRESS, metavar="SECONDS", help="等待 App 退出的超时秒数")
+    p.add_argument("--skip-doctor", action="store_true", help="跳过重启前的离线 doctor 检查")
+    p.add_argument("--home", help="覆盖主目录（测试用）")
+    p.add_argument("--state-dir", help="覆盖重启状态记录目录")
+    _add_app_common(p)
+
+    p = commands.add_parser("restart-status", help=restart_status.__doc__, description=restart_status.__doc__, allow_abbrev=False)
+    p.set_defaults(function=restart_status)
+    p.add_argument("--request-id", help="核对指定 request_id 的重启状态")
+    p.add_argument("--state-dir", help="覆盖重启状态记录目录")
 
     return parser
 
