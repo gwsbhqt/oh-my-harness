@@ -804,101 +804,126 @@ def _cra_mcp_prompt(elements):
                if _role(element.get("role", "")) == _role("AXButton") and element.get("label", "") == "Don\u2019t Allow") == 1
 
 
-async def _approve_chrome_prompt():
-    """Chrome 远程调试授权框是独立前台窗口：要求取态完整、按钮唯一、点击时仍在同一前台窗口。"""
-    data = await cli("snap", _CHROME_BUNDLE, "--max", 800, "--no-webmode")
+# 授权弹窗档案：识别器、允许按钮规则与弹窗形态（window=独立前台窗口，sheet=窗口内 sheet）声明在这里，
+# 发现、复核、点击与验证由下面的统一机制执行。新增一类授权弹窗只需登记一份档案；
+# 弹窗文案调整（如本地化）只改对应匹配器，主流程不变。匹配宁可拒绝也不猜测：按钮不唯一、
+# 取态不完整或语义不符都不点击。
+_APPROVAL_PROFILES = (
+    {
+        "names": {"chrome", "google chrome", _CHROME_BUNDLE},
+        "bundle": _CHROME_BUNDLE,
+        "app": "Google Chrome",
+        "mode": "window",
+        "prompt": _debugging_prompt,
+        "allow": _allow_buttons,
+    },
+    {
+        "names": {"cra", _CRA_BUNDLE},
+        "bundle": _CRA_BUNDLE,
+        "app": "Cra",
+        "mode": "sheet",
+        "prompt": _cra_mcp_prompt,
+        "allow": _cra_allow_buttons,
+        "title": _cra_mcp_title,
+    },
+)
+
+
+async def _approve_window_prompt(profile):
+    """独立前台授权窗口（如 Chrome 远程调试框）：要求取态完整、按钮唯一、点击时仍在同一前台窗口。"""
+    bundle = profile["bundle"]
+    data = await cli("snap", bundle, "--max", 800, "--no-webmode")
     elements = data.get("elements", [])
-    if not _debugging_prompt(elements):
+    if not profile["prompt"](elements):
         return None
     if data.get("truncated") or data.get("timedOut") or not data.get("snapshot"):
-        raise ComputerUseError("远程调试授权窗口取态不完整", 4, "approve_debugging", outcome="not_sent")
+        raise ComputerUseError("授权窗口取态不完整", 4, "approve_debugging", outcome="not_sent")
     ref = _normalize_window(data.get("window"))
-    if ref.get("bundleId") != _CHROME_BUNDLE:
-        raise ComputerUseError("远程调试授权窗口不属于 Google Chrome", 4, "approve_debugging", outcome="not_sent")
-    choices = _allow_buttons(elements)
+    if ref.get("bundleId") != bundle:
+        raise ComputerUseError(f"授权窗口不属于 {profile['app']}", 4, "approve_debugging", outcome="not_sent")
+    choices = profile["allow"](elements)
     if len(choices) != 1:
-        raise ComputerUseError("远程调试授权按钮不唯一", 4, "approve_debugging", outcome="not_sent")
+        raise ComputerUseError("授权按钮不唯一", 4, "approve_debugging", outcome="not_sent")
     token = _window_ref.set(ref)
     try:
-        checked = await cli("snap", _CHROME_BUNDLE, "--max", 800, "--no-webmode")
-        buttons = _allow_buttons(checked.get("elements", []))
-        if checked.get("truncated") or checked.get("timedOut") or not checked.get("snapshot") or not _debugging_prompt(checked.get("elements", [])) or len(buttons) != 1:
+        checked = await cli("snap", bundle, "--max", 800, "--no-webmode")
+        buttons = profile["allow"](checked.get("elements", []))
+        if checked.get("truncated") or checked.get("timedOut") or not checked.get("snapshot") or not profile["prompt"](checked.get("elements", [])) or len(buttons) != 1:
             raise ComputerUseError("授权框已变化，未点击", 4, "approve_debugging", outcome="not_sent")
-        await cli("click", _CHROME_BUNDLE, buttons[0]["idx"], "--snapshot", checked["snapshot"], "--require-focus", "--no-settle")
+        await cli("click", bundle, buttons[0]["idx"], "--snapshot", checked["snapshot"], "--require-focus", "--no-settle")
     finally:
         _window_ref.reset(token)
     verify_deadline = asyncio.get_running_loop().time() + 3
     while True:
-        current = await windows(_CHROME_BUNDLE)
+        current = await windows(bundle)
         if not any(all(w.get(k) == ref[k] for k in ("id", "pid", "startedAt", "bundleId")) for w in current["windows"]):
-            return {"approved": True, "clicked": buttons[0]["label"], "count": 1, "app": "Google Chrome", "connectionVerified": False}
+            return {"approved": True, "clicked": buttons[0]["label"], "count": 1, "app": profile["app"], "connectionVerified": False}
         if asyncio.get_running_loop().time() >= verify_deadline:
             raise ComputerUseError("已点击允许但原窗口仍在；结果未知", 4, "approve_debugging", outcome="unknown")
         await asyncio.sleep(.1)
 
 
-async def _cra_prompt_window():
-    """逐窗口浅层发现 Cra 授权 sheet。sheet 的标题和按钮都在 5 层以内，网页再深也不影响；
+async def _sheet_prompt_window(profile):
+    """逐窗口浅层发现授权 sheet。sheet 的标题和按钮都在 5 层以内，网页再深也不影响；
     快照允许截断，只用于发现，编号点击前另取完整快照。"""
     for index in range(1, 9):
         try:
-            data = await cli("snap", _CRA_BUNDLE, "--window", str(index), "--max", 400, "--depth", "8", "--no-webmode")
+            data = await cli("snap", profile["bundle"], "--window", str(index), "--max", 400, "--depth", "8", "--no-webmode")
         except ComputerUseError as exc:
             if "窗口下标越界" in str(exc):
                 return None
             raise
-        if _cra_mcp_prompt(data.get("elements", [])):
+        if profile["prompt"](data.get("elements", [])):
             return index, data
     return None
 
 
-async def _approve_cra_prompt():
-    """Cra 的 MCP 授权 sheet 挂在浏览器窗口内，AX 直接按下即可，不激活浏览器、不抢前台焦点。"""
-    found = await _cra_prompt_window()
+async def _approve_sheet_prompt(profile):
+    """窗口内授权 sheet（如 Cra 的 MCP 授权）：AX 直接按下即可，不激活浏览器、不抢前台焦点。"""
+    found = await _sheet_prompt_window(profile)
     if found is None:
         return None
     index, data = found
     ref = _normalize_window(data.get("window"))
-    if ref.get("bundleId") != _CRA_BUNDLE:
-        raise ComputerUseError("MCP 授权窗口不属于 Cra", 4, "approve_debugging", outcome="not_sent")
+    if ref.get("bundleId") != profile["bundle"]:
+        raise ComputerUseError(f"授权窗口不属于 {profile['app']}", 4, "approve_debugging", outcome="not_sent")
     token = _window_ref.set(ref)
     try:
-        checked = await cli("snap", _CRA_BUNDLE, "--window", str(index), "--max", 9000, "--depth", "90", "--no-webmode")
+        checked = await cli("snap", profile["bundle"], "--window", str(index), "--max", 9000, "--depth", "90", "--no-webmode")
         if checked.get("truncated") or checked.get("timedOut") or not checked.get("snapshot"):
-            raise ComputerUseError("MCP 授权窗口取态不完整", 4, "approve_debugging", outcome="not_sent")
-        if not _cra_mcp_prompt(checked.get("elements", [])):
+            raise ComputerUseError("授权窗口取态不完整", 4, "approve_debugging", outcome="not_sent")
+        if not profile["prompt"](checked.get("elements", [])):
             raise ComputerUseError("授权框已变化，未点击", 4, "approve_debugging", outcome="not_sent")
-        buttons = _cra_allow_buttons(checked["elements"])
-        await cli("click", _CRA_BUNDLE, buttons[0]["idx"], "--snapshot", checked["snapshot"], "--no-settle")
+        buttons = profile["allow"](checked["elements"])
+        await cli("click", profile["bundle"], buttons[0]["idx"], "--snapshot", checked["snapshot"], "--no-settle")
     finally:
         _window_ref.reset(token)
     verify_deadline = asyncio.get_running_loop().time() + 3
     while True:
-        current = await cli("snap", _CRA_BUNDLE, "--window", str(index), "--max", 400, "--depth", "8", "--no-webmode")
-        if not any(_cra_mcp_title(element.get("label", "")) for element in current.get("elements", [])):
-            return {"approved": True, "clicked": "Allow", "count": 1, "app": "Cra", "connectionVerified": False}
+        current = await cli("snap", profile["bundle"], "--window", str(index), "--max", 400, "--depth", "8", "--no-webmode")
+        if not any(profile["title"](element.get("label", "")) for element in current.get("elements", [])):
+            return {"approved": True, "clicked": "Allow", "count": 1, "app": profile["app"], "connectionVerified": False}
         if asyncio.get_running_loop().time() >= verify_deadline:
             raise ComputerUseError("已点击允许但授权提示仍在；结果未知", 4, "approve_debugging", outcome="unknown")
         await asyncio.sleep(.1)
 
 
 async def approve_debugging(app_name, *, watch=30, on_ready=None):
-    """确认浏览器发给本地 agent 的授权弹窗（Chrome 远程调试框、Cra 的 MCP 授权 sheet）后点击允许。
+    """确认浏览器发给本地 agent 的授权弹窗后点击允许；支持的弹窗类型登记在 _APPROVAL_PROFILES。
 
     无弹窗时按 watch 轮询等待。弹窗消失只表示原生确认完成，连接结果由 browser-use 独立核对。
     """
     key = _text(app_name).casefold()
-    if key in {"chrome", "google chrome", _CHROME_BUNDLE}:
-        attempt = _approve_chrome_prompt
-    elif key in {"cra", _CRA_BUNDLE}:
-        attempt = _approve_cra_prompt
-    else:
-        raise ComputerUseError("自动确认只支持 Chrome 远程调试与 Cra 的 MCP 授权", 2, "approve_debugging", outcome="not_sent")
+    profile = next((item for item in _APPROVAL_PROFILES if key in item["names"]), None)
+    if profile is None:
+        supported = "、".join(item["app"] for item in _APPROVAL_PROFILES)
+        raise ComputerUseError(f"自动确认只支持：{supported}", 2, "approve_debugging", outcome="not_sent")
+    attempt = _approve_window_prompt if profile["mode"] == "window" else _approve_sheet_prompt
     deadline = asyncio.get_running_loop().time() + _number(watch, "watch")
     if on_ready is not None:
         on_ready()
     while True:
-        result = await attempt()
+        result = await attempt(profile)
         if result is not None:
             return result
         if asyncio.get_running_loop().time() >= deadline:
