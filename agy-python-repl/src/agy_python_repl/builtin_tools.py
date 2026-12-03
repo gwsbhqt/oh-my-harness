@@ -1231,23 +1231,116 @@ def _path_matches(path: Path, pattern: str) -> bool:
     return match(0, 0)
 
 
+_IGNORE_FILE_ORDER = (".gitignore", ".ignore", ".rgignore")
+
+
+def _parse_ignore_file(path: Path, base: Path) -> list[tuple[Path, str, bool, bool, bool]]:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    rules: list[tuple[Path, str, bool, bool, bool]] = []
+    for raw_line in text.splitlines():
+        line = raw_line.rstrip("\r\n")
+        while line.endswith(" ") and not line.endswith("\\ "):
+            line = line[:-1]
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith(r"\#") or line.startswith(r"\!"):
+            line = line[1:]
+            negated = False
+        elif line.startswith("!"):
+            negated = True
+            line = line[1:]
+        else:
+            negated = False
+        if not line:
+            continue
+        dir_only = line.endswith("/")
+        if dir_only:
+            line = line.rstrip("/")
+        if not line:
+            continue
+        anchored = line.startswith("/")
+        if anchored:
+            line = line.lstrip("/")
+        if "/" in line:
+            anchored = True
+        rules.append((base, line, negated, dir_only, anchored))
+    return rules
+
+
+def _load_ignore_rules(directory: Path) -> list[tuple[Path, str, bool, bool, bool]]:
+    rules: list[tuple[Path, str, bool, bool, bool]] = []
+    for marker in _IGNORE_FILE_ORDER:
+        candidate = directory / marker
+        if candidate.is_file():
+            rules.extend(_parse_ignore_file(candidate, directory))
+    return rules
+
+
+def _ancestor_ignore_rules(root: Path) -> list[tuple[Path, str, bool, bool, bool]]:
+    ancestors: list[Path] = []
+    for parent in root.parents:
+        ancestors.append(parent)
+        if (parent / ".git").exists():
+            break
+    rules: list[tuple[Path, str, bool, bool, bool]] = []
+    for directory in reversed(ancestors):
+        rules.extend(_load_ignore_rules(directory))
+    return rules
+
+
+def _is_ignored_by_rules(path: Path, *, is_dir: bool,
+                         rules: list[tuple[Path, str, bool, bool, bool]]) -> bool:
+    ignored = False
+    for base, pattern, negated, dir_only, anchored in rules:
+        if dir_only and not is_dir:
+            continue
+        try:
+            rel = path.relative_to(base)
+        except ValueError:
+            continue
+        matched = _path_matches(rel, pattern) if anchored else fnmatch.fnmatchcase(rel.name, pattern)
+        if matched:
+            ignored = not negated
+    return ignored
+
+
 def _walk_files(root: Path, skipped: set[str], errors: list[dict], *, normal_fallback: bool = False,
-                skip_egg_info: bool = True):
+                skip_egg_info: bool = True, respect_ignore: bool = False):
     def record(exc: OSError) -> None:
         errors.append({"path": exc.filename or str(root), "error": str(exc)})
+
+    root_resolved = root.resolve() if respect_ignore else None
+    ancestor_rules = _ancestor_ignore_rules(root_resolved) if root_resolved is not None else []
+    rules_by_dir: dict[Path, list[tuple[Path, str, bool, bool, bool]]] = {}
 
     for directory, subdirs, names in os.walk(root, onerror=record):
         if normal_fallback and (_GREP_IGNORE_MARKERS.intersection(names) or ".git" in subdirs):
             raise ToolCallError("grep", _GREP_NEEDS_RG)
+        active_rules: list[tuple[Path, str, bool, bool, bool]] = []
+        resolved_dir: Path | None = None
+        if respect_ignore:
+            resolved_dir = Path(directory).resolve()
+            parent_rules = ancestor_rules if resolved_dir == root_resolved else rules_by_dir.get(resolved_dir.parent, ancestor_rules)
+            local_rules = _load_ignore_rules(resolved_dir)
+            active_rules = [*parent_rules, *local_rules] if local_rules else parent_rules
+            rules_by_dir[resolved_dir] = active_rules
         subdirs[:] = sorted(
             d for d in subdirs
             if d not in skipped
             and not (skip_egg_info and d.endswith(".egg-info"))
             and not (normal_fallback and d.startswith("."))
+            and not (active_rules and resolved_dir is not None
+                     and _is_ignored_by_rules(resolved_dir / d, is_dir=True, rules=active_rules))
         )
         for name in sorted(names):
-            if not (normal_fallback and name.startswith(".")):
-                yield Path(directory) / name
+            if normal_fallback and name.startswith("."):
+                continue
+            if active_rules and resolved_dir is not None and _is_ignored_by_rules(resolved_dir / name, is_dir=False, rules=active_rules):
+                continue
+            yield Path(directory) / name
 
 
 async def _glob_impl(payload: dict[str, Any]) -> _GlobResult:
@@ -1267,10 +1360,12 @@ async def _glob_impl(payload: dict[str, Any]) -> _GlobResult:
     skip_egg = _skip_egg_info(root, pattern)
     explicit_ignored = bool(_IGNORED_DIRS.intersection((*root.parts, *Path(pattern).parts))) or not skip_egg
 
+    use_ignore = scope == "normal" and not explicit_ignored
+
     def _scan_walk() -> _GlobResult:
         matches = []
         errors = []
-        for path in _walk_files(root, skipped, errors, skip_egg_info=skip_egg):
+        for path in _walk_files(root, skipped, errors, skip_egg_info=skip_egg, respect_ignore=use_ignore):
             if not _path_matches(path.relative_to(root), pattern):
                 continue
             try:
@@ -1285,7 +1380,7 @@ async def _glob_impl(payload: dict[str, Any]) -> _GlobResult:
                            paths=[p for _, p in matches[:limit]], total=len(matches),
                            truncated=len(matches) > limit, unreadable=_wrap_nested(errors))
 
-    rg = shutil.which("rg") if (scope == "normal" and not explicit_ignored) else None
+    rg = shutil.which("rg") if use_ignore else None
     if rg and await asyncio.to_thread(_has_ignore_markers, root):
         cmd = [rg, "--no-config", "--no-require-git", "--files", "--hidden", "--null"]
         for directory in sorted(skipped):

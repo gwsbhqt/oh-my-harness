@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import builtins
+import io
 import pickle
 import sys
 from contextvars import ContextVar
 from importlib import import_module
 from itertools import chain
-from pathlib import Path
+from pathlib import Path, PosixPath, PurePosixPath, PureWindowsPath, WindowsPath
 from types import FunctionType, ModuleType
 from typing import Any
 
@@ -19,6 +20,29 @@ from .snapshot_resources import dimension_type, save_with_dimensions, snapshot_r
 _installed = False
 
 _LEGACY_PREFIX = "dsh_user_"
+_IMMUTABLE_ATOM_TYPES = (str, bytes, int, float, bool, complex, type(None))
+_IMMUTABLE_PATH_TYPES = (PosixPath, WindowsPath, PurePosixPath, PureWindowsPath)
+_SNAPSHOT_BLOB_CACHE: dict[int, tuple[int, Any, bytes]] = {}
+
+
+def _is_snapshot_cacheable(value: Any) -> bool:
+    cls = type(value)
+    if any(cls is t for t in _IMMUTABLE_ATOM_TYPES) or any(cls is t for t in _IMMUTABLE_PATH_TYPES):
+        return True
+    if cls is tuple and len(value) <= 256:
+        return all(any(type(item) is t for t in _IMMUTABLE_ATOM_TYPES) for item in value)
+    return False
+
+
+class _TeeWriter:
+    def __init__(self, primary: Any, mirror: io.BytesIO) -> None:
+        self._primary = primary
+        self._mirror = mirror
+
+    def write(self, data: bytes | bytearray | memoryview) -> int:
+        written = self._primary.write(data)
+        self._mirror.write(data)
+        return written
 
 
 class _SnapshotName(str):
@@ -540,8 +564,38 @@ def install_snapshot_names(dill_impl: Any, *, legacy_underscore_aliases: bool, c
         view = _SnapshotNames(ns.copy() if managed and prune_oversized else ns, roots, names, refs, for_pickle)
 
         def write_pair(data, manifest):
-            result = original_snapshot(view, str(data), str(manifest), max_bytes, max_variable_bytes,
-                                       prune_oversized, None if managed else committed)
+            import dill
+
+            real_dump = dill.dump
+            protocol = dill.settings["protocol"]
+            seen_cache_keys: set[int] = set()
+
+            def cached_dump(obj, file, *args, **kwargs):
+                if args or kwargs or not _is_snapshot_cacheable(obj):
+                    return real_dump(obj, file, *args, **kwargs)
+                key = id(obj)
+                seen_cache_keys.add(key)
+                cached = _SNAPSHOT_BLOB_CACHE.get(key)
+                if cached is not None and cached[0] == protocol and cached[1] is obj:
+                    file.write(cached[2])
+                    return None
+                mirror = io.BytesIO()
+                dumped = real_dump(obj, _TeeWriter(file, mirror))
+                blob = mirror.getvalue()
+                if len(blob) >= 1024:
+                    _SNAPSHOT_BLOB_CACHE[key] = (protocol, obj, blob)
+                else:
+                    _SNAPSHOT_BLOB_CACHE.pop(key, None)
+                return dumped
+
+            dill.dump = cached_dump
+            try:
+                result = original_snapshot(view, str(data), str(manifest), max_bytes, max_variable_bytes,
+                                           prune_oversized, None if managed else committed)
+            finally:
+                dill.dump = real_dump
+                for stale_key in [k for k in _SNAPSHOT_BLOB_CACHE if k not in seen_cache_keys]:
+                    _SNAPSHOT_BLOB_CACHE.pop(stale_key, None)
             if "saved" in result:
                 for field in ("saved", "pruned"):
                     result[field] = list(map(str, result[field]))

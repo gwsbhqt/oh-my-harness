@@ -306,8 +306,26 @@ function nameList(names: readonly string[], limit: number): string {
   return names.length > limit ? `${shown} (+${names.length - limit} more)` : shown
 }
 
+const EPHEMERAL_SKIP_REASON_RE = /^TypeError: cannot pickle '(?:re\.Match|_csv\.(?:reader|writer)|generator|async_generator|coroutine|_io\.(?:TextIOWrapper|BufferedReader|BufferedWriter|BufferedRandom|FileIO)|io\.IOBase)' object$/
+
+export function isEphemeralSkipReason(reason: unknown): boolean {
+  return typeof reason === 'string' && EPHEMERAL_SKIP_REASON_RE.test(reason)
+}
+
+export function filterActionableSkipped<T extends { name: string; reason?: unknown }>(entries: readonly T[]): T[] {
+  return entries.filter(item => !item.name.startsWith('_') && !isEphemeralSkipReason(item.reason))
+}
+
 type SkippedExample = PanelSnapshot['skipped'][number]
-type SavedSnapshot = { status: 'saved'; skipped: string; skippedNames: string[]; example?: SkippedExample; manifestPath?: string }
+type SkippedEntry = { name: string; reason?: unknown }
+type SavedSnapshot = {
+  status: 'saved'
+  skipped: string
+  skippedNames: string[]
+  skippedEntries?: readonly SkippedEntry[]
+  example?: SkippedExample
+  manifestPath?: string
+}
 
 /** The kernel acknowledges a snapshot only after writing the payload and manifest. */
 export type SnapshotResult =
@@ -325,9 +343,10 @@ export function snapshotResult(outcome: CellOutcome): SnapshotResult {
     || !skipped.every((item: unknown) => typeof (item as { name?: unknown } | null)?.name === 'string')) {
     return { status: 'failed', reason: 'the kernel did not confirm which names were saved' }
   }
-  const skippedNames = skipped.map((item: { name: string }) => item.name)
-  const example = pickSkippedExample(skipped)
-  return { status: 'saved', skipped: nameList(skippedNames, LOST_LIMIT), skippedNames, ...(example ? { example } : {}) }
+  const entries = skipped as SkippedEntry[]
+  const skippedNames = entries.map(item => item.name)
+  const example = pickSkippedExample(entries)
+  return { status: 'saved', skipped: nameList(skippedNames, LOST_LIMIT), skippedNames, skippedEntries: entries, ...(example ? { example } : {}) }
 }
 
 async function withMatchingManifest(result: SavedSnapshot, target: SnapshotTarget): Promise<SnapshotResult> {
@@ -371,14 +390,18 @@ export class AutoSaveFeedback {
       key = `failed:${createHash('sha256').update(reason).digest('hex')}`
       issue = { kind: 'failed', reason: reason.length > 240 ? `${reason.slice(0, 239)}…` : reason }
     } else if (result.skippedNames.length) {
-      const names = result.skippedNames.toSorted()
-      const { example, manifestPath } = result
-      key = `skipped:${createHash('sha256').update(JSON.stringify({ names, example, manifestPath })).digest('hex')}`
-      issue = {
-        kind: 'skipped',
-        count: names.length,
-        names: names.slice(0, 3).map(name => shortName(cleanText(name))),
-        ...(example ? { example } : manifestPath ? { manifestPath } : {}),
+      const actionable = result.skippedEntries ? filterActionableSkipped(result.skippedEntries) : undefined
+      const names = (actionable ? actionable.map(item => item.name) : result.skippedNames).toSorted()
+      if (names.length) {
+        const example = actionable ? pickSkippedExample(actionable) : result.example
+        const { manifestPath } = result
+        key = `skipped:${createHash('sha256').update(JSON.stringify({ names, example, manifestPath })).digest('hex')}`
+        issue = {
+          kind: 'skipped',
+          count: names.length,
+          names: names.slice(0, 3).map(name => shortName(cleanText(name))),
+          ...(example ? { example } : manifestPath ? { manifestPath } : {}),
+        }
       }
     }
     this.issue = issue

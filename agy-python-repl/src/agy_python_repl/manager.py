@@ -1232,17 +1232,17 @@ class KernelManager:
             return
 
         async def _loop() -> None:
-            last_gc = 0.0
+            last_gc = time.monotonic()
             try:
                 while True:
+                    await asyncio.sleep(idle_interval_s)
+                    with suppress(Exception):
+                        await self.reclaim_idle()
                     now = time.monotonic()
                     if now - last_gc >= gc_interval_s:
                         with suppress(Exception):
                             await asyncio.to_thread(self.gc_storage)
                         last_gc = time.monotonic()
-                    await asyncio.sleep(idle_interval_s)
-                    with suppress(Exception):
-                        await self.reclaim_idle()
             except asyncio.CancelledError:
                 return
 

@@ -263,3 +263,35 @@ class SnapshotStoreTests(unittest.TestCase):
             [item["name"] for item in filter_actionable_skipped(records)],
             ["conn", "fn"],
         )
+
+    def test_compact_snapshot_cleans_dangling_and_stale_publishing_links(self):
+        save(self.pair, b"current")
+        chosen = self.selected()
+        store_dir = chosen.payload.parent.parent
+        pending = store_dir / ".publishing"
+
+        # Case 1: process died between creating .publishing and renaming staging dir (dangling symlink).
+        missing_gen = "a" * 32
+        pending.symlink_to(missing_gen)
+        self.assertTrue(pending.is_symlink() and not pending.exists())
+        self.assertTrue(store.compact_snapshot(self.data, self.meta))
+        self.assertFalse(pending.is_symlink())
+        self.assertEqual(self.data.read_bytes(), b"current")
+
+        # Case 2: process died after renaming staging dir into place, before updating current.
+        orphan_gen = "b" * 32
+        orphan_dir = store_dir / orphan_gen
+        orphan_dir.mkdir(mode=0o700)
+        (orphan_dir / self.data.name).write_bytes(b"partial")
+        pending.symlink_to(orphan_gen)
+        self.assertTrue(store.compact_snapshot(self.data, self.meta))
+        self.assertFalse(pending.is_symlink())
+        self.assertFalse(orphan_dir.exists())
+        self.assertEqual(self.data.read_bytes(), b"current")
+
+        # Case 3: process died after updating current, before unlinking .publishing.
+        pending.symlink_to(chosen.generation)
+        self.assertTrue(store.compact_snapshot(self.data, self.meta))
+        self.assertFalse(pending.is_symlink())
+        self.assertTrue(chosen.payload.exists())
+        self.assertEqual(self.data.read_bytes(), b"current")

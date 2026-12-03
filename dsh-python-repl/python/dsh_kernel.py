@@ -155,8 +155,39 @@ class _NestedResult(_ToolResult):
 class _GrepMatch(_NestedResult, GrepLocation):
     __slots__ = ()
 
+    def __getattr__(self, name: str) -> Any:
+        if not name.startswith("_") and name not in self:
+            if name == "text":
+                raise AttributeError(
+                    "'text' is not a key of grep().matches item; "
+                    "use .line for line text and .lineNumber for line number (keys: 'path', 'lineNumber', 'line')"
+                )
+            if name in ("line_number", "lineno"):
+                raise AttributeError(
+                    f"{name!r} is not a key of grep().matches item; "
+                    "use .lineNumber (keys: 'path', 'lineNumber', 'line')"
+                )
+            if hasattr(str, name):
+                raise AttributeError(
+                    f"{name!r} is not a key of grep().matches item (keys: 'path', 'lineNumber', 'line'); "
+                    f"use item.line.{name}(...)"
+                )
+        return super().__getattr__(name)
 
-_NESTED_DICT_TYPES = (_NestedResult, _GrepMatch)
+
+class _ReadLine(_NestedResult):
+    __slots__ = ()
+
+    def __getattr__(self, name: str) -> Any:
+        if not name.startswith("_") and name not in self and hasattr(str, name):
+            raise AttributeError(
+                f"{name!r} is not a key of read().lines item (keys: 'number', 'text'); "
+                f"use item.text.{name}(...) or page.text.splitlines()"
+            )
+        return super().__getattr__(name)
+
+
+_NESTED_DICT_TYPES = (_NestedResult, _GrepMatch, _ReadLine)
 
 
 class _NestedList(list):
@@ -631,6 +662,8 @@ def _with_view(tool: str, result: Any, args: Any = None) -> Any:
             incomplete = bool(shown.get("outputCapped") or shown.get("clippedLines")
                               or shown.get("unreadable") or shown.get("unreadableIncomplete"))
             wrapped = _GrepMatches((_wrap_nested(row, _GrepMatch) for row in value), incomplete)
+        elif isinstance(shown, _ReadResult) and key == "lines" and type(value) is list:
+            wrapped = _NestedList(_wrap_nested(row, _ReadLine) for row in value)
         else:
             wrapped = _wrap_nested(value)
         dict.__setitem__(shown, key, wrapped)

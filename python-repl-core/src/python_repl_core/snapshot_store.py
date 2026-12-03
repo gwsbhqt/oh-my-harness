@@ -363,7 +363,7 @@ def try_publish_prepared_snapshot(pair: SnapshotPair, prepared: SnapshotPair) ->
 
 
 def compact_snapshot(payload: Path, manifest: Path) -> bool:
-    """Prune non-current unlocked generations for `payload` without disturbing active readers."""
+    """Prune non-current unlocked generations and stale publish markers without disturbing active readers."""
     pair = _paths(payload, manifest)
     store = _store(pair)
     if not stat.S_ISDIR(_mode(store)):
@@ -372,6 +372,7 @@ def compact_snapshot(payload: Path, manifest: Path) -> bool:
         with _locked_dir(store, fcntl.LOCK_EX | fcntl.LOCK_NB) as fd:
             if not stat.S_ISDIR(_mode(store)) or not os.path.samestat(os.fstat(fd), store.lstat()):
                 return False
+            _discard_unpublished(store)
             current = _selected(store)
             if current is not None:
                 _collect(store, {current})

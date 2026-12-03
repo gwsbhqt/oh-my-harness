@@ -16,9 +16,9 @@
 | **DSH 48 轮交付通过率** (`round-002`) | 42/48 (87.5%) | **48/48 (100%)** | +6 轮（费用对账 11→16） | [DSH 重跑实测](python-repl/results/round-002/README.md) |
 | **DSH 48 轮输出 Token** (`round-002`) | 158,453 | **108,834** | **-31.3%** | [DSH 重跑数据](python-repl/results/round-002/records.json) |
 | **DSH 48 轮输入 Token（含缓存读）** | 24,522,838 | **21,081,778** | **-14.0%** | [DSH 重跑数据](python-repl/results/round-002/records.json) |
-| **AGY 48 轮顶层工具调用** (`round-001`) | 273 次 | **139 次** | **-49.1%**（通过率同为 48/48） | [AGY 首轮实测](python-repl/results/round-001/README.md) |
-| **AGY 48 轮模型步数 / 缓存输入** | 236 步 · 18.0M | **182 步 · 10.0M** | **-22.9% · -44.3%** | [AGY 首轮数据](python-repl/results/round-001/records.json) |
-| **AGY 48 轮工具错误次数** | 8 次 | **1 次** | **-87.5%** | [AGY 首轮数据](python-repl/results/round-001/records.json) |
+| **AGY 48 轮顶层工具调用** (`round-005`) | 273 次 | **120 次** | **-56.0%**（通过率同为 48/48） | [AGY round-005 实测](python-repl/results/round-005/README.md) |
+| **AGY 48 轮模型步数 / 缓存输入** | 236 步 · 18.0M | **168 步 · 7.98M** | **-28.8% · -55.6%** | [round-005 数据](python-repl/results/round-005/records.json) |
+| **AGY 48 轮工具错误 / 耗时** | 8 次 · 1,175.0s | **0 次 · 906.0s** | **-100% · -22.9%**（较首轮 **-45.1%**） | [round-005 数据](python-repl/results/round-005/records.json) |
 | **10,000 行日志返回文本量** | 494,025 估算 token | **87 估算 token** | **-99.98%** | [results.json](results.json) |
 | **10,000 条消息压缩附录长度** | 3,619,298 字符 | **10,645 字符** | 恒定上界（~2,662 估算 token） | [results.json](results.json) |
 
@@ -48,20 +48,20 @@
 
 > **关键发现**：当工作流跨越多轮状态与复杂对账逻辑（如 C 题），标准模式因反复用自然语言或一次性脚本重算而丢掉边缘条件（C 题仅 11/16）；持久 Python 工作区把中间表和校验函数留在内核变量中，拿到 48/48 全通过，同时减少 31.3% 的输出生成量。
 
-### AGY 48 轮对比（Gemini 4 Hydrogen High · `round-001`）
+### AGY 48 轮对比（Gemini 4 Hydrogen High · `round-005`，提交 `d3e2068`）
 
 | 指标 | AGY 标准模式 | AGY Python REPL | 差值 |
 | --- | ---: | ---: | ---: |
 | **正式交付通过** | 48/48 | **48/48** | 持平 |
-| **模型步数** | 236 | **182** | **-22.9%** |
-| **顶层工具调用** | 273 | **139** | **-49.1%** |
-| **工具错误次数** | 8 | **1** | **-87.5%** |
-| **新输入 Token** | 763,936 | **563,058** | **-26.3%** |
-| **缓存读取 Token** | 17,976,829 | **10,006,648** | **-44.3%** |
-| **输出 Token** | 173,261 | **137,280** | **-20.8%** |
-| **三项累计耗时（秒）** | 1,175.0 | 1,651.0 | +40.5% |
+| **模型步数** | 236 | **168** | **-28.8%** |
+| **顶层工具调用** | 273 | **120** | **-56.0%** |
+| **工具错误次数** | 8 | **0** | **-100%** |
+| **新输入 Token** | 763,936 | **521,725** | **-31.7%** |
+| **缓存读取 Token** | 17,976,829 | **7,983,989** | **-55.6%** |
+| **输出 Token** | 173,261 | **121,818** | **-29.7%** |
+| **三项累计耗时（秒）** | 1,175.0 | **906.0** | **-22.9%**（较首轮 `1,651.0s` **-45.1%**） |
 
-深入查看：[题本与评分器说明](python-repl/README.md) · [测评汇总与离线交互看板](python-repl/results/README.md) · [DSH round-002](python-repl/results/round-002/README.md) · [AGY/DSH round-001](python-repl/results/round-001/README.md) · [DSH 交卷修复验收](python-repl/results/dsh-format-repair/README.md) · [提交迭代记录](python-repl/iterations/README.md)
+深入查看：[题本与评分器说明](python-repl/README.md) · [测评汇总与离线交互看板](python-repl/results/README.md) · [AGY round-005](python-repl/results/round-005/README.md) · [DSH round-002](python-repl/results/round-002/README.md) · [AGY/DSH round-001](python-repl/results/round-001/README.md) · [DSH 交卷修复验收](python-repl/results/dsh-format-repair/README.md) · [提交迭代记录](python-repl/iterations/README.md)
 
 ---
 

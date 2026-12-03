@@ -31,9 +31,11 @@ class ManagerLifecycleTests(unittest.IsolatedAsyncioTestCase):
         sources = [str(omh_root / "dsh-python-repl/vendor/prime"), str(omh_root / "dsh-python-repl/python/compat")]
         with patch.object(sys, "path", sources + sys.path), patch.object(sys, "dont_write_bytecode", True):
             import dill
+            from python_repl_core import snapshot_names
             from rlm import repl
 
-            repl._SNAPSHOT_BLOB_CACHE.clear()
+            snapshot_names.install_snapshot_names(dill._dill, legacy_underscore_aliases=False)
+            snapshot_names._SNAPSHOT_BLOB_CACHE.clear()
             snap = self.root / "cache.dill"
             man = self.root / "cache.manifest.json"
             big_text = "alpha-" * 500
@@ -54,8 +56,8 @@ class ManagerLifecycleTests(unittest.IsolatedAsyncioTestCase):
                 with patch.object(dill, "dump", counted_dump):
                     repl._snapshot_state(ns, str(snap), str(man), 8 << 20, 2 << 20, False)
                     self.assertEqual(calls, 1)
-                    self.assertIn("big_text", repl._SNAPSHOT_BLOB_CACHE)
-                    self.assertNotIn("tag", repl._SNAPSHOT_BLOB_CACHE)
+                    self.assertIn(id(big_text), snapshot_names._SNAPSHOT_BLOB_CACHE)
+                    self.assertNotIn(id(ns["tag"]), snapshot_names._SNAPSHOT_BLOB_CACHE)
 
                     # Re-snapshotting unchanged immutable big_text reuses cached blob.
                     repl._snapshot_state(ns, str(snap), str(man), 8 << 20, 2 << 20, False)
@@ -69,10 +71,10 @@ class ManagerLifecycleTests(unittest.IsolatedAsyncioTestCase):
                     # Deleting big_text evicts it from the blob cache.
                     del ns["big_text"]
                     repl._snapshot_state(ns, str(snap), str(man), 8 << 20, 2 << 20, False)
-                    self.assertNotIn("big_text", repl._SNAPSHOT_BLOB_CACHE)
+                    self.assertNotIn(id(big_text), snapshot_names._SNAPSHOT_BLOB_CACHE)
             finally:
                 dill.settings["protocol"] = orig_proto
-                repl._SNAPSHOT_BLOB_CACHE.clear()
+                snapshot_names._SNAPSHOT_BLOB_CACHE.clear()
 
     async def test_adaptive_debounce_skips_inline_save_and_flushes_on_shutdown(self) -> None:
         manager = self.new_manager(heavy_snapshot_bytes=1024, heavy_snapshot_ms=10_000.0, auto_snapshot_debounce_s=60.0)

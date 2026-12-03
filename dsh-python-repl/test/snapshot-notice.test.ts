@@ -94,4 +94,41 @@ it('prefers concise single-item reason, falls back to readable manifest only whe
   assert.equal(manifestNotice, `Automatic save skipped 1 name in this snapshot (opaque_var). Manifest: ${target.manifestPath}`)
   assert.equal(autoSaveMessage(feedback.issue!), manifestNotice)
   assert.equal(feedback.takeNotice(), undefined)
+
+  // 6. Ephemeral handles and underscore scratch names stay quiet in auto-save notices while actionable skips surface.
+  feedback.record(snapshotResult({
+    status: 'ok',
+    logs: [],
+    fields: {
+      saved: ['counter'],
+      skipped: [
+        { name: 'gen', reason: "TypeError: cannot pickle 'generator' object" },
+        { name: 'm', reason: "TypeError: cannot pickle 're.Match' object" },
+        { name: 'reader', reason: "TypeError: cannot pickle '_csv.reader' object" },
+        { name: '_conn', reason: "TypeError: cannot pickle 'sqlite3.Connection' object" },
+      ],
+    },
+  }))
+  assert.equal(feedback.issue, undefined)
+  assert.equal(feedback.takeNotice(), undefined)
+
+  feedback.record(snapshotResult({
+    status: 'ok',
+    logs: [],
+    fields: {
+      saved: ['counter'],
+      skipped: [
+        { name: 'gen', reason: "TypeError: cannot pickle 'generator' object" },
+        { name: '_conn', reason: "TypeError: cannot pickle 'sqlite3.Connection' object" },
+        { name: 'conn', reason: "TypeError: cannot pickle 'sqlite3.Connection' object" },
+      ],
+    },
+  }))
+  assert.deepEqual(feedback.issue, {
+    kind: 'skipped',
+    count: 1,
+    names: ['conn'],
+    example: { name: 'conn', reason: "TypeError: cannot pickle 'sqlite3.Connection' object" },
+  })
+  assert.match(feedback.takeNotice()!, /Automatic save skipped 1 name in this snapshot \(conn\)/)
 })

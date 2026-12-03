@@ -1136,23 +1136,32 @@ short_ok = await repl.require_complete(await bash("printf ok"))
             "src/app.py",
             ".private/secret.py",
             "ignored.py",
+            "keep.py",
+            "gen/out.py",
             "build/out.py",
             "demo.egg-info/PKG-INFO",
         ):
             p = proj / rel
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text("ignored.py\n" if rel == ".gitignore" else "x = 1\n", encoding="utf-8")
+            p.write_text(
+                "*.py\n!src/app.py\n!secret.py\n!keep.py\ngen/\n" if rel == ".gitignore" else "x = 1\n",
+                encoding="utf-8",
+            )
 
-        normal = await tools["glob"]("**/*.py", proj)
-        self.assertEqual(
-            sorted(Path(p).relative_to(proj).as_posix() for p in normal.paths),
-            [".private/secret.py", "src/app.py"],
-        )
-        all_files = await tools["glob"]("**/*.py", proj, scope="all")
-        self.assertIn("ignored.py", [Path(p).relative_to(proj).as_posix() for p in all_files.paths])
+        for rg_bin in dict.fromkeys([None, shutil.which("rg")]):
+            with self.subTest(rg=bool(rg_bin)), patch("agy_python_repl.builtin_tools.shutil.which", return_value=rg_bin):
+                normal = await tools["glob"]("**/*.py", proj)
+                self.assertEqual(
+                    sorted(Path(p).relative_to(proj).as_posix() for p in normal.paths),
+                    [".private/secret.py", "keep.py", "src/app.py"],
+                )
+                all_files = await tools["glob"]("**/*.py", proj, scope="all")
+                all_rel = [Path(p).relative_to(proj).as_posix() for p in all_files.paths]
+                self.assertIn("ignored.py", all_rel)
+                self.assertIn("gen/out.py", all_rel)
 
-        egg = await tools["glob"]("**/*", proj)
-        self.assertFalse(any("egg-info" in p for p in egg.paths))
+                egg = await tools["glob"]("**/*", proj)
+                self.assertFalse(any("egg-info" in p for p in egg.paths))
 
     async def test_read_large_file_fast_path_and_edit_diff(self) -> None:
         tools = create_builtin_tools()

@@ -16,9 +16,9 @@
 | **DSH 48-turn pass rate** (`round-002`) | 42/48 (87.5%) | **48/48 (100%)** | +6 turns (Billing 11→16) | [DSH round-002](python-repl/results/round-002/README.md) |
 | **DSH 48-turn output tokens** (`round-002`) | 158,453 | **108,834** | **-31.3%** | [round-002 records](python-repl/results/round-002/records.json) |
 | **DSH 48-turn input tokens (incl. cache read)** | 24,522,838 | **21,081,778** | **-14.0%** | [round-002 records](python-repl/results/round-002/records.json) |
-| **AGY 48-turn top-level tool calls** (`round-001`) | 273 | **139** | **-49.1%** (both 48/48 pass) | [AGY round-001](python-repl/results/round-001/README.md) |
-| **AGY 48-turn model steps / cached input** | 236 steps · 18.0M | **182 steps · 10.0M** | **-22.9% · -44.3%** | [round-001 records](python-repl/results/round-001/records.json) |
-| **AGY 48-turn tool errors** | 8 | **1** | **-87.5%** | [round-001 records](python-repl/results/round-001/records.json) |
+| **AGY 48-turn top-level tool calls** (`round-005`) | 273 | **120** | **-56.0%** (both 48/48 pass) | [AGY round-005](python-repl/results/round-005/README.md) |
+| **AGY 48-turn model steps / cached input** | 236 steps · 18.0M | **168 steps · 7.98M** | **-28.8% · -55.6%** | [round-005 records](python-repl/results/round-005/records.json) |
+| **AGY 48-turn tool errors / wall time** | 8 · 1,175.0s | **0 · 906.0s** | **-100% · -22.9%** (**-45.1% vs v1**) | [round-005 records](python-repl/results/round-005/records.json) |
 | **10,000-row log payload returned** | 494,025 est. tokens | **87 est. tokens** | **-99.98%** | [results.json](results.json) |
 | **10,000-msg compaction appendix** | 3,619,298 chars | **10,645 chars** | Bounded (~2,662 est. tokens) | [results.json](results.json) |
 
@@ -48,20 +48,20 @@ Three synthetic campaigns run 16 consecutive dependent turns each (48 turns tota
 
 > **Takeaway**: On stateful multi-turn reconciliation (Campaign C), standard tool loops dropped edge cases when re-deriving totals from scratch (11/16). Keeping parsed tables and reconciliation helpers in the persistent Python kernel reached 48/48 while cutting output tokens by 31.3%.
 
-### AGY 48-Turn Comparison (Gemini 4 Hydrogen High · `round-001`)
+### AGY 48-Turn Comparison (Gemini 4 Hydrogen High · `round-005`, commit `d3e2068`)
 
 | Metric | AGY Standard | AGY Python REPL | Delta |
 | --- | ---: | ---: | ---: |
 | **Full delivery pass** | 48/48 | **48/48** | Tied |
-| **Model steps** | 236 | **182** | **-22.9%** |
-| **Top-level tool calls** | 273 | **139** | **-49.1%** |
-| **Tool errors** | 8 | **1** | **-87.5%** |
-| **Fresh input tokens** | 763,936 | **563,058** | **-26.3%** |
-| **Cache-read tokens** | 17,976,829 | **10,006,648** | **-44.3%** |
-| **Output tokens** | 173,261 | **137,280** | **-20.8%** |
-| **Cumulative turn duration (s)** | 1,175.0 | 1,651.0 | +40.5% |
+| **Model steps** | 236 | **168** | **-28.8%** |
+| **Top-level tool calls** | 273 | **120** | **-56.0%** |
+| **Tool errors** | 8 | **0** | **-100%** |
+| **Fresh input tokens** | 763,936 | **521,725** | **-31.7%** |
+| **Cache-read tokens** | 17,976,829 | **7,983,989** | **-55.6%** |
+| **Output tokens** | 173,261 | **121,818** | **-29.7%** |
+| **Cumulative turn duration (s)** | 1,175.0 | **906.0** | **-22.9%** (**-45.1% vs v1 `1,651.0s`**) |
 
-Full evidence: [Task Book & Graders](python-repl/README.md) · [Results & Interactive Dashboard](python-repl/results/README.md) · [DSH round-002](python-repl/results/round-002/README.md) · [round-001](python-repl/results/round-001/README.md) · [DSH Format Repair](python-repl/results/dsh-format-repair/README.md) · [Iterations](python-repl/iterations/README.md)
+Full evidence: [Task Book & Graders](python-repl/README.md) · [Results & Interactive Dashboard](python-repl/results/README.md) · [AGY round-005](python-repl/results/round-005/README.md) · [DSH round-002](python-repl/results/round-002/README.md) · [round-001](python-repl/results/round-001/README.md) · [DSH Format Repair](python-repl/results/dsh-format-repair/README.md) · [Iterations](python-repl/iterations/README.md)
 
 ---
 

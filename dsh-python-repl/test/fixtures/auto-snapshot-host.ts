@@ -48,35 +48,35 @@ const save = async (code: string) => {
 
 try {
   if (scenario === 'skipped') {
-    const generators = ['pending_a', 'pending_b', 'pending_c', 'pending_d']
+    const connections = ['pending_a', 'pending_b', 'pending_c', 'pending_d']
     assert.equal((await panel()).snapshot.status, 'missing')
-    const first = await save([...generators.map(name => `${name} = (v for v in ())`), 'counter = 7', 'print("created")'].join('\n'))
+    const first = await save(['import sqlite3', ...connections.map(name => `${name} = sqlite3.connect(':memory:')`), 'counter = 7', 'print("created")'].join('\n'))
     assert.equal(first.status, 'ok')
     assert.equal(first.text, 'created')
     const sample = {
       kind: 'skipped',
       count: 4,
-      names: generators.slice(0, 3),
-      example: { name: 'pending_a', reason: "TypeError: cannot pickle 'generator' object" },
+      names: connections.slice(0, 3),
+      example: { name: 'pending_a', reason: "TypeError: cannot pickle 'sqlite3.Connection' object" },
     }
     const before = await panel()
     assert.deepEqual(before.autoSaveIssue, sample)
-    assert.deepEqual(before.snapshot.skipped.map(({ name }) => name).sort(), generators)
+    assert.deepEqual(before.snapshot.skipped.map(({ name }) => name).sort(), connections)
     assert.ok(before.snapshot.saved.includes('counter'))
     const next = await save('print("next")')
     const notice = next.text.split('\n').find(line => line.includes('Automatic save skipped'))
     assert.ok(notice && notice.length < 320)
-    assert.match(notice, /4 names.*pending_a.*pending_b.*pending_c.*TypeError: cannot pickle 'generator' object/)
+    assert.match(notice, /4 names.*pending_a.*pending_b.*pending_c.*TypeError: cannot pickle 'sqlite3\.Connection' object/)
     assert.doesNotMatch(notice, /pending_d|kernel-state\.json/)
     assert.ok((await context()).includes(notice.replace('[dsh-python-repl] ', '')))
     // Same skipped names & reason stay quiet on subsequent cells.
     assert.equal((await save('print("quiet")')).text, 'quiet')
     // The sample and count stay the same while an omitted name changes.
-    const changed = await save('del pending_d\npending_e = (v for v in ())\nprint("changed")')
+    const changed = await save("del pending_d\npending_e = sqlite3.connect(':memory:')\nprint('changed')")
     assert.equal(changed.text, 'changed')
     const after = await panel()
     assert.deepEqual(after.autoSaveIssue, sample)
-    assert.deepEqual(after.snapshot.skipped.map(({ name }) => name).sort(), [...generators.slice(0, 3), 'pending_e'])
+    assert.deepEqual(after.snapshot.skipped.map(({ name }) => name).sort(), [...connections.slice(0, 3), 'pending_e'])
     assert.match((await save('print("observed")')).text, /Automatic save skipped 4 names/)
     // When the same variable's skip reason changes, the new reason surfaces without a spurious resume notice.
     await save("class CustomSkip:\n    def __reduce__(self): raise ValueError('custom-why')\npending_a = CustomSkip()")
@@ -88,7 +88,7 @@ try {
     assert.equal((await save('del pending_a, pending_b, pending_c, pending_e\nprint("cleared")')).text, 'cleared')
     assert.equal((await panel()).autoSaveIssue, undefined)
     assert.doesNotMatch(await context(), /Automatic save skipped|Automatic saving has resumed/)
-    assert.equal((await save('pending_one = (v for v in ())\nprint("clean")')).text, 'clean')
+    assert.equal((await save("pending_one = sqlite3.connect(':memory:')\nprint('clean')")).text, 'clean')
     const previousEpoch = session.epoch
     const restart = await cell('await repl.restart()')
     assert.match(restart, /These names could not be saved: pending_one/)
@@ -101,7 +101,7 @@ try {
   } else if (scenario === 'protected') {
     const modulePath = join(cwd, 'fixture_value.py')
     writeFileSync(modulePath, 'class SavedValue:\n    pass\n')
-    await save("value = __import__('fixture_value').SavedValue()\ncounter = 17\npending = (v for v in ())")
+    await save("import sqlite3\nvalue = __import__('fixture_value').SavedValue()\ncounter = 17\npending = sqlite3.connect(':memory:')")
     assert.match(await cell('assert counter == 17'), /Automatic save skipped/)
     assert.equal((await session.panelControl('stop')).ok, true)
     const original = files()
@@ -127,7 +127,7 @@ try {
     const written = once(events, 'written', { signal: AbortSignal.timeout(30_000) })
     const finished = once(events, 'finished', { signal: AbortSignal.timeout(30_000) })
     try {
-      assert.equal(await cell('counter = 17\npending = (v for v in ())\nprint("queued")'), 'queued')
+      assert.equal(await cell("import sqlite3\ncounter = 17\npending = sqlite3.connect(':memory:')\nprint('queued')"), 'queued')
       await written
       await sleep(SNAPSHOT_TIMEOUT_MS + 150)
       const waiting = await panel()

@@ -154,6 +154,14 @@ jobs:
         run: |
           set -euo pipefail
           uv run --no-project --python 3.12 python -m unittest tests.test_app_bridge_lifecycle tests.test_app_bridge_socket -v
+      - name: Test agy-use skill
+        working-directory: agy-python-repl/skills/agy-use
+        run: uv run --no-project --python 3.12 python -m unittest discover -s tests -v
+      - name: Test python-repl-core on Python 3.14
+        working-directory: python-repl-core
+        env:
+          PYTHONPATH: src
+        run: uv run --no-project --python 3.14 --with dill --with packaging --with openpyxl python -m unittest discover -s tests -v
       - name: Test the AGY workbench and shared kernel on Python 3.14
         working-directory: agy-python-repl
         run: uv run --frozen --python 3.14 --with openpyxl python -m unittest discover -s tests -v

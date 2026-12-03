@@ -120,6 +120,7 @@ pnpm --dir dsh-python-repl run check
 | 部件 | 定位 | 入口 |
 | --- | --- | --- |
 | **dsh-use** | 本机 socket、CLI、Python 与 MCP 入口，派单留回执、等任务真正落定后唤醒（含 `dsh-supervise`） | [说明](dsh-use/README.md) |
+| **agy-use** | Antigravity 桌面会话管理技能：支持本机/远端 SSH（`-H/--host`）、完成回调（`--notify`）与 `doctor`/`restart` | [技能说明](agy-python-repl/skills/agy-use/SKILL.md) |
 | **dsh-monitor** | 事件源驱动的实时唤醒，盯构建与日志变化而不靠模型轮询 | [说明](dsh-monitor/README.md) |
 | **dsh-session-link** | 跨会话只传轻量索引，按需拉取单轮详情与搜索结果 | [说明](dsh-session-link/README.md) |
 

@@ -560,6 +560,24 @@ class ToolResultViews(unittest.IsolatedAsyncioTestCase):
         value = {"matches": [{"path": "a.fish", "lineNumber": 3, "line": "set -gx X"}]}
         self.assertIn("a.fish:3: set -gx X", repr(await self.call("grep", value)))
 
+    async def test_grep_match_and_read_line_actionable_attribute_hints(self) -> None:
+        grep_result = await self.call("grep", {"matches": [{"path": "a.py", "lineNumber": 7, "line": "hello world"}]})
+        match = grep_result.matches[0]
+        with self.assertRaisesRegex(AttributeError, r"use \.line for line text and \.lineNumber"):
+            _ = match.text
+        with self.assertRaisesRegex(AttributeError, r"use \.lineNumber"):
+            _ = match.line_number
+        with self.assertRaisesRegex(AttributeError, r"use \.lineNumber"):
+            _ = match.lineno
+        with self.assertRaisesRegex(AttributeError, r"use item\.line\.strip\(\.\.\.\)"):
+            _ = match.strip
+
+        read_result = await self.call("read", {"path": "a.py", "offset": 1, "totalLines": 1,
+                                               "lines": [{"number": 1, "text": "hello world"}]})
+        row = read_result.lines[0]
+        with self.assertRaisesRegex(AttributeError, r"use item\.text\.split\(\.\.\.\) or page\.text\.splitlines\(\)"):
+            _ = row.split
+
     async def test_preview_of_returned_file_rows(self) -> None:
         from bootstrap import _Repl
 

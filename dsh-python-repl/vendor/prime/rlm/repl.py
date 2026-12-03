@@ -20,7 +20,6 @@ import linecache
 import os
 import pickle
 import platform
-from pathlib import Path, PosixPath, PurePosixPath, PureWindowsPath, WindowsPath
 import select
 import signal
 import sys
@@ -714,20 +713,6 @@ class _SnapshotSizeLimitExceeded(Exception):
     pass
 
 
-_IMMUTABLE_ATOM_TYPES = (str, bytes, int, float, bool, complex, type(None))
-_IMMUTABLE_PATH_TYPES = (PosixPath, WindowsPath, PurePosixPath, PureWindowsPath)
-_SNAPSHOT_BLOB_CACHE: dict[str, tuple[int, Any, bytes]] = {}
-
-
-def _is_snapshot_cacheable(value: Any) -> bool:
-    cls = type(value)
-    if any(cls is t for t in _IMMUTABLE_ATOM_TYPES) or any(cls is t for t in _IMMUTABLE_PATH_TYPES):
-        return True
-    if cls is tuple and len(value) <= 256:
-        return all(any(type(item) is t for t in _IMMUTABLE_ATOM_TYPES) for item in value)
-    return False
-
-
 class _CappedWriter:
     def __init__(self, sink: Any, limit: int) -> None:
         self._sink = sink
@@ -845,7 +830,6 @@ def _snapshot_state(
                 # into the staged temp. The record header is charged against the aggregate
                 # cap up front, so a completed record can never overflow it (no prefix re-dump).
                 total = fh.write(_SNAPSHOT_MAGIC)
-                protocol = dill.settings["protocol"]
                 for name in list(ns.keys()):
                     if name.startswith("_") or name in _ALWAYS_SKIP:
                         continue
@@ -868,36 +852,20 @@ def _snapshot_state(
                     # pruned-ness, and the write always re-measures — in-place mutation
                     # defeats any name-based size tracking from an earlier dump.
                     limit = max_variable_bytes if prune_oversized else min(max_variable_bytes, budget)
-                    cacheable = _is_snapshot_cacheable(value)
-                    cached = _SNAPSHOT_BLOB_CACHE.get(name) if cacheable else None
-                    if cached is not None and cached[0] == protocol and cached[1] is value:
-                        blob = cached[2]
-                        if len(blob) > limit:
-                            if not prune_oversized and budget < max_variable_bytes:
-                                skipped.append({"name": name, "reason": "exceeds aggregate snapshot size cap"})
-                            else:
-                                skipped.append({"name": name, "reason": "exceeds per-variable snapshot size cap"})
-                                oversized.append(name)
-                            continue
-                    else:
-                        buffer = io.BytesIO()
-                        try:
-                            dill.dump(value, _CappedWriter(buffer, limit))
-                            blob = buffer.getvalue()
-                        except _SnapshotSizeLimitExceeded:
-                            if not prune_oversized and budget < max_variable_bytes:
-                                skipped.append({"name": name, "reason": "exceeds aggregate snapshot size cap"})
-                            else:
-                                skipped.append({"name": name, "reason": "exceeds per-variable snapshot size cap"})
-                                oversized.append(name)
-                            continue
-                        except Exception as err:  # noqa: BLE001 - one unpicklable name must not abort the snapshot
-                            skipped.append({"name": name, "reason": f"{type(err).__name__}: {_safe_str(err)[:200]}"})
-                            continue
-                        if cacheable and len(blob) >= 1024:
-                            _SNAPSHOT_BLOB_CACHE[name] = (protocol, value, blob)
+                    buffer = io.BytesIO()
+                    try:
+                        dill.dump(value, _CappedWriter(buffer, limit))
+                        blob = buffer.getvalue()
+                    except _SnapshotSizeLimitExceeded:
+                        if not prune_oversized and budget < max_variable_bytes:
+                            skipped.append({"name": name, "reason": "exceeds aggregate snapshot size cap"})
                         else:
-                            _SNAPSHOT_BLOB_CACHE.pop(name, None)
+                            skipped.append({"name": name, "reason": "exceeds per-variable snapshot size cap"})
+                            oversized.append(name)
+                        continue
+                    except Exception as err:  # noqa: BLE001 - one unpicklable name must not abort the snapshot
+                        skipped.append({"name": name, "reason": f"{type(err).__name__}: {_safe_str(err)[:200]}"})
+                        continue
                     if total + 12 + len(encoded) + len(blob) > max_bytes:
                         # Only reachable in prune mode, where the measurement cap ignores the budget.
                         skipped.append({"name": name, "reason": "exceeds aggregate snapshot size cap"})
@@ -908,8 +876,6 @@ def _snapshot_state(
                     fh.write(blob)
                     total += 12 + len(encoded) + len(blob)
                     saved.append(name)
-                for stale_name in [k for k in _SNAPSHOT_BLOB_CACHE if k not in ns]:
-                    del _SNAPSHOT_BLOB_CACHE[stale_name]
                 saved.sort()
                 pruned = sorted(name for name in oversized if name in ns) if prune_oversized else []
                 manifest = {
