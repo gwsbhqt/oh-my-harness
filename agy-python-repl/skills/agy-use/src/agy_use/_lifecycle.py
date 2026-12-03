@@ -13,7 +13,8 @@ import time
 from typing import Any, Callable
 import uuid
 
-from ._client import call_bridge
+from ._client import call_bridge, validate_seconds
+from ._remote import maybe_run_remote
 
 DEFAULT_BUNDLE_ID = "com.google.antigravity"
 DEFAULT_APP_CANDIDATES = (
@@ -132,8 +133,21 @@ async def doctor(
     socket_path: str | Path | None = None,
     timeout: float = 10,
     offline: bool = False,
+    host: str | None = None,
+    local: bool = False,
 ) -> dict[str, Any]:
     """检查 Antigravity 配置目录、插件、钩子、技能链接及在线 Sidecar 健康状态。"""
+    seconds = validate_seconds(timeout)
+    if not isinstance(offline, bool):
+        raise ValueError("offline 必须是布尔值")
+    remote = await maybe_run_remote(
+        "doctor",
+        host=host,
+        local=local,
+        flags={"--offline": offline, "--home": home, "--socket": socket_path, "--timeout": seconds},
+    )
+    if remote is not None:
+        return remote
     home_dir = Path(home).expanduser().resolve() if home is not None else Path.home().resolve()
     gemini_dir = home_dir / ".gemini"
     checks: list[dict[str, Any]] = []
@@ -159,7 +173,7 @@ async def doctor(
 
     bridge_health: dict[str, Any] | None = None
     if not offline:
-        bridge_health = await call_bridge("health", socket_path=socket_path, timeout=timeout)
+        bridge_health = await call_bridge("health", socket_path=socket_path, timeout=seconds)
         if bridge_health.get("ok"):
             checks.append({"name": "app-bridge", "ok": True, "detail": "sidecar healthy"})
         else:
@@ -356,8 +370,32 @@ async def restart(
     home: str | Path | None = None,
     state_dir: str | Path | None = None,
     skip_doctor: bool = False,
+    host: str | None = None,
+    local: bool = False,
 ) -> dict[str, Any]:
     """安全重启 Antigravity 桌面 App：离线自检、优雅退出、可选前置命令、重新拉起并等待 Sidecar 就绪。"""
+    if not isinstance(detach, bool):
+        raise ValueError("detach 必须是布尔值")
+    if not isinstance(skip_doctor, bool):
+        raise ValueError("skip_doctor 必须是布尔值")
+    remote = await maybe_run_remote(
+        "restart",
+        host=host,
+        local=local,
+        flags={
+            "--app": app_path,
+            "--before": before,
+            "--detach": detach,
+            "--timeout": timeout,
+            "--quit-timeout": quit_timeout,
+            "--socket": socket_path,
+            "--home": home,
+            "--state-dir": state_dir,
+            "--skip-doctor": skip_doctor,
+        },
+    )
+    if remote is not None:
+        return remote
     if sys.platform != "darwin":
         return {"ok": False, "error_code": "unsupported-platform", "error": "restart is only supported on macOS"}
     if timeout <= 0 or quit_timeout <= 0:
@@ -371,7 +409,7 @@ async def restart(
 
     if detach:
         if not skip_doctor:
-            doc = await doctor(home=home, offline=True)
+            doc = await doctor(home=home, offline=True, local=True)
             if not doc.get("ok"):
                 return {
                     "ok": False,
@@ -451,8 +489,18 @@ async def restart_status(
     *,
     request_id: str | None = None,
     state_dir: str | Path | None = None,
+    host: str | None = None,
+    local: bool = False,
 ) -> dict[str, Any]:
     """读取最近一次 Antigravity 重启的阶段、结果与错误信息。"""
+    remote = await maybe_run_remote(
+        "restart-status",
+        host=host,
+        local=local,
+        flags={"--request-id": request_id, "--state-dir": state_dir},
+    )
+    if remote is not None:
+        return remote
     status_path = _status_file(state_dir)
     if not status_path.is_file():
         return {

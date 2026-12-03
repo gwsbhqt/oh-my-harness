@@ -8,6 +8,7 @@ from typing import Any
 
 from ._lifecycle import doctor, restart, restart_status
 from ._notify import notify_status, resolve_notify_target, schedule_notify_watch
+from ._remote import invoke_launcher, maybe_run_remote, resolve_route_target
 from ._client import (
     call_bridge,
     diagnose_turn,
@@ -42,12 +43,31 @@ __all__ = [
     "restart",
     "restart_status",
     "notify_status",
+    "hosts",
+    "use",
+    "pin",
+    "capabilities",
 ]
 
 
-async def health(*, socket_path: str | Path | None = None, timeout: float = 10) -> dict[str, Any]:
+async def health(
+    *,
+    socket_path: str | Path | None = None,
+    timeout: float = 10,
+    host: str | None = None,
+    local: bool = False,
+) -> dict[str, Any]:
     """检查 Antigravity App Sidecar 桥接、ConversationService 和 agentapi 状态。"""
-    return await call_bridge("health", socket_path=socket_path, timeout=validate_seconds(timeout))
+    seconds = validate_seconds(timeout)
+    remote = await maybe_run_remote(
+        "health",
+        host=host,
+        local=local,
+        flags={"--socket": socket_path, "--timeout": seconds},
+    )
+    if remote is not None:
+        return remote
+    return await call_bridge("health", socket_path=socket_path, timeout=seconds)
 
 
 async def sessions(
@@ -59,12 +79,33 @@ async def sessions(
     limit: int = 20,
     socket_path: str | Path | None = None,
     timeout: float = 15,
+    host: str | None = None,
+    local: bool = False,
 ) -> dict[str, Any]:
     """列出或按关键词筛选 Antigravity App 桌面会话。limit=0 返回全部已扫描会话。"""
     if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
         raise ValueError("limit 必须是非负整数")
     if not isinstance(include_archived, bool):
         raise ValueError("include_archived 必须是布尔值")
+    seconds = validate_seconds(timeout)
+    if project_id is not None and (not isinstance(project_id, str) or not project_id.strip()):
+        raise ValueError("project_id 不能为空")
+    remote = await maybe_run_remote(
+        "sessions",
+        host=host,
+        local=local,
+        flags={
+            "--query": query,
+            "--project-id": project_id.strip() if project_id is not None else None,
+            "--tag": [str(t) for t in tags] if tags is not None else None,
+            "--include-archived": include_archived,
+            "--limit": limit,
+            "--socket": socket_path,
+            "--timeout": seconds,
+        },
+    )
+    if remote is not None:
+        return remote
     needle = query.strip().lower() if isinstance(query, str) and query.strip() else None
     params: dict[str, Any] = {
         "include_archived": include_archived,
@@ -72,13 +113,11 @@ async def sessions(
         "scan_all": bool(needle) or limit == 0 or limit > 100,
     }
     if project_id is not None:
-        if not isinstance(project_id, str) or not project_id.strip():
-            raise ValueError("project_id 不能为空")
         params["project_id"] = project_id.strip()
     if tags is not None:
         params["tags"] = [str(t) for t in tags]
 
-    resp = await call_bridge("list_conversations", params, socket_path=socket_path, timeout=validate_seconds(timeout))
+    resp = await call_bridge("list_conversations", params, socket_path=socket_path, timeout=seconds)
     if not resp.get("ok"):
         return resp
     items = [normalize_conversation(c) for c in resp.get("conversations", []) if isinstance(c, dict)]
@@ -113,9 +152,29 @@ async def get(
     include_metadata: bool = True,
     socket_path: str | Path | None = None,
     timeout: float = 15,
+    host: str | None = None,
+    local: bool = False,
 ) -> dict[str, Any]:
     """定位并读取指定 Antigravity App 桌面会话的状态、元数据和本地转录摘要。"""
+    if not isinstance(include_archived, bool):
+        raise ValueError("include_archived 必须是布尔值")
+    if not isinstance(include_metadata, bool):
+        raise ValueError("include_metadata 必须是布尔值")
     seconds = validate_seconds(timeout)
+    remote = await maybe_run_remote(
+        "get",
+        conversation_id,
+        host=host,
+        local=local,
+        flags={
+            "--active-only": not include_archived,
+            "--no-metadata": not include_metadata,
+            "--socket": socket_path,
+            "--timeout": seconds,
+        },
+    )
+    if remote is not None:
+        return remote
     resolved = await resolve_conversation(
         conversation_id,
         include_archived=include_archived,
@@ -248,6 +307,8 @@ async def wait(
     timeout: float = 120,
     poll_interval: float = 0.5,
     socket_path: str | Path | None = None,
+    host: str | None = None,
+    local: bool = False,
 ) -> dict[str, Any]:
     """等待指定的 Antigravity App 桌面会话完成收件（及可选非空最终答复）。"""
     seconds = validate_seconds(timeout, allow_zero=True)
@@ -264,6 +325,24 @@ async def wait(
         raise ValueError("receipt_only=True 需要提供 expected_prompt")
     if receipt_only and since_step is None:
         raise ValueError("receipt_only=True 需要提供大于等于 -1 的整数 since_step")
+    remote = await maybe_run_remote(
+        "wait",
+        conversation_id,
+        host=host,
+        local=local,
+        flags={
+            "--since-step": since_step,
+            "--since-time": since_time,
+            "--expected-prompt": expected_prompt,
+            "--allow-user-input": allow_user_input,
+            "--receipt-only": receipt_only,
+            "--poll-interval": interval,
+            "--socket": socket_path,
+            "--timeout": seconds,
+        },
+    )
+    if remote is not None:
+        return remote
 
     resolved = await resolve_conversation(
         conversation_id,
@@ -732,21 +811,48 @@ async def new(
     timeout: float = 120,
     poll_interval: float = 0.5,
     socket_path: str | Path | None = None,
+    host: str | None = None,
+    local: bool = False,
 ) -> dict[str, Any]:
     """在 Antigravity App 中创建一个新的桌面会话，可选发送首条提示并等待完成或异步回调通知。"""
     if not isinstance(prompt, str):
         raise ValueError("prompt 必须是字符串")
     if not isinstance(wait, bool):
         raise ValueError("wait 必须是布尔值")
-    notify_resolved: tuple[str, str] | None = None
     if notify is not None:
         if wait:
             raise ValueError("wait 与 notify 不能同时使用")
         if not prompt.strip():
             raise ValueError("使用 notify 时必须提供首条 prompt")
+        if not isinstance(notify, str) or not notify.strip():
+            raise ValueError("notify 目标不能为空")
         validate_seconds(notify_timeout, name="notify_timeout")
-        notify_resolved = resolve_notify_target(notify)
     seconds = validate_seconds(timeout, allow_zero=wait)
+    if wait:
+        validate_seconds(poll_interval, name="poll_interval")
+    pos = (prompt,) if prompt else ()
+    remote = await maybe_run_remote(
+        "new",
+        *pos,
+        host=host,
+        local=local,
+        flags={
+            "--project-id": project_id,
+            "--environment-id": environment_id,
+            "--title": title,
+            "--model": model,
+            "--tag": [str(t) for t in tags] if tags is not None else None,
+            "--wait": wait,
+            "--notify": notify,
+            "--notify-timeout": notify_timeout if notify is not None else None,
+            "--poll-interval": poll_interval if wait else None,
+            "--socket": socket_path,
+            "--timeout": seconds,
+        },
+    )
+    if remote is not None:
+        return remote
+    notify_resolved: tuple[str, str] | None = resolve_notify_target(notify) if notify is not None else None
 
     params: dict[str, Any] = {}
     if project_id is not None:
@@ -815,6 +921,7 @@ async def new(
         timeout=seconds,
         poll_interval=poll_interval,
         socket_path=socket_path,
+        local=True,
     )
     return {**waited, "created": True, "sent": True, "receipt": receipt}
 
@@ -831,6 +938,8 @@ async def send(
     timeout: float = 120,
     poll_interval: float = 0.5,
     socket_path: str | Path | None = None,
+    host: str | None = None,
+    local: bool = False,
 ) -> dict[str, Any]:
     """向 Antigravity App 中指定的已有会话发送消息，返回回执并可选核对收件、等待回复或异步回调通知。"""
     if not isinstance(prompt, str) or not prompt.strip():
@@ -841,16 +950,36 @@ async def send(
         raise ValueError("wait_receipt 必须是布尔值")
     if wait and wait_receipt:
         raise ValueError("wait 与 wait_receipt 不能同时为 True")
-    notify_resolved: tuple[str, str] | None = None
     if notify is not None:
         if wait:
             raise ValueError("wait 与 notify 不能同时使用")
+        if not isinstance(notify, str) or not notify.strip():
+            raise ValueError("notify 目标不能为空")
         validate_seconds(notify_timeout, name="notify_timeout")
-        notify_resolved = resolve_notify_target(notify)
     waiting = wait or wait_receipt
     seconds = validate_seconds(timeout, allow_zero=waiting)
     if waiting:
         validate_seconds(poll_interval, name="poll_interval")
+    remote = await maybe_run_remote(
+        "send",
+        conversation_id,
+        prompt,
+        host=host,
+        local=local,
+        flags={
+            "--title": title,
+            "--wait": wait,
+            "--wait-receipt": wait_receipt,
+            "--notify": notify,
+            "--notify-timeout": notify_timeout if notify is not None else None,
+            "--poll-interval": poll_interval if waiting else None,
+            "--socket": socket_path,
+            "--timeout": seconds,
+        },
+    )
+    if remote is not None:
+        return remote
+    notify_resolved: tuple[str, str] | None = resolve_notify_target(notify) if notify is not None else None
 
     pre_timeout = max(5.0, min(15.0, seconds)) if (waiting and seconds) else (min(15.0, seconds) if seconds else 15.0)
     resolved = await resolve_conversation(
@@ -977,6 +1106,7 @@ async def send(
             timeout=seconds,
             poll_interval=poll_interval,
             socket_path=socket_path,
+            local=True,
         )
     except asyncio.CancelledError as cancelled:
         if wait_receipt:
@@ -1036,6 +1166,8 @@ async def read(
     full: bool = False,
     socket_path: str | Path | None = None,
     timeout: float = 15,
+    host: str | None = None,
+    local: bool = False,
 ) -> dict[str, Any]:
     """读取指定 Antigravity App 桌面会话的转录步骤和当前运行状态。"""
     if isinstance(from_step, bool) or not isinstance(from_step, int) or from_step < 0:
@@ -1045,6 +1177,21 @@ async def read(
     if not isinstance(full, bool):
         raise ValueError("full 必须是布尔值")
     seconds = validate_seconds(timeout)
+    remote = await maybe_run_remote(
+        "read",
+        conversation_id,
+        host=host,
+        local=local,
+        flags={
+            "--from-step": from_step,
+            "--limit": limit,
+            "--full": full,
+            "--socket": socket_path,
+            "--timeout": seconds,
+        },
+    )
+    if remote is not None:
+        return remote
 
     resolved = await resolve_conversation(
         conversation_id,
@@ -1130,11 +1277,22 @@ async def last(
     chars: int = 4000,
     socket_path: str | Path | None = None,
     timeout: float = 15,
+    host: str | None = None,
+    local: bool = False,
 ) -> dict[str, Any]:
     """读取指定 Antigravity App 桌面会话的最近一条助手回复与当前状态。"""
     if isinstance(chars, bool) or not isinstance(chars, int) or chars < 0:
         raise ValueError("chars 必须是非负整数")
     seconds = validate_seconds(timeout)
+    remote = await maybe_run_remote(
+        "last",
+        conversation_id,
+        host=host,
+        local=local,
+        flags={"--chars": chars, "--socket": socket_path, "--timeout": seconds},
+    )
+    if remote is not None:
+        return remote
 
     resolved = await resolve_conversation(
         conversation_id,
@@ -1194,6 +1352,8 @@ async def update(
     group_id: str | None = None,
     socket_path: str | Path | None = None,
     timeout: float = 15,
+    host: str | None = None,
+    local: bool = False,
 ) -> dict[str, Any]:
     """更新指定 Antigravity App 桌面会话的标题、归档、置顶、加星、标签或分组。"""
     annotations: dict[str, Any] = {}
@@ -1219,6 +1379,30 @@ async def update(
         raise ValueError("至少需要指定一项要更新的属性")
 
     seconds = validate_seconds(timeout)
+    target_host, _ = resolve_route_target(host, local)
+    if target_host != "local" and tags is not None and len(annotations["tags"]) == 0:
+        raise ValueError("远端更新暂不支持通过空 tags 清空标签")
+    remote = await maybe_run_remote(
+        "update",
+        conversation_id,
+        host=host,
+        local=local,
+        flags={
+            "--title": annotations.get("title"),
+            "--archived": True if archived is True else None,
+            "--unarchived": True if archived is False else None,
+            "--pinned": True if pinned is True else None,
+            "--unpinned": True if pinned is False else None,
+            "--starred": True if starred is True else None,
+            "--unstarred": True if starred is False else None,
+            "--tag": annotations.get("tags"),
+            "--group-id": annotations.get("conversationGroupId"),
+            "--socket": socket_path,
+            "--timeout": seconds,
+        },
+    )
+    if remote is not None:
+        return remote
     resolved = await resolve_conversation(
         conversation_id,
         include_archived=True,
@@ -1252,11 +1436,24 @@ async def rename(
     *,
     socket_path: str | Path | None = None,
     timeout: float = 15,
+    host: str | None = None,
+    local: bool = False,
 ) -> dict[str, Any]:
     """重命名指定 Antigravity App 桌面会话。"""
     if not isinstance(title, str) or not title.strip():
         raise ValueError("title 不能为空")
-    return await update(conversation_id, title=title.strip(), socket_path=socket_path, timeout=timeout)
+    seconds = validate_seconds(timeout)
+    remote = await maybe_run_remote(
+        "rename",
+        conversation_id,
+        title.strip(),
+        host=host,
+        local=local,
+        flags={"--socket": socket_path, "--timeout": seconds},
+    )
+    if remote is not None:
+        return remote
+    return await update(conversation_id, title=title.strip(), socket_path=socket_path, timeout=seconds, local=True)
 
 
 async def archive(
@@ -1265,9 +1462,23 @@ async def archive(
     archived: bool = True,
     socket_path: str | Path | None = None,
     timeout: float = 15,
+    host: str | None = None,
+    local: bool = False,
 ) -> dict[str, Any]:
     """归档或取消归档指定 Antigravity App 桌面会话。"""
-    return await update(conversation_id, archived=archived, socket_path=socket_path, timeout=timeout)
+    if not isinstance(archived, bool):
+        raise ValueError("archived 必须是布尔值")
+    seconds = validate_seconds(timeout)
+    remote = await maybe_run_remote(
+        "archive",
+        conversation_id,
+        host=host,
+        local=local,
+        flags={"--unarchive": not archived, "--socket": socket_path, "--timeout": seconds},
+    )
+    if remote is not None:
+        return remote
+    return await update(conversation_id, archived=archived, socket_path=socket_path, timeout=seconds, local=True)
 
 
 async def delete(
@@ -1275,9 +1486,20 @@ async def delete(
     *,
     socket_path: str | Path | None = None,
     timeout: float = 15,
+    host: str | None = None,
+    local: bool = False,
 ) -> dict[str, Any]:
     """永久删除指定 Antigravity App 桌面会话（不可撤销）。"""
     seconds = validate_seconds(timeout)
+    remote = await maybe_run_remote(
+        "delete",
+        conversation_id,
+        host=host,
+        local=local,
+        flags={"--socket": socket_path, "--timeout": seconds},
+    )
+    if remote is not None:
+        return remote
     resolved = await resolve_conversation(
         conversation_id,
         include_archived=True,
@@ -1294,3 +1516,43 @@ async def delete(
         socket_path=socket_path,
         timeout=seconds,
     )
+
+
+async def hosts() -> dict[str, Any]:
+    """列出可用的 SSH 主机别名与当前默认目标机器。"""
+    return await invoke_launcher(["hosts", "--json"])
+
+
+async def _pin_target(command: str, name: str | None = None, *, clear: bool = False) -> dict[str, Any]:
+    if not isinstance(clear, bool):
+        raise ValueError("clear 必须是布尔值")
+    if name is not None and (not isinstance(name, str) or not name.strip()):
+        raise ValueError("name 不能为空")
+    argv = [command]
+    if clear:
+        argv.append("--clear")
+    argv.append("--json")
+    if name is not None:
+        argv.extend(["--", name.strip()])
+    return await invoke_launcher(argv)
+
+
+async def use(name: str | None = None, *, clear: bool = False) -> dict[str, Any]:
+    """查看或设置 agy-use 的默认目标机器（主机别名或 local）。"""
+    return await _pin_target("use", name, clear=clear)
+
+
+async def pin(name: str | None = None, *, clear: bool = False) -> dict[str, Any]:
+    """设置 agy-use 的默认目标机器（use 的别名）。"""
+    return await _pin_target("pin", name, clear=clear)
+
+
+async def capabilities(*, host: str | None = None, local: bool = False) -> dict[str, Any]:
+    """读取本机或指定远端主机上 agy-use 的能力握手信息。"""
+    target, pin_error = resolve_route_target(host, local)
+    if pin_error is not None:
+        return pin_error
+    if target == "local":
+        return await invoke_launcher(["--local", "--capabilities", "--json"])
+    assert target is not None
+    return await invoke_launcher(["-H", target, "--capabilities", "--json"], target=target)

@@ -534,6 +534,14 @@ class Screenshots(TargetCase):
         self.assertEqual(Path(local).read_bytes(), source.read_bytes())
         self.assertTrue(Path(local).is_absolute())
 
+    def test_agy_use_text_slots_and_boolean_options(self):
+        with mock.patch.object(ssh, "run_remote", return_value=0) as run:
+            _, code, _, _ = self.call("agy-use", "-H", "alpha", "send", "--wait", "11112222", "say -H beta")
+        self.assertEqual(code, 0)
+        self.assertEqual(run.call_args.args[0], "alpha")
+        _, err_code, _, _ = self.call("agy-use", "sessions", "-H", "alpha")
+        self.assertEqual(err_code, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

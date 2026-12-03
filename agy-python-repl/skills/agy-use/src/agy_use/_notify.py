@@ -13,6 +13,8 @@ import time
 from typing import Any, Callable
 import uuid
 
+from ._remote import maybe_run_remote
+
 
 def _default_watch_dir() -> Path:
     xdg = os.environ.get("XDG_STATE_HOME")
@@ -255,8 +257,20 @@ async def notify_status(
     watch_id: str | None = None,
     *,
     state_dir: str | Path | None = None,
+    host: str | None = None,
+    local: bool = False,
 ) -> dict[str, Any]:
     """查询指定或最近一次异步完成回调（--notify）的等待与投递状态。"""
+    pos = (watch_id,) if watch_id else ()
+    remote = await maybe_run_remote(
+        "notify-status",
+        *pos,
+        host=host,
+        local=local,
+        flags={"--state-dir": state_dir},
+    )
+    if remote is not None:
+        return remote
     wdir = _watch_dir(state_dir)
     if watch_id:
         path = wdir / f"{watch_id}.json"

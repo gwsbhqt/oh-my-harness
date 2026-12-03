@@ -50,7 +50,7 @@ waited_receipt = await skills.agy_use.wait(receipt["conversation_id"], since_ste
 
 ## 读取回复与管理桌面会话
 
-`read` 读取同一 `conversation_id` 对应的本地 `transcript.jsonl`（或完整转录）及实时 `run_state`，`last` 返回最近一条助手回复并标明是否截断。`rename`、`archive`、`update` 和 `delete` 只在用户明确授权时对指定会话执行；`delete` 不可撤销。
+`read` 读取同一 `conversation_id` 对应的本地 `transcript.jsonl`（或完整转录）及实时 `run_state`，返回 `steps`（每步含 `step_index`、`type` 及 `content`/`response`/`answer`）、`total_steps`、`last_step_index`、`has_more` 与 `diagnosis`；`last` 返回最近一条助手回复（正文在 `response` 字段，附 `reply_step_index`、`last_step_index`、`total_chars`、`truncated`）。`sessions` 返回 `sessions` 列表与 `meta`。`rename`、`archive`、`update` 和 `delete` 只在用户明确授权时对指定会话执行；`delete` 不可撤销。
 
 ```python
 steps = await skills.agy_use.read("11112222", from_step=0, limit=20)
@@ -72,12 +72,18 @@ status = await skills.agy_use.restart_status(request_id=job["request_id"])
 
 ## 跨机器控制（`-H` / `hosts` / `use`）
 
-命令行入口支持与 `dsh-use` 共用的 SSH 远程路由：通过 `-H <主机别名>` 单次转发到远端执行 `agy-use`（如 `doctor`、`health`、`sessions`、`send`、`restart`），用 `hosts` 查看可用主机，用 `use <主机别名|local>` 切换默认目标机器，用 `--local` 强制本机执行。
+支持与 `dsh-use` 共用的 SSH 远程路由：单次转发到远端执行 `agy-use`（如 `doctor`、`health`、`sessions`、`read`、`last`、`send`、`archive`、`restart`；命令行传 `-H <主机别名>`，Python 传 `host="alpha"`），用 `hosts` 查看可用主机（返回 `target` 与 `hosts`），用 `use` 切换默认目标机器（传主机别名或 `local`，`clear=True` / `--clear` 清除默认设置），用 `--local`（Python 传 `local=True`）强制本机执行。默认机器只属于 `agy-use`，先查再改，远端失败不退回本机。
 
 ```python
-# 跨机器路由由 agy-use CLI 经共用 SSH 传输层转发；在 Python 环境中可直接调用 CLI：
-# await bash("agy-use -H alpha doctor")
-# await bash("agy-use -H alpha sessions --limit 10")
+avail = await skills.agy_use.hosts()
+diag = await skills.agy_use.doctor(host="alpha")
+listed = await skills.agy_use.sessions(limit=10, host="alpha")
+reply = await skills.agy_use.last("11112222", chars=4000, host="alpha")
+steps = await skills.agy_use.read("11112222", from_step=0, limit=20, host="alpha")
+sent = await skills.agy_use.send("11112222", "请继续核对上一轮结果。", wait=True, host="alpha")
+archived = await skills.agy_use.archive("11112222", host="alpha")
+job = await skills.agy_use.restart(detach=True, host="alpha")
+pinned = await skills.agy_use.use()
 ```
 
 ## 异步完成回调（`--notify`）

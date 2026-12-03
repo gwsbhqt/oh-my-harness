@@ -11,6 +11,8 @@
 
 所有 Python 函数均为异步函数，使用 `await skills.agy_use.<函数>(...)`。`timeout` 单位均为秒，`wait`、`new`、`send` 支持 `timeout=0` 表示一直等待到本轮结束；其余操作要求有限正数秒。
 
+除 `hosts` / `use` / `pin` 外，所有函数与命令均支持跨机器参数 `host: str | None = None`（CLI `-H/--host`）与 `local: bool = False`（CLI `--local`），与 `dsh-use` 共用 `agentkit.remote` SSH 转发层及各自的 `pin.json`（`${XDG_STATE_HOME:-~/.local/state}/agy-use/pin.json`）。`host` 与 `local=True` 互斥；未传时读取 `pin.json`，配置文件损坏或不可读时返回 `invalid-pin`，绝不静默退回本机。CLI 始终输出 JSON，子命令亦接受 `--json` 选项。
+
 | Python 函数 | `agy-use` 子命令 | 底层官方入口 |
 | --- | --- | --- |
 | `health(*, socket_path=None, timeout=10)` | `health [--socket PATH] [--timeout 秒]` | Sidecar `ConversationService/ListConversations` + `agentapi` 检查 |
@@ -25,6 +27,22 @@
 | `archive(conversation_id, *, archived=True, ...)` | `archive 会话编号 [--unarchive]` | `ConversationService/UpdateConversation` |
 | `update(conversation_id, *, title=None, archived=None, pinned=None, starred=None, tags=None, group_id=None, ...)` | `update 会话编号 [属性选项...]` | `ConversationService/UpdateConversation` |
 | `delete(conversation_id, ...)` | `delete 会话编号` | `ConversationService/DeleteConversation` |
+| `doctor(*, home=None, socket_path=None, timeout=10, offline=False, host=None, local=False)` | `doctor [--offline] [--home DIR] [--socket PATH] [--timeout 秒]` | 离线目录/配置检查 + Sidecar `health` |
+| `restart(*, app_path=None, before=None, detach=False, timeout=90, quit_timeout=30, ..., host=None, local=False)` | `restart [--app PATH] [--before CMD] [--detach] [--skip-doctor]` | 优雅退出并重拉 Antigravity App |
+| `restart_status(*, request_id=None, state_dir=None, host=None, local=False)` | `restart-status [--request-id UUID] [--state-dir DIR]` | 读取重启状态文件 |
+| `notify_status(watch_id=None, *, state_dir=None, host=None, local=False)` | `notify-status [WATCH_ID] [--state-dir DIR]` | 读取 `--notify` 回调监视记录 |
+| `hosts()` | `hosts [--json]` | 列出 `~/.ssh/config` 主机别名与当前默认目标 |
+| `use(name=None, *, clear=False)` / `pin(name=None, *, clear=False)` | `use [主机别名\|local] [--clear] [--json]` / `pin ...` | 查看或设置 `agy-use` 默认目标机器 |
+| `capabilities(*, host=None, local=False)` | `[--local] --capabilities --json` | 读取本机或远端离线能力握手信息 |
+
+### 常用返回字段
+
+- `sessions`：`ok`、`sessions`（含 `id`、`title`、`summary`、`run_state`、`archived`、`pinned`、`starred`、`tags`）、`meta`（`shown`、`matched`、`include_archived`、`next_page_token`）。
+- `get`：`ok`、`conversation_id`、`conversation`、`raw_conversation`、`metadata`、`transcript`（`exists`、`path`、`total_steps`、`last_step_index`、`last_response_preview`）。
+- `read`：`ok`、`conversation_id`、`conversation`、`total_steps`、`last_step_index`、`has_more`、`diagnosis`、`steps`（每步含 `step_index`、`type`、`source`、`status`、`created_at` 及正文 `content`/`response`/`answer`）。
+- `last`：`ok`、`conversation_id`、`conversation`、`response`（最近一条 `PLANNER_RESPONSE` 正文）、`reply_step_index`、`last_step_index`、`total_chars`、`truncated`、`model`、`created_at`。
+- `new` / `send` / `wait`：`ok`、`status`、`timed_out`、`receipt`（`conversation_id`、`since_step`、`prompt`）、`receipt_confirmed`、`receipt_step_index`、`reply`、`reply_step_index`、`diagnosis`（启用 `--notify` 时附 `notify.watch_id`）。
+- `hosts` / `use` / `pin`：`ok`、`tool`（`"agy-use"`）、`target`（当前默认目标，`"local"` 或主机别名）；`hosts` 另含 `hosts` 列表。
 
 ### 目标定位与送达核实约定
 

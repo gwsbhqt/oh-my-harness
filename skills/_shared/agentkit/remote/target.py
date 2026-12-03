@@ -98,7 +98,16 @@ _BOOLEAN_OPTIONS = {
     "--no-webmode", "--allow-newline", "--request", "--help", "-h", "--dry-run", "--restart",
     "--reveal", "--dead", "--no-ip", "--used", "--no-check", "--authorized", "--require-focus",
     "--system", "--if-idle", "--quiet", "--check", "--settled", "--sound", "--no-title",
-    "--no-body", "--no-sound",
+    "--no-body", "--no-sound", "--include-archived", "--active-only", "--no-metadata",
+    "--wait", "--wait-receipt", "--allow-user-input", "--receipt-only", "--unarchive",
+    "--archived", "--unarchived", "--pinned", "--unpinned", "--starred", "--unstarred",
+    "--offline", "--skip-doctor",
+}
+
+_TOOL_TEXT_SLOTS = {
+    "dsh-use": {"send": (2,), "chat": (2,), "notice": (2,), "new": (2,), "rename": (2,), "answer": (2,)},
+    "agy-use": {"send": (2,), "new": (1,), "rename": (2,)},
+    "computer-use": {"type": (2,), "paste": (2,), "clip": (1,), "set": (3,), "selecttext": (3,)},
 }
 
 
@@ -109,8 +118,7 @@ def _reject_misplaced_route(args, tool):
         return
     command = words[command_at]
     # Only actual text positions may contain literal routing words; no global rescan of payload.
-    text_slots = ({"send": (2,), "chat": (2,), "notice": (2,), "new": (2,), "rename": (2,), "answer": (2,)}
-                  if tool == "dsh-use" else {"type": (2,), "paste": (2,), "clip": (1,), "set": (3,), "selecttext": (3,)})
+    text_slots = _TOOL_TEXT_SLOTS.get(tool, _TOOL_TEXT_SLOTS["computer-use"])
     positional = 0
     i = command_at + 1
     while i < len(words):

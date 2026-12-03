@@ -3,19 +3,23 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import inspect
 import json
 import sys
 from typing import Any
 
 from . import (
     archive,
+    capabilities,
     delete,
     doctor,
     get,
     health,
+    hosts,
     last,
     new,
     notify_status,
+    pin,
     read,
     rename,
     restart,
@@ -23,6 +27,7 @@ from . import (
     send,
     sessions,
     update,
+    use,
     wait,
 )
 
@@ -38,10 +43,15 @@ async def _invoke(function: Any, args: dict[str, Any]) -> dict[str, Any]:
         raise
 
 
+def _add_json_flag(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="以 JSON 格式输出结果（默认即 JSON）")
+
+
 def _add_app_common(parser: argparse.ArgumentParser, *, unbounded_timeout: bool = False) -> None:
     parser.add_argument("--socket", dest="socket_path", help="指定 Sidecar Unix 套接字路径")
     timeout_help = "等待秒数；0 表示一直等到本轮完成" if unbounded_timeout else "等待秒数，须大于 0"
     parser.add_argument("--timeout", type=float, default=argparse.SUPPRESS, metavar="SECONDS", help=timeout_help)
+    _add_json_flag(parser)
 
 
 def _exit_code(receipt: dict[str, Any]) -> int:
@@ -52,7 +62,7 @@ def _exit_code(receipt: dict[str, Any]) -> int:
     err = receipt.get("error_code")
     if err in ("sidecar-unavailable", "ls-unreachable"):
         return 69
-    if err in ("invalid-argument", "target-not-found", "ambiguous-target", "incomplete-prefix-scan"):
+    if err in ("invalid-argument", "invalid-pin", "target-not-found", "ambiguous-target", "incomplete-prefix-scan"):
         return 2
     return 1
 
@@ -184,11 +194,28 @@ def _build_parser() -> argparse.ArgumentParser:
     p.set_defaults(function=restart_status)
     p.add_argument("--request-id", help="核对指定 request_id 的重启状态")
     p.add_argument("--state-dir", help="覆盖重启状态记录目录")
+    _add_json_flag(p)
 
     p = commands.add_parser("notify-status", help=notify_status.__doc__, description=notify_status.__doc__, allow_abbrev=False)
     p.set_defaults(function=notify_status)
     p.add_argument("watch_id", nargs="?", help="回调 watch_id（省略则查最近一条）")
     p.add_argument("--state-dir", help="覆盖状态记录目录")
+    _add_json_flag(p)
+
+    p = commands.add_parser("hosts", help=hosts.__doc__, description=hosts.__doc__, allow_abbrev=False)
+    p.set_defaults(function=hosts)
+    _add_json_flag(p)
+
+    for cmd_name, cmd_fn in (("use", use), ("pin", pin)):
+        p = commands.add_parser(cmd_name, help=cmd_fn.__doc__, description=cmd_fn.__doc__, allow_abbrev=False)
+        p.set_defaults(function=cmd_fn)
+        p.add_argument("name", nargs="?", help="目标主机别名或 local")
+        p.add_argument("--clear", action="store_true", help="清除默认机器设置，恢复本机")
+        _add_json_flag(p)
+
+    p = commands.add_parser("capabilities", help=capabilities.__doc__, description=capabilities.__doc__, allow_abbrev=False)
+    p.set_defaults(function=capabilities)
+    _add_json_flag(p)
 
     return parser
 
@@ -201,6 +228,9 @@ def main(argv: list[str] | None = None) -> int:
     args = vars(parser.parse_args(raw))
     function = args.pop("function")
     args.pop("action")
+    args.pop("json", None)
+    if "local" in inspect.signature(function).parameters:
+        args["local"] = True
     try:
         receipt = asyncio.run(_invoke(function, args))
     except (ValueError, OSError) as error:
