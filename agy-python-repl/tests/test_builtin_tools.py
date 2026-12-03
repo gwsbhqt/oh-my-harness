@@ -82,6 +82,12 @@ err
         self.assertIn("'edit'", res["result"])
         self.assertIn("batch rejected", res["result"])
         self.assertEqual(target.read_text(encoding="utf-8"), "one\ntwo\nthree\n")
+        bad = await manager.run_code(
+            "try:\n    await edit('atomic.txt', edits=[{'old': 'one', 'new': 'ONE'}])\nexcept ToolCallError as exc:\n    msg = str(exc)\nmsg",
+            cwd=self.workspace,
+        )
+        self.assertIn("unsupported fields (new, old)", bad["result"])
+        self.assertIn("old_string, new_string", bad["result"])
 
     async def test_parallel_bash_timeout_and_helpers_introspection(self) -> None:
         manager = self.new_manager()

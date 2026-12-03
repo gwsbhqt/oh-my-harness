@@ -320,7 +320,7 @@ _HELP_TOPICS: dict[str, str] = {
         "Prebound async tools:\n"
         "  await read(path, offset=1, limit=2000) -> .lines, .text, .totalLines\n"
         "  await write(path, content) -> .path, .operation, .bytes, .lines\n"
-        "  await edit(path, old, new, replace_all=False) or edits=[...] -> .diff, .results\n"
+        "  await edit(path, old, new, replace_all=False) or edits=[{'old_string': ..., 'new_string': ...}] -> .diff, .results\n"
         "  await bash(cmd, description=None, *, workdir=None, timeoutMs=None, env=None) -> .ok, .summary(), .errors(), .tail(), .exitCode, .stdout.text, .stderr.text\n"
         "  await glob(pattern, path=None, *, scope='normal', limit=1000) -> .paths, .iter_paths()\n"
         "  await grep(pattern, path=None, *, include=None, scope='normal', limit=250) -> .matches, .paths"

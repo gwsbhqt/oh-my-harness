@@ -447,10 +447,15 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
             state, _ = await self.tool(client, "kernel_state", action="snapshot")
             self.assertEqual({item["name"] for item in state["skipped"]}, {"m", "reader", "gen"})
 
-            mixed, mixed_text = await self.cell(client, "import sqlite3\nconn = sqlite3.connect(':memory:')\n8")
+            quiet_under, quiet_text = await self.cell(client, "import sqlite3\n_conn = sqlite3.connect(':memory:')\n7")
+            self.assertNotIn("snapshot_skipped_count", quiet_under)
+            self.assertNotIn("Variables skipped in snapshot", quiet_text)
+
+            mixed, mixed_text = await self.cell(client, "conn = sqlite3.connect(':memory:')\n8")
             self.assertEqual(mixed["snapshot_skipped_count"], 1)
             self.assertEqual(mixed["snapshot_skipped_names"], ["conn"])
             self.assertIn("Variables skipped in snapshot: 1 (conn)", mixed_text)
+            self.assertNotIn("_conn", mixed_text)
             self.assertNotIn("reader", mixed_text)
 
     async def test_failed_restore_is_visible_even_when_the_cell_succeeds(self) -> None:

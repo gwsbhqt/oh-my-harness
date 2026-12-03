@@ -37,8 +37,13 @@ def is_ephemeral_skip_reason(reason: str) -> bool:
 
 
 def filter_actionable_skipped(skipped: list[dict[str, str]]) -> list[dict[str, str]]:
-    """Drop benign ephemeral skip records while retaining unexpected unpicklable user state."""
-    return [item for item in skipped if not is_ephemeral_skip_reason(item.get("reason", ""))]
+    """Drop benign ephemeral skip records and underscore-prefixed scratch handles."""
+    return [
+        item
+        for item in skipped
+        if not str(item.get("name", "")).startswith("_")
+        and not is_ephemeral_skip_reason(item.get("reason", ""))
+    ]
 
 
 class SnapshotStoreError(OSError):

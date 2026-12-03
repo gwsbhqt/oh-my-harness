@@ -918,8 +918,8 @@ async def _edit_impl(payload: dict[str, Any]) -> _ToolResult:
         edits = raw_edits
 
     for i, change in enumerate(edits):
-        if set(change) - {"old_string", "new_string", "replace_all"}:
-            raise ToolCallError("edit", f"change {i + 1} has unsupported fields")
+        if bad := sorted(set(change) - {"old_string", "new_string", "replace_all"}):
+            raise ToolCallError("edit", f"change {i + 1} has unsupported fields ({", ".join(bad)}); expected {{old_string, new_string[, replace_all]}}")
         if not isinstance(change.get("old_string"), str) or not isinstance(change.get("new_string"), str):
             raise ToolCallError("edit", f"change {i + 1} old_string and new_string must both be strings")
         if not change["old_string"]:
@@ -1595,7 +1595,7 @@ def create_builtin_tools(*, capture_dir: Path | None = None) -> dict[str, Any]:
         "read": BuiltinTool("read", "await read(path, *, offset=1, limit=2000) -> numbered lines and .text for this page"),
         "write": BuiltinTool("write", "await write(path, content) -> UTF-8 create/update receipt with before and after"),
         "edit": BuiltinTool("edit", "await edit(path, old_string, new_string, *, replace_all=False) "
-                                    "or await edit(path, edits=[...]) -> literal changes, checked before writing"),
+                                    "or await edit(path, edits=[{'old_string': ..., 'new_string': ...}]) -> literal changes, checked before writing"),
         "bash": BuiltinTool("bash", "await bash(command, description=None, *, workdir=None, stdin=None, "
                                     "timeoutMs=None, env=None) -> foreground result; a timeout stops the local "
                                     "process group (cwd and timeout_ms are aliases)", capture_dir=capture_dir),

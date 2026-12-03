@@ -255,6 +255,7 @@ class SnapshotStoreTests(unittest.TestCase):
         records = [
             {"name": "m", "reason": "TypeError: cannot pickle 're.Match' object"},
             {"name": "reader", "reason": "TypeError: cannot pickle '_csv.reader' object"},
+            {"name": "_conn", "reason": "TypeError: cannot pickle 'sqlite3.Connection' object"},
             {"name": "conn", "reason": "TypeError: cannot pickle 'sqlite3.Connection' object"},
             {"name": "fn", "reason": "NameError: name 'Sequence' is not defined"},
         ]
