@@ -148,6 +148,25 @@ def _clip_match_item(item: Any) -> Any:
 class _GrepMatch(_NestedResult, GrepLocation):
     __slots__ = ()
 
+    def __getattr__(self, name: str) -> Any:
+        if not name.startswith("_") and name not in self:
+            if name == "text":
+                raise AttributeError(
+                    "'text' is not a key of grep().matches item; "
+                    "use .line for line text and .lineNumber for line number (keys: 'path', 'lineNumber', 'line')"
+                )
+            if name in ("line_number", "lineno"):
+                raise AttributeError(
+                    f"{name!r} is not a key of grep().matches item; "
+                    "use .lineNumber (keys: 'path', 'lineNumber', 'line')"
+                )
+            if hasattr(str, name):
+                raise AttributeError(
+                    f"{name!r} is not a key of grep().matches item (keys: 'path', 'lineNumber', 'line'); "
+                    f"use item.line.{name}(...)"
+                )
+        return super().__getattr__(name)
+
 
 class _SearchMatch(_GrepMatch):
     """Single grep match dict that previews long lines around the matched span."""
@@ -176,6 +195,14 @@ class _ReadLine(_NestedResult):
     """Single read line dict that clips only displayed text while preserving full stored text."""
 
     __slots__ = ()
+
+    def __getattr__(self, name: str) -> Any:
+        if not name.startswith("_") and name not in self and hasattr(str, name):
+            raise AttributeError(
+                f"{name!r} is not a key of read().lines item (keys: 'number', 'text'); "
+                f"use item.text.{name}(...) or page.text.splitlines()"
+            )
+        return super().__getattr__(name)
 
     @recursive_repr("{...}")
     def _render(self) -> str:

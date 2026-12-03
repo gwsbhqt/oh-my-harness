@@ -98,8 +98,35 @@ def _display_path(raw: str, root: str | None) -> str:
     return raw
 
 
+class _ReadManyFiles(_NestedResult):
+    __slots__ = ()
+
+    def __getattr__(self, name: str) -> Any:
+        if not name.startswith("_") and name not in self and name in ("lines", "text", "totalLines"):
+            raise AttributeError(
+                f"read_many().files is a {{path: read_result}} dict, not a single read result; "
+                f"access r.files[path].{name} or iterate r.files.items()"
+            )
+        return super().__getattr__(name)
+
+
 class _ReadManyResult(_ToolResult):
     __slots__ = ()
+
+    def __missing__(self, key: Any) -> Any:
+        if isinstance(key, str) and (key in self.get("files", {}) or key in self.get("errors", {}) or "/" in key):
+            raise KeyError(
+                f"{key!r} is not a top-level key of read_many(); access r.files[{key!r}] "
+                "(top-level keys: 'files', 'errors', 'totalFiles', 'totalLines', 'totalBytes')"
+            )
+        return super().__missing__(key)
+
+    def __getattr__(self, name: str) -> Any:
+        if not name.startswith("_") and name not in self and name in ("lines", "text"):
+            raise AttributeError(
+                f"{name!r} is not a top-level attribute of read_many(); access r.files[path].{name}"
+            )
+        return super().__getattr__(name)
 
     def _render(self) -> str:
         files = self["files"]
@@ -241,7 +268,7 @@ async def read_many(
                 errors[raw_path] = str(exc)
 
     await asyncio.gather(*(_one(p) for p in unique_paths))
-    ordered_files = _NestedResult((p, files[p]) for p in unique_paths if p in files)
+    ordered_files = _ReadManyFiles((p, files[p]) for p in unique_paths if p in files)
     ordered_errors = _NestedResult((p, errors[p]) for p in unique_paths if p in errors)
     total_lines = sum(len(page["lines"]) for page in ordered_files.values())
     total_bytes = sum(len(page.text.encode("utf-8", errors="replace")) for page in ordered_files.values())
@@ -612,4 +639,4 @@ def profile(value: Any, *, max_cols: int = 30, top_k: int = 5) -> _ProfileResult
     return _ProfileResult(kind="scalar", type=type(value).__name__, count=1, sample=_short_val(value, 120))
 
 
-INSPECT_RESULT_DICT_TYPES = (_ReadManyResult, _OutlineResult, _ProfileResult)
+INSPECT_RESULT_DICT_TYPES = (_ReadManyFiles, _ReadManyResult, _OutlineResult, _ProfileResult)

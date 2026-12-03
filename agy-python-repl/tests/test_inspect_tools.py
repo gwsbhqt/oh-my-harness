@@ -42,6 +42,12 @@ class InspectToolsTests(unittest.IsolatedAsyncioTestCase):
             res["result"],
             "(2, 4, ['repo/alpha.py'], ['repo/absent.txt', 'repo/binary.bin'], False, 5)",
         )
+        r_files = await manager.run_code("batch.files.lines", cwd=self.workspace)
+        self.assertEqual(r_files["status"], "error", r_files)
+        self.assertIn("r.files[path].lines", r_files["error"]["evalue"])
+        r_idx = await manager.run_code("batch['repo/alpha.py']", cwd=self.workspace)
+        self.assertEqual(r_idx["status"], "error", r_idx)
+        self.assertIn("r.files['repo/alpha.py']", r_idx["error"]["evalue"])
 
     async def test_outline_extracts_python_js_markdown_json_toml_and_respects_private(self) -> None:
         repo = self.workspace / "src"
