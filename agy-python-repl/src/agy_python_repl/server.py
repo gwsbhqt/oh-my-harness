@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -48,7 +49,14 @@ async def _lifespan(_app: FastMCP):
         await _manager.shutdown_all()
 
 
-mcp = FastMCP("agy-python-repl", lifespan=_lifespan)
+def _fastmcp_log_level() -> Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]:
+    level = os.environ.get("AGY_REPL_LOG_LEVEL", "WARNING").strip().upper()
+    if level in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
+        return level  # type: ignore[return-value]
+    return "WARNING"
+
+
+mcp = FastMCP("agy-python-repl", lifespan=_lifespan, log_level=_fastmcp_log_level())
 
 
 def _reply(receipt: dict[str, Any], text: str) -> CallToolResult:

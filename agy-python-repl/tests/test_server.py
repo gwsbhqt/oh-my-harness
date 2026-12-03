@@ -237,6 +237,19 @@ class AgyPythonReplTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.resolve_hook_call("run", call["args"])[1], Path(cwd))
                 self.assertEqual(self.run_hook("PostToolUse", {"conversationId": "conv-abc", "toolCall": call}), {})
 
+    def test_server_defaults_fastmcp_log_level_to_warning(self) -> None:
+        import importlib
+        from unittest.mock import patch
+        import agy_python_repl.server as server_mod
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("AGY_REPL_LOG_LEVEL", None)
+            importlib.reload(server_mod)
+            self.assertEqual(server_mod.mcp.settings.log_level, "WARNING")
+        with patch.dict(os.environ, {"AGY_REPL_LOG_LEVEL": "info"}, clear=False):
+            importlib.reload(server_mod)
+            self.assertEqual(server_mod.mcp.settings.log_level, "INFO")
+        importlib.reload(server_mod)
+
     def test_other_mcp_tools_keep_their_original_arguments(self) -> None:
         server = SERVER_NAME
         for call in (
