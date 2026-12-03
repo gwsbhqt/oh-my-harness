@@ -74,7 +74,7 @@ async def run_code(
     ))],
     timeout_seconds: Annotated[
         float | SkipJsonSchema[None],
-        Field(description=("An explicit limit covers kernel startup and the cell, in seconds. "
+        Field(description=("An explicit limit covers kernel startup and the cell, in seconds (AGY MCP calls cap at ~180s; keep <=150s). "
                            "If omitted, the cell gets 60 seconds after startup."), json_schema_extra={"default": 60.0}),
     ] = None,
     cwd: Annotated[str | None, Field(description="Optional working directory path; defaults to the conversation workspace.")] = None,

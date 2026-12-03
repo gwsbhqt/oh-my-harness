@@ -88,7 +88,7 @@ _REASONS = {
     ),
     "shell": (
         f"Blocked by repl: run this inside {RUN_CODE_TOOL} via r = await bash(...) "
-        "(pass timeout_seconds=180 on run for long tests/builds; avoid -v unless debugging one test). "
+        "(pass timeout_seconds=150 on run for long tests/builds, or use # host-shell if >150s; avoid -v unless debugging one test). "
         "Print 'ok' when r.ok, or r.summary() / r.errors() on failure—never dump passing logs into context. "
         "Use IsDaemon=True for background servers, or add # host-shell only if host terminal execution is strictly required."
     ),

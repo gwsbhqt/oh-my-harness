@@ -94,7 +94,8 @@ class ShellRedirectHookTests(unittest.TestCase):
                 self.assertEqual(res["decision"], "deny")
                 self.assertIn("await bash(...)", res["reason"])
                 self.assertIn("r.summary()", res["reason"])
-                self.assertIn("timeout_seconds=180", res["reason"])
+                self.assertIn("timeout_seconds=150", res["reason"])
+        self.assertIn("# host-shell", res["reason"])
 
     def test_cat_redirect_into_file_routes_to_shell_instead_of_inspect(self) -> None:
         res = REDIRECT.handle(_payload("cat template.txt > generated.txt"))
