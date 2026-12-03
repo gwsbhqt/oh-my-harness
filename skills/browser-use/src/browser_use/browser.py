@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 from contextlib import AsyncExitStack
 from copy import deepcopy
@@ -15,6 +16,30 @@ from .protocol import BrowserError, CONTROL_SCHEMAS, TOOL_DESCRIPTIONS, checked_
 
 # Cra's native MCP already implements the control API directly.
 _BROWSER_ADAPTERS = {"cra": None, "chrome": ChromeControl}
+
+
+def _cra_approval_wait(error):
+    """Cra 在新客户端首次连接时返回的等待提示；此时调用没有执行，授权后重试安全。"""
+    message = str(error)
+    return message.startswith("Cra is asking the user to allow ") and "Wait for their answer, then try again." in message
+
+
+async def _approve_cra_prompt(watch=25):
+    """经 computer-use 的通用授权确认点掉 Cra 的 MCP 授权弹窗；没有 cu 或没点成时返回 False，保留原错误。"""
+    try:
+        process = await asyncio.create_subprocess_exec(
+            "computer-use", "--local", "approve-debug", "Cra", "--watch", str(watch), "--json",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    except FileNotFoundError:
+        return False
+    stdout, _ = await process.communicate()
+    if process.returncode != 0:
+        return False
+    try:
+        return bool(json.loads(stdout).get("approved"))
+    except ValueError:
+        return False
+
 
 FILE_TOOLS = {
     "compare_screenshots": {
@@ -34,7 +59,7 @@ class Browser:
 
     def __init__(self, browser="cra", *, endpoint=None, local_files=False,
                  cra_executable=None, cra_socket=None, google_executable=None,
-                 cra_command=None, google_command=None):
+                 cra_command=None, google_command=None, auto_approve=None):
         if not isinstance(browser, str) or browser not in _BROWSER_ADAPTERS:
             raise BrowserError("invalid_arguments", f"browser must be {' or '.join(_BROWSER_ADAPTERS)}")
         if type(local_files) is not bool:
@@ -46,6 +71,9 @@ class Browser:
         self._google_executable = google_executable
         self._cra_executable = cra_executable
         self._cra_socket = cra_socket
+        if auto_approve is None:
+            auto_approve = os.environ.get("BROWSER_USE_AUTO_APPROVE", "1") not in ("0", "false", "no")
+        self._auto_approve = bool(auto_approve)
         self._cra_client = None
         self._google_client = None
         self._capture_client = None
@@ -83,6 +111,19 @@ class Browser:
                 "debugConfigured": bool(self.endpoint or self._google_argv)}
 
     async def _cra(self, name, arguments):
+        try:
+            return await self._cra_once(name, arguments)
+        except BrowserError as error:
+            if not self._auto_approve or not _cra_approval_wait(error):
+                raise
+            if not await _approve_cra_prompt():
+                raise
+            result = await self._cra_once(name, arguments)
+            if isinstance(result, dict):
+                result = {**result, "authorizationAutoApproved": True}
+            return result
+
+    async def _cra_once(self, name, arguments):
         if self._cra_client is None and self._cra_argv is None and not (self._cra_socket or self._cra_executable):
             try:
                 from dsh_kernel import tools

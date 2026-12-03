@@ -110,7 +110,8 @@ async def serve(browser, *, mcp):
 
 async def run(args):
     async with Browser(args.browser, endpoint=args.endpoint, google_executable=args.google_executable,
-                       cra_executable=args.cra_executable, cra_socket=args.cra_socket, local_files=args.local_files) as browser:
+                       cra_executable=args.cra_executable, cra_socket=args.cra_socket, local_files=args.local_files,
+                       auto_approve=not args.no_auto_approve) as browser:
         if args.operation in ("mcp", "session"):
             await serve(browser, mcp=args.operation == "mcp")
         elif args.operation == "tools":
@@ -132,6 +133,7 @@ def main(argv=None):
     parser.add_argument("--cra-executable", help="Official Cra executable")
     parser.add_argument("--google-executable", help="Installed chrome-devtools-mcp executable")
     parser.add_argument("--local-files", action="store_true", help="Confirm that the target Chrome shares this machine's files")
+    parser.add_argument("--no-auto-approve", action="store_true", help="Leave Cra's agent authorization prompt to the user instead of confirming it via computer-use")
     parser.add_argument("operation", help="tools, capabilities, session (JSON lines), mcp, or a tool name")
     parser.add_argument("arguments", nargs="?", default="{}", help="Tool arguments as JSON, or - for stdin")
     args = parser.parse_args(argv)

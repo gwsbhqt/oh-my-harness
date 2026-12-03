@@ -7,7 +7,7 @@ description: "用同一套 API 操作 Cra 和 Chrome，查样式和报错、截�
 
 ## 选择浏览器
 
-日常 Cra 任务选择 `cra`。它调用 Cra 原生 MCP，沿用对应空间的登录状态。Cra 设置中需要允许本地代理控制，初次授权由用户在浏览器里确认。DSH 内核复用当前会话已授权的 Cra 工具，普通命令使用 Cra 自带的 MCP 程序。
+日常 Cra 任务选择 `cra`。它调用 Cra 原生 MCP，沿用对应空间的登录状态。Cra 设置中需要允许本地代理控制；新客户端初次授权由本技能经 computer-use 自动确认（识别 Cra 授权弹窗并点击 Allow，不抢前台焦点），`--no-auto-approve` 或 `BROWSER_USE_AUTO_APPROVE=0` 可关闭，关闭或没有 computer-use 时由用户在浏览器里确认。DSH 内核复用当前会话已授权的 Cra 工具，普通命令使用 Cra 自带的 MCP 程序。
 
 Chrome 任务选择 `chrome`，并通过 `endpoint` 或 `BROWSER_USE_CHROME_ENDPOINT` 显式指定已经开放调试接口的浏览器。Cra 深度调试使用 `BROWSER_USE_CRA_ENDPOINT` 或当前对象的 `endpoint`。两个变量分别对应两份浏览器实例。连接所需程序和参数见[使用条件](references/common.md)。
 

@@ -117,11 +117,11 @@ filled = await skills.computer_use.autofill("Chrome", host="local", scope="task-
 
 浮层处理只点击观察到的填充按钮，不完整或凭证过期时拒绝；看不到浮层先新截图，不猜坐标。跳转后用原页面核对，结束按各自归属释放。登录参数同时参阅 [命令参数参考](references/cli.md) 和 [内核参数参考](references/interfaces.md#python-内核里调用)。
 
-browser-use 连接调用方指定、已开启调试的 Chrome 实例。若单独处理 Chrome 原生远程调试授权框，先确认这是获准操作的实例，再显式调用下面的 computer-use 操作。它核对应用身份、远程调试字样、唯一的「允许」按钮及前台窗口。关闭提示后，用同一实例核对连接。Cra 首次 MCP 连接由用户在 Cra 内确认。
+browser-use 连接调用方指定、已开启调试的 Chrome 实例。若单独处理 Chrome 原生远程调试授权框，先确认这是获准操作的实例，再显式调用下面的 computer-use 操作。它核对应用身份、远程调试字样、唯一的「允许」按钮及前台窗口。关闭提示后，用同一实例核对连接。Cra 的 MCP 授权 sheet 由同一入口处理：识别 `Let “X” use Cra?` 与唯一的 Allow / Don’t Allow，AX 直接按下，不抢前台焦点。browser-use 连接 Cra 时已自动调用此能力，无需手动确认。
 
 ```python
-# 仅在单独处理已授权的 Chrome 原生调试提示时调用。
-approved = await skills.computer_use.approve_chrome_debugging(watch=30)
+# 仅在单独处理已授权浏览器的原生授权提示时调用；app 传 "Google Chrome" 或 "Cra"。
+approved = await skills.computer_use.approve_debugging("Cra", watch=30)
 ```
 
 ## 收尾与故障

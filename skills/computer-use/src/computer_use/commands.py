@@ -71,7 +71,7 @@ def wrapper(argv):
             task = asyncio.current_task()
             asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, task.cancel)
             try:
-                return await computer_use.approve_chrome_debugging(
+                return await computer_use.approve_debugging(
                     ns.app, watch=ns.watch, host='local',
                     on_ready=lambda: print('computer-use: approve-debug ready', file=sys.stderr, flush=True))
             except asyncio.CancelledError:

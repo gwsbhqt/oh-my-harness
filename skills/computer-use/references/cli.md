@@ -117,4 +117,4 @@ JSON `snap` / `diff` 返回 `snapshot` 凭证，并报告 `truncated`、`timedOu
 
 文本用 `--` 分隔并原样放后面，例如 `computer-use type Finder --scope task-a --json -- --json`；换行须 `--allow-newline`。编号操作用 `--snapshot TOKEN`，TOKEN 来自刚才完整取态。只有明确需要前台时先告知再 `--front`；`--coord` 会动真鼠标也先告知。排障见 [权限与故障](troubleshooting.md)。
 
-`approve-debug "Google Chrome" [--watch 秒]` 是独立的原生授权框命令。它只在 Chrome 远程调试授权窗已在前台时点击唯一的允许按钮。框消失后需从所选调试地址另行核对连接。Cra 的首次 MCP 权限由用户在 Cra 中确认。
+`approve-debug APP [--watch 秒]` 是独立的浏览器授权弹窗命令，APP 传 `"Google Chrome"` 或 `"Cra"`。Chrome 分支只在远程调试授权窗已在前台时点击唯一的允许按钮；Cra 分支逐窗口发现 `Let “X” use Cra?` 授权 sheet，完整快照复核后 AX 按下 Allow，不抢前台焦点。框消失后需另行核对连接。
