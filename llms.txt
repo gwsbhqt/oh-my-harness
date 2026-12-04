@@ -20,7 +20,7 @@ The default documentation is Chinese (`README.md`); paired English docs (`*.en.m
 ### Tier 1 — Persistent Python Core
 - [python-repl-core](python-repl-core/README.en.md): Shared Prime kernel client, bounded preview, snapshot recovery, and skill dependency runtime.
 - [dsh-python-repl](dsh-python-repl/README.en.md): Persistent Python execution environment for DeepSeek Harness (replaces built-in TS PTC; upstream provenance in [dsh-python-repl/vendor/PROVENANCE.md](dsh-python-repl/vendor/PROVENANCE.md)).
-- [agy-python-repl](agy-python-repl/README.en.md): Antigravity MCP workbench with Kernel Inspector, `PreToolUse` command redirect hook, and `agy-use`.
+- [agy-python-repl](agy-python-repl/README.en.md): Antigravity MCP workbench with Kernel Inspector, `PreToolUse` command/skill/destructive-action guards, streaming AGY Monitor, and `agy-use`.
 
 ### Tier 2 — Multi-Session & Event Loops
 - [dsh-use](dsh-use/README.en.md): Local Unix socket, CLI, Python API, and MCP server for dispatch receipts, settled waits, notifications, and `dsh-supervise`.

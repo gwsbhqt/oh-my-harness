@@ -113,14 +113,14 @@ Components are organized in four tiers and installed individually:
 | --- | --- | --- |
 | **python-repl-core** | Shared Prime kernel client, bounded preview, snapshot recovery, and skill loader | [README](python-repl-core/README.en.md) |
 | **dsh-python-repl** | Replaces DSH's TS PTC runner with persistent Python, snapshots, and host tool bridge | [README](dsh-python-repl/README.en.md) |
-| **agy-python-repl** | Antigravity MCP workbench with Kernel Inspector, `PreToolUse` shell redirect, and `agy-use` | [README](agy-python-repl/README.en.md) |
+| **agy-python-repl** | Antigravity MCP workbench with Kernel Inspector, `PreToolUse` shell/skill/destructive-command guards, AGY Monitor, and `agy-use` | [README](agy-python-repl/README.en.md) |
 
 ### 2. Multi-Session & Event Loops
 
 | Component | Role | Docs |
 | --- | --- | --- |
 | **dsh-use** | Local socket, CLI, Python API, and MCP server for dispatch receipts, settled waits, and notices (includes `dsh-supervise`) | [README](dsh-use/README.en.md) |
-| **agy-use** | Antigravity desktop session skill with local/remote SSH (`-H/--host`), completion callbacks (`--notify`), and `doctor`/`restart` | [Skill Guide](agy-python-repl/skills/agy-use/SKILL.md) |
+| **agy-use** | Antigravity desktop session skill with local/remote SSH (`-H/--host`), completion callbacks (`--notify`), AGY Monitor control, and `doctor`/`restart` | [Skill Guide](agy-python-repl/skills/agy-use/SKILL.md) |
 | **dsh-monitor** | Producer-driven background event wakeups so agents watch builds and logs without polling | [README](dsh-monitor/README.en.md) |
 | **dsh-session-link** | Compact cross-session pointers that fetch turns and search hits on demand | [README](dsh-session-link/README.en.md) |
 

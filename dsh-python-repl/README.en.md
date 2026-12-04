@@ -142,7 +142,7 @@ Later in the same session, list saved IDs with `await repl.list_copies()` and lo
 
 Project skills are fixed when a session starts its first kernel; open a new session in another repository to load that repo's skills. Each trusted skill has `SKILL.md` (with `PYSKILL.md` taking precedence for Python instructions), `src/<import_name>/` (hyphens become underscores), and optional `pyproject.toml` dependencies.
 
-Inspect with `await skills.list()` and `await skills.describe("demo_reader")`, and call `skills.demo_reader` directly (do not run `import skills.demo_reader` or install a package named `skills`). Recheck dependencies with `await skills.ensure("demo_reader")` (run `await repl.restart()` if `status == "restart_required"`) or retry failed imports with `await skills.retry("demo_reader")`.
+Inspect with `await skills.list()` and `await skills.describe("demo_reader")`, and call `skills.demo_reader` directly (do not run `import skills.demo_reader` or install a package named `skills`). Recheck dependencies with `await skills.ensure("demo_reader")` (run `await repl.restart()` if `status == "restart_required"`), retry failed imports with `await skills.retry("demo_reader")`, or hot-reload edited skill code with `await skills.reload("demo_reader")` (`skills.list()` marks modified loaded modules with `stale: True`).
 
 ## Trust boundary and cancellation
 

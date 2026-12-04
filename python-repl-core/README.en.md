@@ -13,7 +13,7 @@ Both hosts drive the same unmodified upstream Prime kernel ([`vendor/prime/rlm/r
 - **Predictable cell prelude**: `prelude` pre-binds `json`, `os`, `re`, `sys`, `time`, `asyncio`, `Path`, `Counter`, `defaultdict`, `timedelta`, and `timezone` so cells do not fail on missing stdlib imports after a `bash` step or kernel restart.
 - **Atomic snapshot publication**: `snapshot_store` commits the pickle payload and manifest together behind a POSIX symlink so open readers keep a consistent generation across concurrent saves. `snapshot_names` preserves shared container identity and explicit bindings; `snapshot_annotations` pickles CPython 3.14 deferred annotations (`__annotate__`) without evaluating type-checking-only symbols at runtime.
 - **Bounded display and safe introspection**: `output_budget` truncates oversized output at head/tail and spills full text to disk; `preview` and `introspect` summarize values and signatures without running arbitrary `__repr__` hooks.
-- **Dependency-aware skills**: `skill_discovery` scans trusted and workspace roots, `skill_dependencies` installs declared requirements into the host kernel venv via `uv`, and `skills_runtime` binds the `skills.<import_name>` namespace.
+- **Dependency-aware skills**: `skill_discovery` scans trusted and workspace roots, `skill_dependencies` installs declared requirements into the host kernel venv via `uv`, and `skills_runtime` binds the `skills.<import_name>` namespace with source-mtime `stale` detection and in-session `await skills.reload(...)` hot reload.
 
 ## Module layout
 

@@ -24,7 +24,11 @@
 
 - **MCP 服务（`mcp_config.json` 中的 `mcpServers.py`，工具 `run` / `kernel_state` / `monitor` / `monitor_output` / `monitor_kill` / `monitor_list` / `monitor_control` / `monitor_config` / `open_kernel_panel`，服务端模块 `src/agy_python_repl/server.py`）**：通过 `scripts/start_mcp.sh --conversation` 启动，`uv` 自动配置 Python `3.14` 专用虚拟环境到 `PLUGIN_DATA/venv`（默认 `~/.gemini/antigravity/plugin_data/repl`）。
 - **桌面钩子防串台（`hooks.json`）**：`agy-python-repl-session` 注入当前会话 ID 与工作区路径，缺失或冲突路由直接拦截，确保一会话一内核。
-- **Shell 重定向（`agy-python-repl-shell-redirect`）**：默认拦截非 daemon 的 `run_command`（如 shell 搜索、Python 脚本、测试构建），引导改走 `mcp_repl_py_run` 以保住变量和上下文预算。需要直跑宿主机终端时：传 `IsDaemon=True`、前缀 `AGY_HOST_SHELL=1` 或 `AGY_ACCOUNT=...`、在命令附上 `# host-shell`、运行交互式/提权命令（`sudo` / `vim` / `less` / `tmux`），或设置 `AGY_PYTHON_REPL_ALLOW_RUN_COMMAND=1`。
+- **Shell 重定向与命令护栏（`agy-python-repl-shell-redirect` + `command_guards.py`）**：默认拦截非 daemon 的 `run_command`（如 shell 搜索、Python 脚本、测试构建），引导改走 `mcp_repl_py_run`；同时在 hook 与 REPL `bash()` 中双层拦截三类高风险操作：
+  - 裸 `ssh` / `scp` 绕过：强制改用 `skills.remote_host`（受控传输与主机路由）。
+  - 破坏性操作：读取 `~/.config/agy-guard/policy.json` 中的 `protected_paths` / `protected_files` / `protected_packages`，拦截对受保护路径、关键文件或核心软件包的删除/卸载。
+  - 越界提交：对 `scoped_commit_repos`（或 `AGY_SCOPED_COMMIT_ONLY=1`）禁用全量暂存与裸 `git commit`，要求核对 `git diff --cached --name-only` 后用 `git commit --only <files>`。
+  - 需要直跑宿主机终端时：传 `IsDaemon=True`、前缀 `AGY_HOST_SHELL=1` 或 `AGY_ACCOUNT=...`、在命令附上 `# host-shell`、运行交互式/提权命令（`sudo` / `vim` / `less` / `tmux`），或设置 `AGY_PYTHON_REPL_ALLOW_RUN_COMMAND=1`。
 
 ### 2. 数据留本地与高密度检查原语
 
@@ -52,7 +56,7 @@ rows = cp.value("rows")
 ### 4. 可信 Python 技能与按需装包
 
 - **按需装包（`repl.install`）**：`await repl.install("openpyxl")` 直接装进插件 venv（读取 `UV_CONFIG_FILE` 或用户 `uv.toml`，注意不要配置 `[pip].target`）；若返回 `stale` 模块，按返回的 `kernel_state(action="restart")` 重启即可生效。
-- **可信技能（`skills.*`）**：首个用户代码格前按技能的 `pyproject.toml` 在 `PLUGIN_DATA/venv` 准备好依赖后导入。用 `await skills.list()`、`await skills.describe("name")`、`await skills.ensure("name")` 和 `await skills.retry("name")` 检查或重试加载。
+- **可信技能（`skills.*`）与 PYSKILL 护栏**：首个用户代码格前按技能的 `pyproject.toml` 在 `PLUGIN_DATA/venv` 准备好依赖后导入。用 `await skills.list()`、`await skills.describe("name")`、`await skills.ensure("name")` 和 `await skills.retry("name")` 检查或重试加载；修改技能源码后无需切回命令行，直接调用 `await skills.reload("name")` 热重载（`skills.list()` 会把已改动但未重载的模块标为 `stale: True`）。`hooks/redirect_read.py` 与 `skill_guards.py` 还会自动把对可信技能 `SKILL.md` 的读取重定向到同级 `PYSKILL.md`，并拦截在 shell/REPL 中绕过 `skills.*` 偷跑技能 CLI 的调用（确需测试 CLI 本身时显式传 `allow_skill_cli=True` 或 `AGY_HOST_SHELL=1`）。
 
 ### 5. 桌面控制 Sidecar（`repl/app-bridge`）与 AGY Monitor
 

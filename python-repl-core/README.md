@@ -13,7 +13,7 @@
 - **预加载只留标准库**：`prelude` 在每个内核启动时注入 `json`、`os`、`re`、`sys`、`time`、`asyncio`、`Path`、`Counter`、`defaultdict`、`timedelta`、`timezone`，避免模型在 `bash` 子进程导入后下一格忘写 `import` 而白白报错重跑。
 - **快照发布不破坏旧状态**：`snapshot_store` 通过 POSIX 符号链接把数据文件与清单一起切换，读取方跨保存持有旧代快照也不受影响；`snapshot_names` 保住共享引用、显式覆盖的内置名以及函数闭包绑定；`snapshot_annotations` 处理 CPython 3.14 延迟注解（`__annotate__`）在运行期缺类型名时的序列化问题。
 - **输出和预览严格封顶**：`output_budget` 按字节/字符上限做首尾截断并把全文写进溢出文件；`preview` 和 `introspect` 在不触发任意 `__repr__` 副作用的前提下测算形状与大小。
-- **技能按声明独立准备**：`skill_discovery` 扫描可信目录和项目目录，`skill_dependencies` 在导入前用 `uv` 为缺依赖的技能准备环境，`skills_runtime` 挂载 `skills.<import_name>` 命名空间。
+- **技能按声明独立准备**：`skill_discovery` 扫描可信目录和项目目录，`skill_dependencies` 在导入前用 `uv` 为缺依赖的技能准备环境，`skills_runtime` 挂载 `skills.<import_name>` 命名空间并提供源码变更探测（`stale: True`）与 `await skills.reload(...)` 会话内热重载。
 
 ## 模块结构
 

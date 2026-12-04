@@ -24,7 +24,11 @@ In Antigravity's 48-turn long-horizon benchmark (latest [`round-005`](../benchma
 
 - **MCP server (`mcpServers.py` in `mcp_config.json`, tools `run` / `kernel_state` / `monitor` / `monitor_output` / `monitor_kill` / `monitor_list` / `monitor_control` / `monitor_config` / `open_kernel_panel`, server module `src/agy_python_repl/server.py`)**: launched via `scripts/start_mcp.sh --conversation`, provisioning a dedicated Python `3.14` environment in `PLUGIN_DATA/venv` (defaults to `~/.gemini/antigravity/plugin_data/repl`) via `uv`.
 - **Session binding (`hooks.json`)**: `agy-python-repl-session` supplies conversation identity and workspace root; missing or conflicting registrations are rejected before touching any kernel.
-- **Shell redirection (`agy-python-repl-shell-redirect`)**: intercepts ordinary non-daemon `run_command` calls (file inspection, Python scripts, test/build runs) and routes them to `mcp_repl_py_run` so outputs stay out of context and state persists. Bypass when host terminal execution is genuinely needed: pass `IsDaemon=True`, prefix `AGY_HOST_SHELL=1` or `AGY_ACCOUNT=...`, append `# host-shell`, run interactive/privileged tools (`sudo`, `vim`, `less`, `tmux`), set `AGY_PYTHON_REPL_ALLOW_RUN_COMMAND=1`, or disable the hook in `hooks.json`.
+- **Shell redirection & command guards (`agy-python-repl-shell-redirect` + `command_guards.py`)**: intercepts ordinary non-daemon `run_command` calls and routes them to `mcp_repl_py_run`, while enforcing three hard guards across both the hook and REPL `bash()`:
+  - Raw `ssh` / `scp` bypasses are blocked and redirected to `skills.remote_host`.
+  - Destructive commands targeting `protected_paths`, `protected_files`, or `protected_packages` configured in `~/.config/agy-guard/policy.json` are blocked.
+  - In `scoped_commit_repos` (or when `AGY_SCOPED_COMMIT_ONLY=1`), blanket staging and bare `git commit` are blocked; inspect `git diff --cached --name-only` and commit explicitly with `git commit --only <files>`.
+  - Bypass shell redirection when host terminal execution is genuinely needed: pass `IsDaemon=True`, prefix `AGY_HOST_SHELL=1` or `AGY_ACCOUNT=...`, append `# host-shell`, run interactive/privileged tools (`sudo`, `vim`, `less`, `tmux`), set `AGY_PYTHON_REPL_ALLOW_RUN_COMMAND=1`, or disable the hook in `hooks.json`.
 
 ### 2. Data locality & high-density inspection
 
@@ -52,7 +56,7 @@ rows = cp.value("rows")
 ### 4. Trusted Python skills & `repl.install`
 
 - **On-demand packages (`repl.install`)**: `await repl.install("openpyxl")` installs into `PLUGIN_DATA/venv` (honoring `UV_CONFIG_FILE` or user `uv.toml`; avoid source configs setting `[pip].target`). Call `kernel_state(action="restart")` if `stale` modules are reported.
-- **Trusted skills (`skills.*`)**: prepares declared `pyproject.toml` dependencies before the first user cell. Use `await skills.list()`, `await skills.describe("name")`, `await skills.ensure("name")`, and `await skills.retry("name")`.
+- **Trusted skills (`skills.*`) & PYSKILL guards**: prepares declared `pyproject.toml` dependencies before the first user cell. Use `await skills.list()`, `await skills.describe("name")`, `await skills.ensure("name")`, and `await skills.retry("name")`; after editing a skill's Python source mid-session, call `await skills.reload("name")` to hot-reload it (`skills.list()` marks edited modules as `stale: True`). `hooks/redirect_read.py` and `skill_guards.py` also redirect `SKILL.md` reads for Python skills to sibling `PYSKILL.md` and block CLI bypasses in shell/REPL `bash()` unless `allow_skill_cli=True` or `AGY_HOST_SHELL=1` is explicitly passed to test the CLI itself.
 
 ### 5. Desktop sidecar (`repl/app-bridge`) & AGY Monitor
 

@@ -12,7 +12,7 @@ DSH and Antigravity plugins install independently per host; device and media ski
 | --- | --- | --- |
 | **python-repl-core** | Shared Prime kernel client, bounded output preview, snapshot recovery, and skill loader | [README](../python-repl-core/README.en.md) |
 | **dsh-python-repl** | Replaces DSH's TypeScript PTC runner with persistent Python, snapshots, and per-cell tool authority | [README](../dsh-python-repl/README.en.md) · [Design](design/python-data-locality.en.md) |
-| **agy-python-repl** | Antigravity MCP workbench with Kernel Inspector, `PreToolUse` shell redirect, and `agy-use` | [README](../agy-python-repl/README.en.md) |
+| **agy-python-repl** | Antigravity MCP workbench with Kernel Inspector, `PreToolUse` shell/skill/destructive-command guards, AGY Monitor, and `agy-use` | [README](../agy-python-repl/README.en.md) |
 
 ## 2. Multi-Session & Event Loops
 

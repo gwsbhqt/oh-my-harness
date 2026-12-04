@@ -142,7 +142,7 @@ receipt = await repl.save_copy("rows", "summary")
 
 项目技能在会话首次启动内核时按工程根目录固定；切换到另一仓库时需在该目录新开会话。每个可信技能包含 `SKILL.md`（存在 `PYSKILL.md` 时优先作为 Python 说明）、`src/<import_name>/`（连字符转下划线）及可选 `pyproject.toml` 依赖清单。
 
-在格内使用 `await skills.list()`、`await skills.describe("demo_reader")`，通过 `skills.demo_reader` 直接调用（不要写 `import skills.demo_reader` 或安装名为 `skills` 的包）。支持用 `await skills.ensure("demo_reader")` 重新校验依赖（`restart_required` 时执行 `await repl.restart()`）或 `await skills.retry("demo_reader")` 重试导入。
+在格内使用 `await skills.list()`、`await skills.describe("demo_reader")`，通过 `skills.demo_reader` 直接调用（不要写 `import skills.demo_reader` 或安装名为 `skills` 的包）。支持用 `await skills.ensure("demo_reader")` 重新校验依赖（`restart_required` 时执行 `await repl.restart()`）、`await skills.retry("demo_reader")` 重试导入，以及在修改技能源码后用 `await skills.reload("demo_reader")` 热重载（`skills.list()` 会把已修改的加载模块标为 `stale: True`）。
 
 ## 信任边界与取消语义
 

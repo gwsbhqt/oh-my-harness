@@ -12,7 +12,7 @@ DSH 与 Antigravity 插件各自独立安装，设备与图片技能也可以直
 | --- | --- | --- |
 | **python-repl-core** | 共享 Prime 内核客户端、有界输出预览、快照恢复与 Python 技能加载器 | [说明](../python-repl-core/README.md) |
 | **dsh-python-repl** | 将 DSH 内置 TypeScript 执行器替换为跨轮持久 Python，支持快照与每格工具授权 | [说明](../dsh-python-repl/README.md) · [设计](design/python-data-locality.md) |
-| **agy-python-repl** | Antigravity MCP 工作台，附侧栏 Kernel Inspector、`PreToolUse` 命令重定向与 `agy-use` | [说明](../agy-python-repl/README.md) |
+| **agy-python-repl** | Antigravity MCP 工作台，附侧栏 Kernel Inspector、`PreToolUse` 命令/技能/破坏操作护栏、AGY Monitor 与 `agy-use` | [说明](../agy-python-repl/README.md) |
 
 ## 2. 多会话协作与事件循环
 
