@@ -577,6 +577,10 @@ await bash("[[ -n $BASH_VERSION ]] || exit 3; pwd; cat; printf err >&2; exit 7",
         for options in ("run_in_background=True", "typo=True", "cwd=d, workdir=d", "timeout_ms=10, timeoutMs=20", "env=[]"):
             res = await manager.run_code(f"await bash('touch started', {options})", cwd=self.workspace)
             self.assertEqual(res["status"], "error", (options, res))
+        bad_cmd = await manager.run_code("await bash(['echo', 'hi'])", cwd=self.workspace)
+        self.assertEqual(bad_cmd["status"], "error", bad_cmd)
+        self.assertEqual(bad_cmd["error"]["ename"], "ToolCallError")
+        self.assertIn("(got list)", bad_cmd["error"]["evalue"])
         self.assertFalse((self.workspace / 'started').exists())
 
     @unittest.skipUnless(shutil.which("rg"), "requires ripgrep")

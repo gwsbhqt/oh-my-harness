@@ -50,7 +50,7 @@ waited_receipt = await skills.agy_use.wait(receipt["conversation_id"], since_ste
 
 ## 读取回复与管理桌面会话
 
-`read` 读取同一 `conversation_id` 对应的本地 `transcript.jsonl`（或完整转录）及实时 `run_state`，返回 `steps`（每步含 `step_index`、`type` 及 `content`/`response`/`answer`）、`total_steps`、`last_step_index`、`has_more` 与 `diagnosis`；`last` 返回最近一条助手回复（正文在 `response` 字段，附 `reply_step_index`、`last_step_index`、`total_chars`、`truncated`）。`sessions` 返回 `sessions` 列表与 `meta`。`rename`、`archive`、`update` 和 `delete` 只在用户明确授权时对指定会话执行；`delete` 不可撤销。
+`read` 读取同一 `conversation_id` 对应的本地 `transcript.jsonl`（或完整转录）及实时 `run_state`，返回 `steps`（原始 `transcript.jsonl` 步骤字典，每步含 `step_index`、`type` 与 `content`，不含 `response`/`answer`）、`total_steps`、`last_step_index`、`has_more` 与 `diagnosis`；`last` 与 `wait` 返回最近一条助手回复（正文在 `response` 字段，附 `reply_step_index`、`last_step_index`、`total_chars`、`truncated`）。`sessions` 返回 `sessions` 列表与 `meta`。`rename`、`archive`、`update` 和 `delete` 只在用户明确授权时对指定会话执行；`delete` 不可撤销。
 
 ```python
 steps = await skills.agy_use.read("11112222", from_step=0, limit=20)

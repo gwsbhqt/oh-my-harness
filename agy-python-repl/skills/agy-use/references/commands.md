@@ -39,7 +39,7 @@
 
 - `sessions`：`ok`、`sessions`（含 `id`、`title`、`summary`、`run_state`、`archived`、`pinned`、`starred`、`tags`）、`meta`（`shown`、`matched`、`include_archived`、`next_page_token`）。
 - `get`：`ok`、`conversation_id`、`conversation`、`raw_conversation`、`metadata`、`transcript`（`exists`、`path`、`total_steps`、`last_step_index`、`last_response_preview`）。
-- `read`：`ok`、`conversation_id`、`conversation`、`total_steps`、`last_step_index`、`has_more`、`diagnosis`、`steps`（每步含 `step_index`、`type`、`source`、`status`、`created_at` 及正文 `content`/`response`/`answer`）。
+- `read`：`ok`、`conversation_id`、`conversation`、`total_steps`、`last_step_index`、`has_more`、`diagnosis`、`steps`（原始 `transcript.jsonl` 步骤字典，每步含 `step_index`、`type`、`source`、`status`、`created_at` 与正文 `content`，不含 `response`/`answer`）。
 - `last`：`ok`、`conversation_id`、`conversation`、`response`（最近一条 `PLANNER_RESPONSE` 正文）、`reply_step_index`、`last_step_index`、`total_chars`、`truncated`、`model`、`created_at`。
 - `new` / `send` / `wait`：`ok`、`status`、`timed_out`、`receipt`（`conversation_id`、`since_step`、`prompt`）、`receipt_confirmed`、`receipt_step_index`、`reply`、`reply_step_index`、`diagnosis`（启用 `--notify` 时附 `notify.watch_id`）。
 - `hosts` / `use` / `pin`：`ok`、`tool`（`"agy-use"`）、`target`（当前默认目标，`"local"` 或主机别名）；`hosts` 另含 `hosts` 列表。

@@ -1127,7 +1127,9 @@ async def require_complete_stream(receipt: Any, stream: str = "stdout", *, check
 
 async def _bash_impl(payload: dict[str, Any], *, capture_dir: Path | None = None) -> _BashResult:
     command = payload.get("command")
-    if not isinstance(command, str) or not command.strip():
+    if not isinstance(command, str):
+        raise ToolCallError("bash", f"command must be a non-empty string (got {type(command).__name__})")
+    if not command.strip():
         raise ToolCallError("bash", "command must be a non-empty string")
     if type(payload.get("run_in_background", False)) is not bool:
         raise ToolCallError("bash", "run_in_background must be a bool")
