@@ -200,5 +200,39 @@ class ShellRedirectHookTests(unittest.TestCase):
                 self.assertEqual(REDIRECT.handle(_payload(cmd)), {"decision": "allow"})
 
 
+    def test_blocks_destructive_and_unsafe_git_even_with_host_shell(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            repo = home / "shared-repo"
+            core = repo / "packages" / "core-pkg"
+            core.mkdir(parents=True)
+            policy = home / ".config" / "agy-guard" / "policy.json"
+            policy.parent.mkdir(parents=True)
+            policy.write_text(
+                json.dumps(
+                    {
+                        "protected_paths": [str(core)],
+                        "protected_packages": ["alpha-pkg"],
+                        "scoped_commit_repos": [str(repo)],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with patch.dict(os.environ, {"HOME": str(home), "AGY_GUARD_POLICY_PATH": str(policy)}):
+                for cmd in (
+                    f"rm -rf {core} # host-shell",
+                    "AGY_HOST_SHELL=1 brew uninstall alpha-pkg",
+                    f"git -C {repo} commit -m 'bare' # host-shell",
+                    f"cd {repo} && git add . # host-shell",
+                ):
+                    res = REDIRECT.handle(_payload(cmd))
+                    self.assertEqual(res["decision"], "deny", cmd)
+                self.assertEqual(
+                    REDIRECT.handle(_payload(f"git -C {repo} commit --only -m 'ok' -- README.md # host-shell")),
+                    {"decision": "allow"},
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

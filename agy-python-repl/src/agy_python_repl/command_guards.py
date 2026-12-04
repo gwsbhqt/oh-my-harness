@@ -1,0 +1,688 @@
+"""Pure-stdlib shell safety guards for run_command hooks and REPL bash()."""
+
+from __future__ import annotations
+
+import fnmatch
+import json
+import os
+import re
+import shlex
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Mapping
+
+WRAPPER_COMMANDS = frozenset({"builtin", "command", "env", "nice", "nohup", "time", "timeout"})
+SEGMENT_SEPS = frozenset({";", ";;", "&", "&&", "|", "||", "|&", "\n"})
+_ENV_ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
+_SSH_ARG_OPTS = frozenset({"-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-L", "-l", "-m", "-O", "-o", "-p", "-Q", "-R", "-S", "-W", "-w"})
+_RAW_SSH_OPT_OUT_RE = re.compile(r"(?:^|\s)#\s*raw-ssh\b|(?:^|[;&|\s])AGY_ALLOW_RAW_SSH=1(?:\s|$)")
+_DESTRUCTIVE_OPT_OUT_RE = re.compile(r"(?:^|\s)#\s*allow-destructive\b|(?:^|[;&|\s])AGY_ALLOW_DESTRUCTIVE=1(?:\s|$)")
+_UNSAFE_COMMIT_OPT_OUT_RE = re.compile(r"(?:^|\s)#\s*unsafe-commit\b|(?:^|[;&|\s])AGY_ALLOW_UNSAFE_COMMIT=1(?:\s|$)")
+_POLICY_CACHE: dict[Path, tuple[int, "GuardPolicy"]] = {}
+
+
+@dataclass(frozen=True)
+class PathTarget:
+    """Both lexical abspath and symlink-resolved path for reliable matching."""
+
+    lexical: Path
+    resolved: Path
+
+
+@dataclass(frozen=True)
+class GuardPolicy:
+    """Resolved runtime guard configuration loaded from agy-guard policy JSON."""
+
+    protected_paths: tuple[PathTarget, ...] = ()
+    protected_file_names: frozenset[str] = frozenset()
+    protected_file_targets: tuple[PathTarget, ...] = ()
+    protected_packages: frozenset[str] = frozenset()
+    scoped_commit_repos: tuple[PathTarget, ...] = ()
+
+
+def _home_dir(env: Mapping[str, str]) -> Path:
+    raw = env.get("HOME")
+    return Path(raw) if raw else Path.home()
+
+
+def _expand_raw_path(raw: str, cwd: Path, home: Path) -> str:
+    text = raw.strip()
+    if text == "~":
+        return str(home)
+    if text.startswith("~/"):
+        return str(home / text[2:])
+    if "$HOME" in text or "${HOME}" in text:
+        text = text.replace("${HOME}", str(home)).replace("$HOME", str(home))
+    if os.path.isabs(text):
+        return text
+    return str(cwd / text)
+
+
+def _to_path_target(raw: str, cwd: Path, home: Path) -> PathTarget | None:
+    if not raw or not raw.strip():
+        return None
+    expanded = _expand_raw_path(raw, cwd, home)
+    lexical = Path(os.path.normpath(expanded))
+    try:
+        resolved = lexical.resolve(strict=False)
+    except OSError:
+        resolved = lexical
+    return PathTarget(lexical=lexical, resolved=resolved)
+
+
+def _path_matches_target(candidate: PathTarget, prot: PathTarget) -> bool:
+    return (
+        candidate.lexical == prot.lexical
+        or candidate.resolved == prot.resolved
+        or candidate.lexical == prot.resolved
+        or candidate.resolved == prot.lexical
+    )
+
+
+def _is_equal_or_ancestor(candidate: PathTarget, prot: PathTarget) -> bool:
+    if _path_matches_target(candidate, prot):
+        return True
+    return (
+        candidate.lexical in prot.lexical.parents
+        or candidate.resolved in prot.resolved.parents
+        or candidate.lexical in prot.resolved.parents
+        or candidate.resolved in prot.lexical.parents
+    )
+
+
+def _matches_any_path(candidate: PathTarget, targets: tuple[PathTarget, ...]) -> bool:
+    return any(_path_matches_target(candidate, t) for t in targets)
+
+
+def _is_inside_or_equal(candidate: PathTarget, roots: tuple[PathTarget, ...]) -> bool:
+    for root in roots:
+        if _path_matches_target(candidate, root):
+            return True
+        if (
+            root.lexical in candidate.lexical.parents
+            or root.resolved in candidate.resolved.parents
+            or root.lexical in candidate.resolved.parents
+            or root.resolved in candidate.lexical.parents
+        ):
+            return True
+    return False
+
+
+def _policy_path(env: Mapping[str, str]) -> Path:
+    explicit = env.get("AGY_GUARD_POLICY_PATH")
+    if explicit and explicit.strip():
+        return Path(os.path.expanduser(explicit.strip()))
+    return _home_dir(env) / ".config" / "agy-guard" / "policy.json"
+
+
+def _build_policy(data: dict, home: Path) -> GuardPolicy:
+    prot_paths = tuple(
+        t
+        for item in data.get("protected_paths", [])
+        if isinstance(item, str) and (t := _to_path_target(item, home, home)) is not None
+    )
+    file_names: set[str] = set()
+    file_targets: list[PathTarget] = []
+    for item in data.get("protected_files", []):
+        if not isinstance(item, str) or not item.strip():
+            continue
+        cleaned = item.strip()
+        if "/" in cleaned or cleaned.startswith("~") or "$HOME" in cleaned:
+            target = _to_path_target(cleaned, home, home)
+            if target is not None:
+                file_targets.append(target)
+        else:
+            file_names.add(cleaned)
+    prot_pkgs = frozenset(
+        item.strip().lower() for item in data.get("protected_packages", []) if isinstance(item, str) and item.strip()
+    )
+    scoped_repos = tuple(
+        t
+        for item in data.get("scoped_commit_repos", [])
+        if isinstance(item, str) and (t := _to_path_target(item, home, home)) is not None
+    )
+    return GuardPolicy(
+        protected_paths=prot_paths,
+        protected_file_names=frozenset(file_names),
+        protected_file_targets=tuple(file_targets),
+        protected_packages=prot_pkgs,
+        scoped_commit_repos=scoped_repos,
+    )
+
+
+def load_guard_policy(env: Mapping[str, str] | None = None) -> GuardPolicy:
+    """Load and mtime-cache guard policy from ~/.config/agy-guard/policy.json."""
+    active_env = os.environ if env is None else env
+    path = _policy_path(active_env)
+    home = _home_dir(active_env)
+    try:
+        st = path.stat()
+    except OSError:
+        _POLICY_CACHE.pop(path, None)
+        return GuardPolicy()
+    cached = _POLICY_CACHE.get(path)
+    if cached is not None and cached[0] == st.st_mtime_ns and str(home) == str(_home_dir(os.environ)):
+        return cached[1]
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return GuardPolicy()
+    if not isinstance(raw, dict):
+        return GuardPolicy()
+    policy = _build_policy(raw, home)
+    if str(home) == str(_home_dir(os.environ)):
+        _POLICY_CACHE[path] = (st.st_mtime_ns, policy)
+    return policy
+
+
+def split_shell_segments(command_line: str) -> list[list[str]]:
+    """Split a shell command line into non-empty token segments on shell operators."""
+    try:
+        lexer = shlex.shlex(command_line, posix=True, punctuation_chars=";&|")
+        lexer.whitespace = " \t\r"
+        lexer.whitespace_split = False
+        tokens = list(lexer)
+    except ValueError:
+        raw_parts = re.split(r"(?:&&|\|\||[;|\n])", command_line)
+        return [part.split() for part in raw_parts if part.strip()]
+
+    segments: list[list[str]] = []
+    current: list[str] = []
+    for tok in tokens:
+        if tok in SEGMENT_SEPS or (tok and set(tok) <= set(";&|\n")):
+            if current:
+                segments.append(current)
+                current = []
+        else:
+            current.append(tok)
+    if current:
+        segments.append(current)
+    return segments
+
+
+def unwrap_segment(tokens: list[str]) -> tuple[str, list[str]]:
+    """Return (command_basename, remaining_args) after stripping env vars and wrappers."""
+    i = 0
+    n = len(tokens)
+    while i < n:
+        tok = tokens[i]
+        if _ENV_ASSIGN_RE.match(tok):
+            i += 1
+            continue
+        base = Path(tok).name
+        if base in WRAPPER_COMMANDS:
+            i += 1
+            while i < n and tokens[i].startswith("-"):
+                opt = tokens[i]
+                i += 1
+                if base == "env" and opt in ("-u", "-C", "-S", "--unset", "--chdir") and i < n:
+                    i += 1
+                elif base == "timeout" and opt in ("-k", "-s", "--kill-after", "--signal") and i < n:
+                    i += 1
+                elif base == "nice" and opt == "-n" and i < n:
+                    i += 1
+            if base == "timeout" and i < n and re.fullmatch(r"\d+(?:\.\d+)?[smhd]?", tokens[i]):
+                i += 1
+            continue
+        return base, tokens[i + 1 :]
+    return "", []
+
+
+def _inline_env_overrides(tokens: list[str]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for tok in tokens:
+        m = _ENV_ASSIGN_RE.match(tok)
+        if m:
+            out[m.group(1)] = m.group(2)
+        elif Path(tok).name not in WRAPPER_COMMANDS:
+            break
+    return out
+
+
+def _advance_cwd(cur_dir: Path, cmd: str, args: list[str], home: Path) -> Path:
+    if cmd not in ("cd", "pushd"):
+        return cur_dir
+    dest: str | None = None
+    for a in args:
+        if a == "--":
+            continue
+        if a == "-":
+            return cur_dir
+        if not a.startswith("-"):
+            dest = a
+            break
+    target = home if dest is None else Path(_expand_raw_path(dest, cur_dir, home))
+    return Path(os.path.normpath(str(target)))
+
+
+def _is_raw_remote_ssh_segment(cmd: str, args: list[str]) -> bool:
+    if cmd == "scp":
+        return True
+    if cmd != "ssh":
+        return False
+    has_dash_t = False
+    positionals = 0
+    i = 0
+    n = len(args)
+    while i < n:
+        arg = args[i]
+        if arg == "--":
+            positionals += n - i - 1
+            break
+        if arg in ("-V", "-h", "--help", "-G", "-Q") or arg.startswith("-O") or arg == "-O":
+            return False
+        if arg == "-T":
+            has_dash_t = True
+            i += 1
+            continue
+        if arg in _SSH_ARG_OPTS:
+            i += 2
+            continue
+        if arg.startswith("-"):
+            i += 1
+            continue
+        if arg == "@" and i + 1 < n:
+            i += 2
+            continue
+        positionals += 1
+        i += 1
+    if has_dash_t and positionals <= 1:
+        return False
+    return True
+
+
+def check_raw_ssh(
+    command_line: str,
+    parsed_segments: list[tuple[str, list[str], list[str]]],
+    env: Mapping[str, str],
+) -> str | None:
+    """Block direct ssh/scp commands so remote ops route through remote-host skill."""
+    if env.get("AGY_ALLOW_RAW_SSH") == "1" or _RAW_SSH_OPT_OUT_RE.search(command_line):
+        return None
+    for cmd, args, raw_seg in parsed_segments:
+        if _inline_env_overrides(raw_seg).get("AGY_ALLOW_RAW_SSH") == "1":
+            continue
+        if _is_raw_remote_ssh_segment(cmd, args):
+            return (
+                "Blocked by agy-guard: raw ssh/scp is blocked. Read the remote-host skill and use "
+                "await skills.remote_host.run(..., host=...) instead of hand-quoted ssh/scp. "
+                "For SSH diagnostics (-G/-V/-Q/-O) or raw SSH debugging, add # raw-ssh or set AGY_ALLOW_RAW_SSH=1."
+            )
+    return None
+
+
+def _matches_protected_file(candidate: PathTarget, policy: GuardPolicy) -> bool:
+    if candidate.lexical.name in policy.protected_file_names:
+        return True
+    return _matches_any_path(candidate, policy.protected_file_targets)
+
+
+def _wildcard_hits_protected(raw: str, cwd: Path, home: Path, policy: GuardPolicy, *, recursive: bool) -> bool:
+    if not any(ch in raw for ch in "*?["):
+        return False
+    expanded = _expand_raw_path(raw, cwd, home)
+    parent_str, _, pat = expanded.rpartition("/")
+    parent_target = _to_path_target(parent_str or "/", cwd, home)
+    if parent_target is None or not pat:
+        return False
+    for prot in policy.protected_paths:
+        if recursive and _path_matches_target(parent_target, prot) and pat in ("*", "**"):
+            return True
+        for base in (prot.lexical, prot.resolved):
+            for p_base in (parent_target.lexical, parent_target.resolved):
+                if p_base in base.parents:
+                    rel_first = base.relative_to(p_base).parts[0]
+                    if fnmatch.fnmatchcase(rel_first, pat):
+                        return True
+    for fname in policy.protected_file_names:
+        if fnmatch.fnmatchcase(fname, pat) and (
+            _matches_any_path(parent_target, policy.protected_paths)
+            or any(_is_equal_or_ancestor(prot, parent_target) for prot in policy.protected_paths)
+            or any(_is_equal_or_ancestor(parent_target, prot) for prot in policy.protected_paths)
+        ):
+            return True
+    return False
+
+
+def _extract_non_flag_args(args: list[str], value_opts: frozenset[str] = frozenset()) -> tuple[list[str], list[str]]:
+    flags: list[str] = []
+    positionals: list[str] = []
+    after_dd = False
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if not after_dd and arg == "--":
+            after_dd = True
+            i += 1
+            continue
+        if not after_dd and arg.startswith("-") and len(arg) > 1:
+            flags.append(arg)
+            if arg in value_opts and i + 1 < len(args):
+                i += 2
+                continue
+            i += 1
+            continue
+        positionals.append(arg)
+        i += 1
+    return flags, positionals
+
+
+def _has_short_or_long_flag(flags: list[str], short_chars: str, long_names: tuple[str, ...]) -> bool:
+    for f in flags:
+        if f in long_names:
+            return True
+        if f.startswith("-") and not f.startswith("--") and any(c in f[1:] for c in short_chars):
+            return True
+    return False
+
+
+def _matches_protected_package(raw_pkg: str, protected_pkgs: frozenset[str]) -> str | None:
+    if not protected_pkgs:
+        return None
+    cleaned = raw_pkg.strip().lower()
+    if not cleaned:
+        return None
+    stem = cleaned.rsplit("/", 1)[-1]
+    if stem.endswith(".plist"):
+        stem = stem[:-6]
+    if cleaned in protected_pkgs or stem in protected_pkgs:
+        return raw_pkg
+    for pkg in protected_pkgs:
+        if re.search(rf"(?:^|[._-]){re.escape(pkg)}(?:$|[._-])", stem):
+            return pkg
+    return None
+
+
+def _check_package_teardown(cmd: str, args: list[str], cwd: Path, home: Path, policy: GuardPolicy) -> str | None:
+    if not policy.protected_packages:
+        return None
+    _flags, pos = _extract_non_flag_args(args)
+    if not pos:
+        return None
+    sub = pos[0]
+    targets: list[str] = []
+    if cmd == "brew" and sub in ("uninstall", "remove", "rm", "zap"):
+        targets = pos[1:]
+    elif cmd == "brew" and len(pos) >= 3 and sub == "services" and pos[1] in ("stop", "cleanup"):
+        targets = pos[2:]
+    elif cmd in ("pip", "pip3") and sub == "uninstall":
+        targets = pos[1:]
+    elif cmd == "uv" and len(pos) >= 3 and pos[:2] in (["tool", "uninstall"], ["pip", "uninstall"]):
+        targets = pos[2:]
+    elif cmd in ("npm", "pnpm") and sub in ("uninstall", "remove", "rm", "un"):
+        targets = pos[1:]
+    elif cmd == "launchctl" and sub in ("unload", "bootout", "remove"):
+        targets = pos[1:]
+    elif cmd == "docker" and sub in ("rm", "rmi", "stop"):
+        targets = pos[1:]
+    elif cmd == "docker" and len(pos) >= 2 and sub == "compose" and pos[1] in ("down", "rm", "stop"):
+        cwd_target = PathTarget(cwd, cwd.resolve(strict=False))
+        if _is_inside_or_equal(cwd_target, policy.protected_paths):
+            return f"Blocked by agy-guard: '{cmd} compose {pos[1]}' inside protected path '{cwd}'."
+    for raw in targets:
+        hit = _matches_protected_package(raw, policy.protected_packages)
+        if hit:
+            return (
+                f"Blocked by agy-guard: '{cmd} {sub}' targets protected service/package '{hit}'. "
+                "Add # allow-destructive (or AGY_ALLOW_DESTRUCTIVE=1) only with explicit user approval."
+            )
+    return None
+
+
+def _check_path_destruction(cmd: str, args: list[str], cwd: Path, home: Path, policy: GuardPolicy) -> str | None:
+    if not policy.protected_paths and not policy.protected_file_names and not policy.protected_file_targets:
+        return None
+    if cmd == "rm":
+        flags, pos = _extract_non_flag_args(args)
+        recursive = _has_short_or_long_flag(flags, "rR", ("--recursive",))
+        candidates = pos
+    elif cmd in ("rmdir", "unlink", "trash", "shred"):
+        _flags, candidates = _extract_non_flag_args(args)
+        recursive = cmd == "rmdir"
+    elif cmd == "mv":
+        flags, pos = _extract_non_flag_args(args, frozenset({"-t", "--target-directory"}))
+        has_t = any(f == "-t" or f.startswith("--target-directory") for f in flags)
+        candidates = pos if has_t else pos[:-1]
+        recursive = True
+    elif cmd == "find":
+        has_delete = "-delete" in args or (("-exec" in args or "-execdir" in args) and any(a in ("rm", "rmdir", "unlink") or Path(a).name in ("rm", "rmdir", "unlink") for a in args))
+        if not has_delete:
+            return None
+        candidates = []
+        for a in args:
+            if a.startswith("-") or a in ("(", "!"):
+                break
+            candidates.append(a)
+        recursive = True
+    else:
+        return None
+
+    for raw in candidates:
+        if _wildcard_hits_protected(raw, cwd, home, policy, recursive=recursive):
+            return (
+                f"Blocked by agy-guard: '{cmd}' wildcard '{raw}' hits protected paths/files. "
+                "Delete specific non-protected files, or add # allow-destructive only if intended."
+            )
+        target = _to_path_target(raw, cwd, home)
+        if target is None:
+            continue
+        if _matches_protected_file(target, policy):
+            return (
+                f"Blocked by agy-guard: '{cmd}' targets protected file '{raw}'. "
+                "Add # allow-destructive (or AGY_ALLOW_DESTRUCTIVE=1) only with explicit user approval."
+            )
+        for prot in policy.protected_paths:
+            if _path_matches_target(target, prot):
+                return (
+                    f"Blocked by agy-guard: '{cmd}' targets protected directory '{raw}'. "
+                    "Single non-protected files inside it can still be deleted individually, "
+                    "or add # allow-destructive only with explicit user approval."
+                )
+            if recursive and _is_equal_or_ancestor(target, prot):
+                return (
+                    f"Blocked by agy-guard: recursive '{cmd}' on '{raw}' would wipe protected directory '{prot.lexical}'. "
+                    "Add # allow-destructive only with explicit user approval."
+                )
+    return None
+
+
+def check_destructive_command(
+    command_line: str,
+    parsed_segments: list[tuple[str, list[str], list[str]]],
+    *,
+    cwd: Path,
+    policy: GuardPolicy,
+    env: Mapping[str, str],
+) -> str | None:
+    """Block whole-dir deletion, protected-file deletion, and core package/service uninstall."""
+    if env.get("AGY_ALLOW_DESTRUCTIVE") == "1" or _DESTRUCTIVE_OPT_OUT_RE.search(command_line):
+        return None
+    if not (policy.protected_paths or policy.protected_file_names or policy.protected_file_targets or policy.protected_packages):
+        return None
+    home = _home_dir(env)
+    cur_dir = cwd
+    for cmd, args, raw_seg in parsed_segments:
+        seg_env = _inline_env_overrides(raw_seg)
+        if seg_env.get("AGY_ALLOW_DESTRUCTIVE") == "1":
+            cur_dir = _advance_cwd(cur_dir, cmd, args, home)
+            continue
+        if cmd in ("cd", "pushd"):
+            cur_dir = _advance_cwd(cur_dir, cmd, args, home)
+            continue
+        err = _check_path_destruction(cmd, args, cur_dir, home, policy)
+        if err:
+            return err
+        err = _check_package_teardown(cmd, args, cur_dir, home, policy)
+        if err:
+            return err
+    return None
+
+
+def _parse_git_invocation(args: list[str], cur_dir: Path, home: Path) -> tuple[Path, str, list[str]]:
+    i = 0
+    n = len(args)
+    repo_dir = cur_dir
+    global_val_opts = frozenset({"-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--exec-path", "--config-env"})
+    while i < n:
+        tok = args[i]
+        if tok == "-C" and i + 1 < n:
+            repo_dir = Path(os.path.normpath(_expand_raw_path(args[i + 1], repo_dir, home)))
+            i += 2
+            continue
+        if tok.startswith("-C") and len(tok) > 2:
+            repo_dir = Path(os.path.normpath(_expand_raw_path(tok[2:], repo_dir, home)))
+            i += 1
+            continue
+        if tok in global_val_opts and i + 1 < n:
+            i += 2
+            continue
+        if tok.startswith("-"):
+            i += 1
+            continue
+        return repo_dir, tok, args[i + 1 :]
+    return repo_dir, "", []
+
+
+def _parse_git_commit_args(commit_args: list[str]) -> tuple[bool, bool, bool]:
+    """Return (has_all_flag, has_pathspecs, is_state_continue)."""
+    has_all = False
+    has_pathspecs = False
+    is_state_continue = False
+    val_opts = frozenset({"-m", "-F", "-C", "-c", "-t", "-u", "-S", "--message", "--file", "--reuse-message", "--reedit-message", "--template", "--author", "--date", "--cleanup", "--fixup", "--squash", "--pathspec-from-file", "--trailer"})
+    value_cluster_chars = set("mFCctuS")
+    i = 0
+    n = len(commit_args)
+    while i < n:
+        tok = commit_args[i]
+        if tok == "--":
+            if i + 1 < n:
+                has_pathspecs = True
+            break
+        if tok in ("--continue", "--abort", "--skip", "--quit"):
+            is_state_continue = True
+        if tok == "--all":
+            has_all = True
+            i += 1
+            continue
+        if tok.startswith("--pathspec-from-file="):
+            has_pathspecs = True
+            i += 1
+            continue
+        if tok in ("-o", "--only"):
+            i += 1
+            continue
+        if tok.startswith("--"):
+            if tok in val_opts and i + 1 < n:
+                if tok == "--pathspec-from-file":
+                    has_pathspecs = True
+                i += 2
+            else:
+                i += 1
+            continue
+        if tok.startswith("-") and len(tok) > 1:
+            body = tok[1:]
+            needs_next = False
+            for idx, ch in enumerate(body):
+                if ch == "a":
+                    has_all = True
+                elif ch in value_cluster_chars:
+                    if idx == len(body) - 1:
+                        needs_next = True
+                    break
+            i += 2 if (needs_next and i + 1 < n) else 1
+            continue
+        has_pathspecs = True
+        i += 1
+    return has_all, has_pathspecs, is_state_continue
+
+
+def check_unsafe_git_commit(
+    command_line: str,
+    parsed_segments: list[tuple[str, list[str], list[str]]],
+    *,
+    cwd: Path,
+    policy: GuardPolicy,
+    env: Mapping[str, str],
+) -> str | None:
+    """Block 'git commit -a/--all' everywhere and unscoped commits/adds in shared repos."""
+    if env.get("AGY_ALLOW_UNSAFE_COMMIT") == "1" or _UNSAFE_COMMIT_OPT_OUT_RE.search(command_line):
+        return None
+    if not any(cmd == "git" for cmd, _args, _raw in parsed_segments):
+        return None
+    home = _home_dir(env)
+    cur_dir = cwd
+    for cmd, args, raw_seg in parsed_segments:
+        seg_env = _inline_env_overrides(raw_seg)
+        if cmd in ("cd", "pushd"):
+            cur_dir = _advance_cwd(cur_dir, cmd, args, home)
+            continue
+        if cmd != "git" or seg_env.get("AGY_ALLOW_UNSAFE_COMMIT") == "1":
+            continue
+        repo_dir, subcmd, subargs = _parse_git_invocation(args, cur_dir, home)
+        repo_target = PathTarget(repo_dir, repo_dir.resolve(strict=False))
+        in_scoped = env.get("AGY_SCOPED_COMMIT_ONLY") == "1" or _is_inside_or_equal(repo_target, policy.scoped_commit_repos)
+        if subcmd == "commit":
+            has_all, has_pathspecs, is_state_continue = _parse_git_commit_args(subargs)
+            if has_all:
+                return (
+                    "Blocked by agy-guard: 'git commit -a/--all' sweeps unrelated workspace changes. "
+                    "Use 'git commit --only -m \"...\" -- <your-files...>' instead "
+                    "(or add # unsafe-commit only if intentional)."
+                )
+            if in_scoped and not is_state_continue and not has_pathspecs:
+                return (
+                    "Blocked by agy-guard: bare 'git commit' in a shared multi-session repo can sweep another session's staged files. "
+                    "Check 'git diff --cached --name-only' and commit explicitly with "
+                    "'git commit --only -m \"...\" -- <your-files...>' (or # unsafe-commit after verifying the index)."
+                )
+        elif subcmd == "add" and in_scoped:
+            flags, pos = _extract_non_flag_args(subargs)
+            if _has_short_or_long_flag(flags, "Au", ("--all", "--update")):
+                return (
+                    "Blocked by agy-guard: 'git add -A/--all/-u' in a shared repo sweeps concurrent changes. "
+                    "Stage explicit file paths instead (or add # unsafe-commit if intentional)."
+                )
+            for p in pos:
+                if p in (".", "./", "/", ":/"):
+                    return (
+                        f"Blocked by agy-guard: 'git add {p}' in a shared repo sweeps concurrent changes. "
+                        "Stage explicit file paths instead (or add # unsafe-commit if intentional)."
+                    )
+                t = _to_path_target(p, repo_dir, home)
+                if t is not None and _matches_any_path(t, policy.scoped_commit_repos):
+                    return (
+                        f"Blocked by agy-guard: 'git add {p}' targets the whole shared repo root. "
+                        "Stage explicit file paths instead."
+                    )
+    return None
+
+
+def check_all_command_guards(
+    command_line: str,
+    *,
+    cwd: str | Path | None = None,
+    env: Mapping[str, str] | None = None,
+    parsed_segments: list[tuple[str, list[str], list[str]]] | None = None,
+) -> str | None:
+    """Run all hard safety guards (raw SSH, destructive actions, unsafe git commits)."""
+    if not isinstance(command_line, str) or not command_line.strip():
+        return None
+    active_env = os.environ if env is None else env
+    work_dir = Path(cwd) if cwd is not None else Path.cwd()
+    if parsed_segments is None:
+        raw_segs = split_shell_segments(command_line)
+        parsed_segments = []
+        for seg in raw_segs:
+            cmd, args = unwrap_segment(seg)
+            if cmd:
+                parsed_segments.append((cmd, args, seg))
+    if not parsed_segments:
+        return None
+    err = check_raw_ssh(command_line, parsed_segments, active_env)
+    if err:
+        return err
+    policy = load_guard_policy(active_env)
+    err = check_destructive_command(command_line, parsed_segments, cwd=work_dir, policy=policy, env=active_env)
+    if err:
+        return err
+    return check_unsafe_git_commit(command_line, parsed_segments, cwd=work_dir, policy=policy, env=active_env)

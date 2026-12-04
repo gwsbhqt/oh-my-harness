@@ -1333,3 +1333,34 @@ short_ok = await repl.require_complete(await bash("printf ok"))
                 res = await tools["bash"](cmd, workdir=self.workspace, **kwargs)
                 self.assertTrue(res.ok or cmd.startswith("ssh"), res.errors())
 
+    async def test_bash_blocks_destructive_and_unsafe_git(self) -> None:
+        tools = create_builtin_tools(capture_dir=self.data / "captures")
+        core_dir = self.workspace / "packages" / "core-pkg"
+        core_dir.mkdir(parents=True)
+        policy = self.data / "guard-policy.json"
+        policy.parent.mkdir(parents=True, exist_ok=True)
+        policy.write_text(
+            json.dumps(
+                {
+                    "protected_paths": [str(core_dir)],
+                    "protected_packages": ["alpha-pkg"],
+                    "scoped_commit_repos": [str(self.workspace)],
+                }
+            ),
+            encoding="utf-8",
+        )
+        env = {"AGY_GUARD_POLICY_PATH": str(policy)}
+        for cmd in (
+            f"rm -rf {core_dir}",
+            "brew uninstall alpha-pkg",
+            "git commit -m 'bare'",
+            "git add -A",
+        ):
+            with self.subTest(cmd=cmd):
+                with self.assertRaises(ToolCallError) as ctx:
+                    await tools["bash"](cmd, workdir=self.workspace, env=env)
+                self.assertIn("agy-guard", str(ctx.exception))
+
+        res = await tools["bash"]("echo safe # allow-destructive", workdir=self.workspace, env=env)
+        self.assertTrue(res.ok, res.errors())
+

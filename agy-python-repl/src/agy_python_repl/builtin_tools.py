@@ -13,7 +13,6 @@ import json
 import math
 import os
 import re
-import shlex
 import shutil
 import signal
 import stat
@@ -28,6 +27,8 @@ from typing import Any, BinaryIO
 from python_repl_core.preview import LINE_PREVIEW_CHARS as _LINE_SHOW, clip_line as _clip_line
 from python_repl_core.search_results import GlobPaths, GrepLocation, restore_search_list, upgrade_match_rows
 
+from .command_guards import check_all_command_guards
+
 _IGNORED_DIRS = frozenset({".git", "node_modules", ".venv", "site-packages", "__pycache__",
                            ".mypy_cache", ".pytest_cache", ".ruff_cache", ".tox",
                            "build", "dist", "target", ".next", ".nuxt"})
@@ -41,105 +42,6 @@ _MAX_READ_LIMIT = 2000
 _READ_FAST_PATH_BYTES = 1024 * 1024
 _EDIT_MAX_BYTES = 4 * 1024 * 1024
 _BASH_MAX_BYTES = 4 * 1024 * 1024
-_RAW_SSH_OPT_OUT_RE = re.compile(r"(?:^|\s)#\s*raw-ssh\b|(?:^|[;&|\s])AGY_ALLOW_RAW_SSH=1(?:\s|$)")
-_SSH_WRAPPERS = frozenset({"builtin", "command", "env", "nice", "nohup", "time", "timeout"})
-_SSH_ARG_OPTS = frozenset({"-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-L", "-l", "-m", "-O", "-o", "-p", "-Q", "-R", "-S", "-W", "-w"})
-_SSH_SEPS = frozenset({";", ";;", "&", "&&", "|", "||", "|&", "\n"})
-_SSH_ENV_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*")
-
-
-def _check_raw_ssh_guard(command: str, env: dict[str, str]) -> str | None:
-    """Block direct ssh/scp in REPL bash() so remote ops route through skills.remote_host."""
-    if env.get("AGY_ALLOW_RAW_SSH") == "1" or _RAW_SSH_OPT_OUT_RE.search(command):
-        return None
-    try:
-        lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|")
-        lexer.whitespace = " \t\r"
-        lexer.whitespace_split = False
-        tokens = list(lexer)
-        segments: list[list[str]] = []
-        cur: list[str] = []
-        for tok in tokens:
-            if tok in _SSH_SEPS or (tok and set(tok) <= set(";&|\n")):
-                if cur:
-                    segments.append(cur)
-                    cur = []
-            else:
-                cur.append(tok)
-        if cur:
-            segments.append(cur)
-    except ValueError:
-        segments = [part.split() for part in re.split(r"(?:&&|\|\||[;|\n])", command) if part.strip()]
-
-    for seg in segments:
-        i = 0
-        n = len(seg)
-        cmd = ""
-        args: list[str] = []
-        while i < n:
-            tok = seg[i]
-            if _SSH_ENV_RE.match(tok):
-                i += 1
-                continue
-            base = Path(tok).name
-            if base in _SSH_WRAPPERS:
-                i += 1
-                while i < n and seg[i].startswith("-"):
-                    opt = seg[i]
-                    i += 1
-                    if base == "env" and opt in ("-u", "-C", "-S", "--unset", "--chdir") and i < n:
-                        i += 1
-                    elif base == "timeout" and opt in ("-k", "-s", "--kill-after", "--signal") and i < n:
-                        i += 1
-                    elif base == "nice" and opt == "-n" and i < n:
-                        i += 1
-                if base == "timeout" and i < n and re.fullmatch(r"\d+(?:\.\d+)?[smhd]?", seg[i]):
-                    i += 1
-                continue
-            cmd = base
-            args = seg[i + 1 :]
-            break
-        if cmd == "scp":
-            blocked = True
-        elif cmd == "ssh":
-            blocked = True
-            has_dash_t = False
-            positionals = 0
-            j = 0
-            while j < len(args):
-                a = args[j]
-                if a == "--":
-                    positionals += len(args) - j - 1
-                    break
-                if a in ("-V", "-h", "--help", "-G", "-Q") or a.startswith("-O") or a == "-O":
-                    blocked = False
-                    break
-                if a == "-T":
-                    has_dash_t = True
-                    j += 1
-                    continue
-                if a in _SSH_ARG_OPTS:
-                    j += 2
-                    continue
-                if a.startswith("-"):
-                    j += 1
-                    continue
-                if a == "@" and j + 1 < len(args):
-                    j += 2
-                    continue
-                positionals += 1
-                j += 1
-            if blocked and has_dash_t and positionals <= 1:
-                blocked = False
-        else:
-            blocked = False
-        if blocked:
-            return (
-                "Raw ssh/scp is blocked in bash(): read the remote-host skill and use "
-                "await skills.remote_host.run(..., host=...) instead. "
-                "For SSH diagnostics (-G/-V/-Q/-O) or raw SSH debugging, add # raw-ssh or env={'AGY_ALLOW_RAW_SSH': '1'}."
-            )
-    return None
 
 _POSITIONAL: dict[str, tuple[str, ...]] = {
     "read": ("file_path", "offset", "limit"),
@@ -1326,9 +1228,9 @@ async def _bash_impl(
             else:
                 env[str(k)] = str(v)
 
-    ssh_err = _check_raw_ssh_guard(command, env)
-    if ssh_err:
-        raise ToolCallError("bash", ssh_err)
+    guard_err = check_all_command_guards(command, cwd=work_dir, env=env)
+    if guard_err:
+        raise ToolCallError("bash", guard_err)
 
     shell = shutil.which("bash")
     if not shell:
