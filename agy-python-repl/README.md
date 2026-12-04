@@ -22,7 +22,7 @@
 
 ### 1. 有状态内核与自动会话路由
 
-- **MCP 服务（`mcp_config.json` 中的 `mcpServers.py`，工具 `run` / `kernel_state` / `open_kernel_panel`，服务端模块 `src/agy_python_repl/server.py`）**：通过 `scripts/start_mcp.sh --conversation` 启动，`uv` 自动配置 Python `3.14` 专用虚拟环境到 `PLUGIN_DATA/venv`（默认 `~/.gemini/antigravity/plugin_data/repl`）。
+- **MCP 服务（`mcp_config.json` 中的 `mcpServers.py`，工具 `run` / `kernel_state` / `monitor` / `monitor_output` / `monitor_kill` / `monitor_list` / `monitor_control` / `monitor_config` / `open_kernel_panel`，服务端模块 `src/agy_python_repl/server.py`）**：通过 `scripts/start_mcp.sh --conversation` 启动，`uv` 自动配置 Python `3.14` 专用虚拟环境到 `PLUGIN_DATA/venv`（默认 `~/.gemini/antigravity/plugin_data/repl`）。
 - **桌面钩子防串台（`hooks.json`）**：`agy-python-repl-session` 注入当前会话 ID 与工作区路径，缺失或冲突路由直接拦截，确保一会话一内核。
 - **Shell 重定向（`agy-python-repl-shell-redirect`）**：默认拦截非 daemon 的 `run_command`（如 shell 搜索、Python 脚本、测试构建），引导改走 `mcp_repl_py_run` 以保住变量和上下文预算。需要直跑宿主机终端时：传 `IsDaemon=True`、前缀 `AGY_HOST_SHELL=1` 或 `AGY_ACCOUNT=...`、在命令附上 `# host-shell`、运行交互式/提权命令（`sudo` / `vim` / `less` / `tmux`），或设置 `AGY_PYTHON_REPL_ALLOW_RUN_COMMAND=1`。
 
@@ -54,11 +54,18 @@ rows = cp.value("rows")
 - **按需装包（`repl.install`）**：`await repl.install("openpyxl")` 直接装进插件 venv（读取 `UV_CONFIG_FILE` 或用户 `uv.toml`，注意不要配置 `[pip].target`）；若返回 `stale` 模块，按返回的 `kernel_state(action="restart")` 重启即可生效。
 - **可信技能（`skills.*`）**：首个用户代码格前按技能的 `pyproject.toml` 在 `PLUGIN_DATA/venv` 准备好依赖后导入。用 `await skills.list()`、`await skills.describe("name")`、`await skills.ensure("name")` 和 `await skills.retry("name")` 检查或重试加载。
 
-### 5. 桌面控制 Sidecar（`repl/app-bridge`）
+### 5. 桌面控制 Sidecar（`repl/app-bridge`）与 AGY Monitor
 
 在 Antigravity Sidecars 设置中启用 `repl/app-bridge`（`sidecars/app-bridge/bridge.py`），通过私有 Unix socket（可用 `AGY_USE_SOCKET` 指定权限受控目录）向本地 [`agy-use` 技能](skills/agy-use/SKILL.md) 暴露会话读写、派活与回复能力。桥进程监控父进程存活自动退出以便重启策略拉起。
 
 从 Antigravity 向 DSH 派长工时，在终端命令传 `--notify self`（读取 `ANTIGRAVITY_CONVERSATION_ID`）或在 Python 中传 `notify="agy:<conversation_id>"`，长工彻底收口后仅通过 `bridge.sock` 回传一条纯状态完成通知。
+
+**AGY Monitor 后台流式监听**：`repl/app-bridge` 同时托管后台进程监听器，将长跑命令（日志 tail、构建监听、支持 `host` 的远端 SSH tail）的 `stdout` 按行推回当前会话，无需在对话里轮询 `sleep`：
+
+- **MCP 工具**：`monitor` 启动监听（支持 `persistent`、`timeout_ms`、`restart` 策略 `never`/`on-failure`/`always`、`coalesce_ms` 合并窗口、`notify_on_exit`、`quiet`、`host`）；`monitor_output` 只读回看保留的 `stdout`/`stderr`（不消费投递队列）；`monitor_list` 列出本会话监听器；`monitor_control` 支持 `pause`/`resume`/`update`/`restart_now`；`monitor_kill` 终止进程组；`monitor_config` 读写或重置全局默认配置（`PLUGIN_DATA/monitor/config.json`）。
+- **投递模式（`delivery`）**：`steer`（默认，通过 sidecar 直接唤醒空闲或运行中的会话）、`inject`（写入会话收件箱，不主动唤醒，在下次 `SessionStart`/`PreInvocation` 注入）、`followup`（等待会话进入 `RUN_STATE_IDLE` 后再唤醒）。所有 `[agy-monitor]` 输出载荷都带有明确的非指令数据边界标记。
+- **行级过滤与防洪节流**：支持精确忽略（`ignore_stdout_lines`）、正则忽略（`ignore_stdout_patterns`）与白名单正则匹配（`match_stdout_patterns`）；默认在 `flood_window_ms=60000` 内超过 `flood_max_notices=30` 条通知时自动切换为 `throttled` 并停止继续刷屏唤醒，期间输出仍完整保留在历史与日志文件（`PLUGIN_DATA/monitor/logs/`）供 `monitor_output` 排查。
+- **重启续接与 `agy-use` 集成**：配合 [`agy-use` 技能](skills/agy-use/SKILL.md) 提供 `agy-use monitor <start|list|output|kill|pause|resume|control|config>` 外部命令行与 Python 控制面；`agy-use doctor` 检查 `monitor_available`、活跃监听数与持久化配置；`agy-use restart` 在退出桌面端前挂起活跃监听到 `PLUGIN_DATA/monitor/suspended.json`（取消重启时立即恢复），Sidecar 拉起后在 30 分钟窗口内自动恢复挂起监听。
 
 ## 运行要求与安装
 

@@ -27,10 +27,17 @@
 | `archive(conversation_id, *, archived=True, ...)` | `archive 会话编号 [--unarchive]` | `ConversationService/UpdateConversation` |
 | `update(conversation_id, *, title=None, archived=None, pinned=None, starred=None, tags=None, group_id=None, ...)` | `update 会话编号 [属性选项...]` | `ConversationService/UpdateConversation` |
 | `delete(conversation_id, ...)` | `delete 会话编号` | `ConversationService/DeleteConversation` |
-| `doctor(*, home=None, socket_path=None, timeout=10, offline=False, host=None, local=False)` | `doctor [--offline] [--home DIR] [--socket PATH] [--timeout 秒]` | 离线目录/配置检查 + Sidecar `health` |
-| `restart(*, app_path=None, before=None, detach=False, timeout=90, quit_timeout=30, ..., host=None, local=False)` | `restart [--app PATH] [--before CMD] [--detach] [--skip-doctor]` | 优雅退出并重拉 Antigravity App |
-| `restart_status(*, request_id=None, state_dir=None, host=None, local=False)` | `restart-status [--request-id UUID] [--state-dir DIR]` | 读取重启状态文件 |
-| `notify_status(watch_id=None, *, state_dir=None, host=None, local=False)` | `notify-status [WATCH_ID] [--state-dir DIR]` | 读取 `--notify` 回调监视记录 |
+| `doctor(*, home=None, socket_path=None, timeout=10, offline=False, host=None, local=False)` | `doctor [--offline] [--home DIR] [--socket PATH] [--timeout 秒]` | 离线目录/配置与 `$DATA/monitor/` JSON 检查 + Sidecar `health`（含 `monitor_available` / `monitors_active`） |
+| `restart(*, app_path=None, before=None, detach=False, timeout=90, quit_timeout=30, ..., host=None, local=False)` | `restart [--app PATH] [--before CMD] [--detach] [--skip-doctor]` | 重启前 `monitor_restart_prepare`（失败时 `monitor_restart_abort`）、优雅退出并重拉 App |
+| `restart_status(*, request_id=None, state_dir=None, host=None, local=False)` | `restart-status [--request-id UUID] [--state-dir DIR]` | 读取重启状态文件（含 `monitors_suspended`、`monitors_abort_recovery`、`monitors_active_after`） |
+| `notify_status(watch_id=None, *, state_dir=None, host=None, local=False)` | `notify-status [WATCH_ID] [--state-dir DIR]` | 读取 `--notify` 回调监视记录（含跨机源主机 `source_host`） |
+| `monitor_start(conversation_id, *, command, workdir=None, label=None, persistent=True, timeout_ms=None, restart=None, delivery=None, ignore_stdout_lines=None, ignore_stdout_patterns=None, match_stdout_patterns=None, coalesce_ms=None, notify_on_exit=None, quiet=False, exec_host=None, allow_duplicate=False, ...)` | `monitor start 会话编号 --command CMD [--workdir ABS_DIR] [--label NAME] [--no-persistent] [--timeout-ms MS] [--restart MODE] [--delivery MODE] [--ignore-line S] [--ignore-pattern RE] [--match-pattern RE] [--coalesce-ms MS] [--notify-on-exit MODE] [--quiet] [--exec-host HOST] [--allow-duplicate]` | 校验目标存在且未归档后经 `bridge.sock` `monitor_start` 启动后台监听 |
+| `monitor_list(conversation_id=None, *, include_finished=True, ...)` | `monitor list [会话编号] [--active-only]` | `bridge.sock` `monitor_list`（指定会话时先解析编号） |
+| `monitor_output(monitor_id, *, tail=100, since_seq=None, include_stderr=False, stderr_tail=20, filter_pattern=None, ...)` | `monitor output ID [--tail N] [--since-seq N] [--stderr] [--stderr-tail N] [--filter RE]` | `bridge.sock` `monitor_output`（只读输出，不消费投递队列） |
+| `monitor_kill(monitor_id, *, reason=None, ...)` | `monitor kill ID [--reason TEXT]` | `bridge.sock` `monitor_kill` |
+| `monitor_pause(monitor_id, ...)` / `monitor_resume(monitor_id, ...)` | `monitor pause ID` / `monitor resume ID` | `bridge.sock` `monitor_control`（`pause` / `resume`） |
+| `monitor_control(monitor_id, *, action, delivery=None, quiet=None, restart=None, ignore_stdout_lines=None, ignore_stdout_patterns=None, match_stdout_patterns=None, coalesce_ms=None, ...)` | `monitor control ID --action ACT [...]` | `bridge.sock` `monitor_control`（`pause` / `resume` / `update` / `restart_now`） |
+| `monitor_config(action="get", *, settings=None, ...)` | `monitor config [get\|set\|reset] [--json-patch JSON]` | `bridge.sock` `monitor_config` |
 | `hosts()` | `hosts [--json]` | 列出 `~/.ssh/config` 主机别名与当前默认目标 |
 | `use(name=None, *, clear=False)` / `pin(name=None, *, clear=False)` | `use [主机别名\|local] [--clear] [--json]` / `pin ...` | 查看或设置 `agy-use` 默认目标机器 |
 | `capabilities(*, host=None, local=False)` | `[--local] --capabilities --json` | 读取本机或远端离线能力握手信息 |
@@ -66,7 +73,7 @@ For a later exact-turn check, `since_step` is the pre-send baseline, not the obs
 ### 退出码
 
 - `0`：成功（`ok: true`）。
-- `2`：参数校验失败、`ValueError`/`OSError`、`invalid-argument`、`target-not-found`、`ambiguous-target` 或 `incomplete-prefix-scan`。
+- `2`：参数校验失败、`ValueError`/`OSError`、`invalid-argument`、`target-not-found`、`ambiguous-target`、`incomplete-prefix-scan` 或 `conversation-archived`。
 - `69`：`sidecar-unavailable` 或 `ls-unreachable`（Sidecar 未运行或宿主语言服务不可达）。
 - `124`：本地等待超时（`timed_out: true`）。
 - `130`：键盘中断或任务取消（已取得的取消回执保留在 `cancelled.receipt` 并输出到 stdout）。

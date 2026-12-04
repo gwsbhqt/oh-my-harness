@@ -194,6 +194,159 @@ class LifecycleTest(unittest.TestCase):
             self.assertTrue(cap_data["ok"])
             self.assertEqual(cap_data["tool"], "agy-use")
 
+    def test_doctor_checks_monitor_files_and_live_health(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            home = self._setup_home(root)
+            mon_dir = home / ".gemini/antigravity/plugin_data/repl/monitor"
+            mon_dir.mkdir(parents=True)
+            (mon_dir / "config.json").write_text(json.dumps({"delivery": "steer"}))
+            (mon_dir / "suspended.json").write_text(json.dumps({"monitors": []}))
+            ok_res = asyncio.run(doctor(home=home, offline=True))
+            self.assertTrue(ok_res["ok"], ok_res)
+
+            (mon_dir / "config.json").write_text("{bad json")
+            (mon_dir / "suspended.json").unlink()
+            os.symlink("/nonexistent/suspended.json", mon_dir / "suspended.json")
+            bad_res = asyncio.run(doctor(home=home, offline=True))
+            self.assertFalse(bad_res["ok"])
+            self.assertIn("monitor-config", bad_res["failed"])
+            self.assertIn("monitor-suspended", bad_res["failed"])
+
+    def test_doctor_live_surfaces_monitor_fields(self):
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="agydoc-") as td:
+            root = Path(td)
+            home = self._setup_home(root)
+            sock = root / "bridge.sock"
+
+            async def handle(reader, writer):
+                req = json.loads((await reader.readline()).decode("utf-8"))
+                self.assertEqual(req["op"], "health")
+                resp = {"ok": True, "monitor_available": True, "monitors_active": 3}
+                writer.write((json.dumps(resp) + "\n").encode("utf-8"))
+                await writer.drain()
+                writer.close()
+
+            async def run_test():
+                srv = await asyncio.start_unix_server(handle, path=str(sock))
+                try:
+                    return await doctor(home=home, socket_path=sock, offline=False)
+                finally:
+                    srv.close()
+                    await srv.wait_closed()
+
+            res = asyncio.run(run_test())
+            self.assertTrue(res["ok"], res)
+            self.assertTrue(res["monitor_available"])
+            self.assertEqual(res["monitors_active"], 3)
+
+    def test_restart_flow_prepares_and_aborts_monitors(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            home = self._setup_home(root)
+            app = root / "Antigravity.app"
+            app.mkdir()
+
+            # 1. Happy path records monitors_suspended and monitors_active_after
+            bridge_ops = []
+
+            async def fake_bridge(op, _params, **_kw):
+                bridge_ops.append(op)
+                if op == "monitor_restart_prepare":
+                    return {"ok": True, "suspended": [{"id": "mon-1"}]}
+                return {"ok": False, "error_code": "unknown-op"}
+
+            running = [True]
+
+            async def fake_health():
+                return {"ok": True, "monitors_active": 1}
+
+            res = asyncio.run(
+                _run_restart_flow(
+                    request_id="req-m1",
+                    status_path=root / "s1/restart-status.json",
+                    app_path=app,
+                    before=None,
+                    timeout=5,
+                    quit_timeout=5,
+                    socket_path=None,
+                    home=home,
+                    skip_doctor=False,
+                    is_running_fn=lambda _p: running[0],
+                    quit_fn=lambda: (running.__setitem__(0, False) or True, ""),
+                    launch_fn=lambda _p: (running.__setitem__(0, True) or True, ""),
+                    health_fn=fake_health,
+                    bridge_fn=fake_bridge,
+                    poll_interval=0.01,
+                )
+            )
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(bridge_ops, ["monitor_restart_prepare"])
+            self.assertEqual(res["monitors_suspended"], [{"id": "mon-1"}])
+            self.assertEqual(res["monitors_active_after"], 1)
+
+            # 2. Unknown-op during prepare skips gracefully
+            async def unknown_bridge(_op, _params, **_kw):
+                return {"ok": False, "error_code": "unknown-op"}
+
+            running[0] = True
+            res_unknown = asyncio.run(
+                _run_restart_flow(
+                    request_id="req-m2",
+                    status_path=root / "s2/restart-status.json",
+                    app_path=app,
+                    before=None,
+                    timeout=5,
+                    quit_timeout=5,
+                    socket_path=None,
+                    home=home,
+                    skip_doctor=False,
+                    is_running_fn=lambda _p: running[0],
+                    quit_fn=lambda: (running.__setitem__(0, False) or True, ""),
+                    launch_fn=lambda _p: (running.__setitem__(0, True) or True, ""),
+                    health_fn=fake_health,
+                    bridge_fn=unknown_bridge,
+                    poll_interval=0.01,
+                )
+            )
+            self.assertTrue(res_unknown["ok"], res_unknown)
+            self.assertEqual(res_unknown["monitors_suspended"], [])
+
+            # 3. Abort on quit failure calls monitor_restart_abort
+            abort_ops = []
+
+            async def abort_bridge(op, _params, **_kw):
+                abort_ops.append(op)
+                if op == "monitor_restart_prepare":
+                    return {"ok": True, "suspended": [{"id": "mon-2"}]}
+                if op == "monitor_restart_abort":
+                    return {"ok": True, "revived": ["mon-2"], "failed": []}
+                return {"ok": False}
+
+            res_abort = asyncio.run(
+                _run_restart_flow(
+                    request_id="req-m3",
+                    status_path=root / "s3/restart-status.json",
+                    app_path=app,
+                    before=None,
+                    timeout=5,
+                    quit_timeout=5,
+                    socket_path=None,
+                    home=home,
+                    skip_doctor=False,
+                    is_running_fn=lambda _p: True,
+                    quit_fn=lambda: (False, "denied"),
+                    launch_fn=lambda _p: (True, ""),
+                    health_fn=fake_health,
+                    bridge_fn=abort_bridge,
+                    poll_interval=0.01,
+                )
+            )
+            self.assertFalse(res_abort["ok"])
+            self.assertEqual(res_abort["phase"], "quit_failed")
+            self.assertEqual(abort_ops, ["monitor_restart_prepare", "monitor_restart_abort"])
+            self.assertEqual(res_abort["monitors_abort_recovery"], {"ok": True, "revived": ["mon-2"], "failed": []})
+
 
 if __name__ == "__main__":
     unittest.main()

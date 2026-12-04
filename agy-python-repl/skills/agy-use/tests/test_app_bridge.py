@@ -274,10 +274,17 @@ class SkillInterfaceTests(unittest.TestCase):
         help_text = subprocess.check_output(
             [sys.executable, str(SKILL / "scripts/agy-use"), "--help"], text=True
         )
+        monitor_help = subprocess.check_output(
+            [sys.executable, str(SKILL / "scripts/agy-use"), "monitor", "--help"], text=True
+        )
         actions = set(agy_use.__all__)
-        self.assertTrue({"sessions", "get", "send", "wait", "read"} <= actions)
+        self.assertTrue({"sessions", "get", "send", "wait", "read", "monitor_start", "monitor_list"} <= actions)
         cli_actions = {n.replace("-", "_") for n in re.findall(r"^    ([\w-]+)\s", help_text, re.MULTILINE)}
-        self.assertEqual(cli_actions, actions)
+        self.assertIn("monitor", cli_actions)
+        non_monitor_actions = {a for a in actions if not a.startswith("monitor_")}
+        self.assertEqual(cli_actions - {"monitor"}, non_monitor_actions)
+        monitor_subcmds = {f"monitor_{n}" for n in re.findall(r"^    ([\w-]+)\s", monitor_help, re.MULTILINE)}
+        self.assertEqual(monitor_subcmds, {a for a in actions if a.startswith("monitor_")})
         self.assertFalse(any(name.startswith("cli_") for name in dir(agy_use)))
 
 

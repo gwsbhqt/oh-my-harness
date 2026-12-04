@@ -23,6 +23,12 @@ from typing import Any, Dict, List, Optional, Tuple
 import urllib.error
 import urllib.request
 
+_SRC_DIR = str(Path(__file__).resolve().parents[2] / "src")
+if _SRC_DIR not in sys.path:
+    sys.path.insert(0, _SRC_DIR)
+
+from agy_python_repl.monitor import ACTIVE_STATUSES, MonitorManager
+
 
 MAX_REQUEST_BYTES = 2 * 1024 * 1024
 MAX_CONVERSATION_SCAN = 1000
@@ -45,6 +51,14 @@ def metadata_path_for(sock_path: Path) -> Path:
 def app_data_dir() -> Path:
     raw = os.environ.get("ANTIGRAVITY_APP_DATA_DIR", "").strip()
     return Path(raw).expanduser() if raw else Path.home() / ".gemini" / "antigravity"
+
+
+def monitor_data_dir() -> Path:
+    for env_name in ("AGY_MONITOR_DATA", "PLUGIN_DATA"):
+        raw = os.environ.get(env_name, "").strip()
+        if raw:
+            return Path(raw).expanduser()
+    return app_data_dir() / "plugin_data" / "repl"
 
 
 def resolve_agentapi_command() -> Optional[List[str]]:
@@ -251,6 +265,35 @@ class AppBridgeServer:
         self._server: Optional[asyncio.AbstractServer] = None
         self._stop_event: Optional[asyncio.Event] = None
         self._parent_pid = os.getppid()
+        self.monitors = MonitorManager(
+            monitor_data_dir(),
+            deliver_fn=self._deliver_monitor_notice,
+            check_owner_fn=self._check_monitor_owner,
+        )
+
+    async def _deliver_monitor_notice(
+        self, cid: str, title: str, body: str, mode: str,
+    ) -> Dict[str, Any]:
+        del mode
+        return await self.handle_op(
+            "send_message",
+            {"conversation_id": cid, "title": title, "prompt": body},
+        )
+
+    async def _check_monitor_owner(self, cid: str) -> Dict[str, Any]:
+        res = await _call_ls("GetConversation", {"conversationId": cid}, timeout=10.0)
+        if not res.get("ok"):
+            if res.get("http_status") == 404:
+                return {"exists": False, "archived": False, "run_state": ""}
+            return {"exists": True, "archived": False, "run_state": "RUN_STATE_RUNNING"}
+        data = res.get("data")
+        conv = data if isinstance(data, dict) else {}
+        ann = conv.get("annotations") if isinstance(conv.get("annotations"), dict) else {}
+        state = conv.get("state") if isinstance(conv.get("state"), dict) else {}
+        status_str = str(state.get("status") or "").strip().lower()
+        archived = bool(ann.get("archived") or state.get("archived") or status_str == "archived")
+        run_state = str(state.get("runState") or "")
+        return {"exists": True, "archived": archived, "run_state": run_state}
 
     async def handle_op(self, op: str, params: Dict[str, Any]) -> Dict[str, Any]:
         timeout = float(params.get("timeout") or 15.0)
@@ -259,6 +302,9 @@ class AppBridgeServer:
             addr, csrf = _ls_config()
             agentapi_cmd = resolve_agentapi_command()
             ls_res = await _call_ls("ListConversations", {"pageSize": 1}, timeout=min(timeout, 10.0))
+            mon_list = await self.monitors.list(include_finished=True)
+            all_monitors = mon_list.get("monitors") or []
+            active_monitors = sum(1 for row in all_monitors if row.get("status") in ACTIVE_STATUSES)
             return {
                 "ok": bool(ls_res.get("ok") and agentapi_cmd),
                 "transport": "sidecar",
@@ -272,6 +318,9 @@ class AppBridgeServer:
                 "agentapi_available": bool(agentapi_cmd),
                 "agentapi_command": agentapi_cmd[0] if agentapi_cmd else None,
                 "default_project_id": os.environ.get("ANTIGRAVITY_PROJECT_ID", "").strip() or None,
+                "monitor_available": True,
+                "monitors_active": active_monitors,
+                "monitors_total": len(all_monitors),
                 "error_code": None if (ls_res.get("ok") and agentapi_cmd) else (
                     ls_res.get("error_code") if not ls_res.get("ok") else "agentapi-unavailable"
                 ),
@@ -453,6 +502,104 @@ class AppBridgeServer:
                 params.get("from_step", 0), params.get("limit", 0), bool(params.get("last_reply_only")),
             )
 
+        if op == "monitor_start":
+            return await self.monitors.start(
+                conversation_id=params.get("conversation_id") or "",
+                command=params.get("command") or "",
+                description=params.get("description"),
+                workdir=params.get("workdir"),
+                persistent=params["persistent"] if params.get("persistent") is not None else True,
+                timeout_ms=params.get("timeout_ms"),
+                restart=params.get("restart"),
+                delivery=params.get("delivery"),
+                ignore_stdout_lines=params.get("ignore_stdout_lines"),
+                ignore_stdout_patterns=params.get("ignore_stdout_patterns"),
+                match_stdout_patterns=params.get("match_stdout_patterns"),
+                coalesce_ms=params.get("coalesce_ms"),
+                notify_on_exit=params.get("notify_on_exit"),
+                quiet=params["quiet"] if params.get("quiet") is not None else False,
+                host=params.get("host") if params.get("host") is not None else params.get("exec_host"),
+                allow_duplicate=params["allow_duplicate"] if params.get("allow_duplicate") is not None else True,
+                env=params.get("env"),
+            )
+
+        if op == "monitor_list":
+            include_finished = params.get("include_finished")
+            return await self.monitors.list(
+                conversation_id=params.get("conversation_id"),
+                include_finished=True if include_finished is None else bool(include_finished),
+            )
+
+        if op == "monitor_output":
+            monitor_id = str(params.get("monitor_id") or "").strip()
+            if not monitor_id:
+                return {"ok": False, "error_code": "invalid-argument", "error": "monitor_id is required"}
+            return await self.monitors.output(
+                monitor_id,
+                conversation_id=params.get("conversation_id"),
+                tail=params["tail"] if params.get("tail") is not None else 100,
+                since_seq=params.get("since_seq"),
+                include_stderr=bool(params.get("include_stderr", False)),
+                stderr_tail=params["stderr_tail"] if params.get("stderr_tail") is not None else 20,
+                filter_pattern=params.get("filter_pattern"),
+            )
+
+        if op == "monitor_kill":
+            monitor_id = str(params.get("monitor_id") or "").strip()
+            if not monitor_id:
+                return {"ok": False, "error_code": "invalid-argument", "error": "monitor_id is required"}
+            return await self.monitors.kill(
+                monitor_id,
+                conversation_id=params.get("conversation_id"),
+                reason=params.get("reason"),
+            )
+
+        if op == "monitor_control":
+            monitor_id = str(params.get("monitor_id") or "").strip()
+            action = str(params.get("action") or "").strip()
+            if not monitor_id or not action:
+                return {"ok": False, "error_code": "invalid-argument", "error": "monitor_id and action are required"}
+            return await self.monitors.control(
+                monitor_id,
+                conversation_id=params.get("conversation_id"),
+                action=action,
+                delivery=params.get("delivery"),
+                quiet=params.get("quiet"),
+                restart=params.get("restart"),
+                ignore_stdout_lines=params.get("ignore_stdout_lines"),
+                ignore_stdout_patterns=params.get("ignore_stdout_patterns"),
+                match_stdout_patterns=params.get("match_stdout_patterns"),
+                coalesce_ms=params.get("coalesce_ms"),
+            )
+
+        if op == "monitor_config":
+            action = str(params.get("action") or "get").strip()
+            if action == "get":
+                return await self.monitors.get_config()
+            if action == "set":
+                settings = params.get("settings")
+                if not isinstance(settings, dict):
+                    return {"ok": False, "error_code": "invalid-argument", "error": "settings is required for set"}
+                return await self.monitors.update_config(settings)
+            if action == "reset":
+                return await self.monitors.reset_config()
+            return {"ok": False, "error_code": "invalid-argument", "error": f"Unsupported action: {action!r}"}
+
+        if op == "monitor_conversation_idle":
+            conv_id = str(params.get("conversation_id") or "").strip()
+            if not conv_id:
+                return {"ok": False, "error_code": "invalid-argument", "error": "conversation_id is required"}
+            return await self.monitors.on_conversation_idle(conv_id)
+
+        if op == "monitor_restart_survivors":
+            return await self.monitors.restart_survivors()
+
+        if op == "monitor_restart_prepare":
+            return await self.monitors.restart_prepare()
+
+        if op == "monitor_restart_abort":
+            return await self.monitors.restart_abort()
+
         return {"ok": False, "error_code": "unknown-op", "error": f"Unknown operation: {op}"}
 
     async def _handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -589,10 +736,15 @@ class AppBridgeServer:
                 parent_task = (
                     asyncio.create_task(self._watch_parent()) if self._parent_pid > 1 else None
                 )
+                resume_task = asyncio.create_task(self.monitors.resume_suspended())
                 try:
                     async with self._server:
                         await self._stop_event.wait()
                 finally:
+                    if not resume_task.done():
+                        resume_task.cancel()
+                    await asyncio.gather(resume_task, return_exceptions=True)
+                    await self.monitors.shutdown()
                     if parent_task is not None:
                         parent_task.cancel()
                         await asyncio.gather(parent_task, return_exceptions=True)

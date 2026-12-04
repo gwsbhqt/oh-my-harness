@@ -7,6 +7,16 @@ import time
 from typing import Any
 
 from ._lifecycle import doctor, restart, restart_status
+from ._monitor import (
+    monitor_config,
+    monitor_control,
+    monitor_kill,
+    monitor_list,
+    monitor_output,
+    monitor_pause,
+    monitor_resume,
+    monitor_start,
+)
 from ._notify import notify_status, resolve_notify_target, schedule_notify_watch
 from ._remote import invoke_launcher, maybe_run_remote, resolve_route_target
 from ._client import (
@@ -47,6 +57,14 @@ __all__ = [
     "use",
     "pin",
     "capabilities",
+    "monitor_start",
+    "monitor_list",
+    "monitor_output",
+    "monitor_kill",
+    "monitor_pause",
+    "monitor_resume",
+    "monitor_control",
+    "monitor_config",
 ]
 
 
@@ -831,28 +849,46 @@ async def new(
     if wait:
         validate_seconds(poll_interval, name="poll_interval")
     pos = (prompt,) if prompt else ()
-    remote = await maybe_run_remote(
-        "new",
-        *pos,
-        host=host,
-        local=local,
-        flags={
-            "--project-id": project_id,
-            "--environment-id": environment_id,
-            "--title": title,
-            "--model": model,
-            "--tag": [str(t) for t in tags] if tags is not None else None,
-            "--wait": wait,
-            "--notify": notify,
-            "--notify-timeout": notify_timeout if notify is not None else None,
-            "--poll-interval": poll_interval if wait else None,
-            "--socket": socket_path,
-            "--timeout": seconds,
-        },
-    )
-    if remote is not None:
-        return remote
+    target, pin_error = resolve_route_target(host, local)
+    if pin_error is not None:
+        return pin_error
     notify_resolved: tuple[str, str] | None = resolve_notify_target(notify) if notify is not None else None
+    if target != "local":
+        remote = await maybe_run_remote(
+            "new",
+            *pos,
+            host=target,
+            local=False,
+            flags={
+                "--project-id": project_id,
+                "--environment-id": environment_id,
+                "--title": title,
+                "--model": model,
+                "--tag": [str(t) for t in tags] if tags is not None else None,
+                "--wait": wait,
+                "--poll-interval": poll_interval if wait else None,
+                "--socket": socket_path,
+                "--timeout": seconds,
+            },
+        )
+        assert remote is not None
+        if notify_resolved is not None and remote.get("ok") and isinstance(remote.get("conversation_id"), str):
+            receipt_obj = remote.get("receipt") if isinstance(remote.get("receipt"), dict) else {}
+            since_step = receipt_obj.get("since_step", -1)
+            remote["notify"] = schedule_notify_watch(
+                source_conversation_id=remote["conversation_id"],
+                since_step=since_step if isinstance(since_step, int) and not isinstance(since_step, bool) else -1,
+                since_time=None,
+                prompt=prompt,
+                allow_user_input=True,
+                notify_kind=notify_resolved[0],
+                notify_target=notify_resolved[1],
+                notify_timeout=notify_timeout,
+                poll_interval=max(0.5, poll_interval),
+                socket_path=socket_path,
+                source_host=target,
+            )
+        return remote
 
     params: dict[str, Any] = {}
     if project_id is not None:
@@ -960,26 +996,55 @@ async def send(
     seconds = validate_seconds(timeout, allow_zero=waiting)
     if waiting:
         validate_seconds(poll_interval, name="poll_interval")
-    remote = await maybe_run_remote(
-        "send",
-        conversation_id,
-        prompt,
-        host=host,
-        local=local,
-        flags={
-            "--title": title,
-            "--wait": wait,
-            "--wait-receipt": wait_receipt,
-            "--notify": notify,
-            "--notify-timeout": notify_timeout if notify is not None else None,
-            "--poll-interval": poll_interval if waiting else None,
-            "--socket": socket_path,
-            "--timeout": seconds,
-        },
-    )
-    if remote is not None:
-        return remote
+    target, pin_error = resolve_route_target(host, local)
+    if pin_error is not None:
+        return pin_error
     notify_resolved: tuple[str, str] | None = resolve_notify_target(notify) if notify is not None else None
+    if target != "local":
+        remote = await maybe_run_remote(
+            "send",
+            conversation_id,
+            prompt,
+            host=target,
+            local=False,
+            flags={
+                "--title": title,
+                "--wait": wait,
+                "--wait-receipt": wait_receipt,
+                "--poll-interval": poll_interval if waiting else None,
+                "--socket": socket_path,
+                "--timeout": seconds,
+            },
+        )
+        assert remote is not None
+        if notify_resolved is not None and remote.get("ok"):
+            exact_id = remote.get("conversation_id")
+            if not isinstance(exact_id, str) or not exact_id.strip():
+                exact_id = conversation_id
+            receipt_obj = remote.get("receipt") if isinstance(remote.get("receipt"), dict) else {}
+            baseline_obj = remote.get("baseline") if isinstance(remote.get("baseline"), dict) else {}
+            since_step = receipt_obj.get("since_step")
+            if not isinstance(since_step, int) or isinstance(since_step, bool):
+                since_step = remote.get("since_step")
+            if not isinstance(since_step, int) or isinstance(since_step, bool):
+                since_step = baseline_obj.get("last_step_index")
+            if not isinstance(since_step, int) or isinstance(since_step, bool):
+                since_step = -1
+            since_time = baseline_obj.get("update_time") or None
+            remote["notify"] = schedule_notify_watch(
+                source_conversation_id=exact_id,
+                since_step=since_step,
+                since_time=since_time,
+                prompt=prompt,
+                allow_user_input=False,
+                notify_kind=notify_resolved[0],
+                notify_target=notify_resolved[1],
+                notify_timeout=notify_timeout,
+                poll_interval=max(0.5, poll_interval),
+                socket_path=socket_path,
+                source_host=target,
+            )
+        return remote
 
     pre_timeout = max(5.0, min(15.0, seconds)) if (waiting and seconds) else (min(15.0, seconds) if seconds else 15.0)
     resolved = await resolve_conversation(

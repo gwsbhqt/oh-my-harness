@@ -17,6 +17,14 @@ from . import (
     health,
     hosts,
     last,
+    monitor_config,
+    monitor_control,
+    monitor_kill,
+    monitor_list,
+    monitor_output,
+    monitor_pause,
+    monitor_resume,
+    monitor_start,
     new,
     notify_status,
     pin,
@@ -54,6 +62,39 @@ def _add_app_common(parser: argparse.ArgumentParser, *, unbounded_timeout: bool 
     _add_json_flag(parser)
 
 
+def _add_monitor_common(parser: argparse.ArgumentParser) -> None:
+    _add_app_common(parser)
+    parser.add_argument("-H", "--host", dest="host", default=argparse.SUPPRESS, help="指定远端 SSH 主机别名")
+
+
+async def _cli_monitor_config(
+    action: str = "get",
+    *,
+    json_patch: str | None = None,
+    socket_path: str | None = None,
+    timeout: float = 15.0,
+    host: str | None = None,
+    local: bool = False,
+) -> dict[str, Any]:
+    settings: dict[str, Any] | None = None
+    if json_patch is not None:
+        try:
+            parsed = json.loads(json_patch)
+        except ValueError as exc:
+            raise ValueError(f"--json-patch 不是合法 JSON: {exc}") from exc
+        if not isinstance(parsed, dict):
+            raise ValueError("--json-patch 必须是 JSON 对象")
+        settings = parsed
+    return await monitor_config(
+        action=action,
+        settings=settings,
+        socket_path=socket_path,
+        timeout=timeout,
+        host=host,
+        local=local,
+    )
+
+
 def _exit_code(receipt: dict[str, Any]) -> int:
     if receipt.get("timed_out"):
         return 124
@@ -62,14 +103,22 @@ def _exit_code(receipt: dict[str, Any]) -> int:
     err = receipt.get("error_code")
     if err in ("sidecar-unavailable", "ls-unreachable"):
         return 69
-    if err in ("invalid-argument", "invalid-pin", "target-not-found", "ambiguous-target", "incomplete-prefix-scan"):
+    if err in (
+        "invalid-argument",
+        "invalid-pin",
+        "target-not-found",
+        "ambiguous-target",
+        "incomplete-prefix-scan",
+        "conversation-archived",
+        "session-archived",
+    ):
         return 2
     return 1
 
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="agy-use", allow_abbrev=False)
-    commands = parser.add_subparsers(dest="action", required=True)
+    commands = parser.add_subparsers(dest="_top_command", required=True)
 
     p = commands.add_parser("health", help=health.__doc__, description=health.__doc__, allow_abbrev=False)
     p.set_defaults(function=health)
@@ -217,6 +266,81 @@ def _build_parser() -> argparse.ArgumentParser:
     p.set_defaults(function=capabilities)
     _add_json_flag(p)
 
+    mp = commands.add_parser("monitor", help="管理 Antigravity 后台命令监听（monitor）", description="管理 Antigravity 后台命令监听（monitor）", allow_abbrev=False)
+    m_cmds = mp.add_subparsers(dest="_monitor_subcommand", required=True)
+
+    ms = m_cmds.add_parser("start", help=monitor_start.__doc__, description=monitor_start.__doc__, allow_abbrev=False)
+    ms.set_defaults(function=monitor_start)
+    ms.add_argument("conversation_id", help="桌面会话完整编号或唯一前缀")
+    ms.add_argument("--command", required=True, help="要持续监听的 shell 命令")
+    ms.add_argument("--workdir", default=argparse.SUPPRESS, help="绝对工作目录")
+    ms.add_argument("--label", default=argparse.SUPPRESS, help="可读名称标签")
+    ms.add_argument("--no-persistent", dest="persistent", action="store_false", default=argparse.SUPPRESS, help="会话结束轮次后不跨轮保留")
+    ms.add_argument("--timeout-ms", type=int, default=argparse.SUPPRESS, help="超时毫秒数（0 表示不超时）")
+    ms.add_argument("--restart", choices=("never", "on-failure", "always"), default=argparse.SUPPRESS, help="重启策略")
+    ms.add_argument("--delivery", choices=("steer", "inject", "followup"), default=argparse.SUPPRESS, help="通知投递模式")
+    ms.add_argument("--ignore-line", dest="ignore_stdout_lines", action="append", default=argparse.SUPPRESS, help="精确忽略的 stdout 行（可重复）")
+    ms.add_argument("--ignore-pattern", dest="ignore_stdout_patterns", action="append", default=argparse.SUPPRESS, help="忽略的 stdout 正则（可重复）")
+    ms.add_argument("--match-pattern", dest="match_stdout_patterns", action="append", default=argparse.SUPPRESS, help="只保留匹配的 stdout 正则（可重复）")
+    ms.add_argument("--coalesce-ms", type=int, default=argparse.SUPPRESS, help="行合并窗口毫秒数")
+    ms.add_argument("--notify-on-exit", choices=("always", "abnormal", "never"), default=argparse.SUPPRESS, help="退出通知策略")
+    ms.add_argument("--quiet", action="store_true", default=argparse.SUPPRESS, help="静默模式（仅记录历史，不主动投递输出）")
+    ms.add_argument("--exec-host", default=argparse.SUPPRESS, help="SSH 远端执行主机（在远端跑命令）")
+    ms.add_argument("--allow-duplicate", action="store_true", default=argparse.SUPPRESS, help="允许同会话同命令重复启动")
+    _add_monitor_common(ms)
+
+    ml = m_cmds.add_parser("list", help=monitor_list.__doc__, description=monitor_list.__doc__, allow_abbrev=False)
+    ml.set_defaults(function=monitor_list)
+    ml.add_argument("conversation_id", nargs="?", default=argparse.SUPPRESS, help="可选：只查看指定会话的 monitor")
+    ml.add_argument("--active-only", dest="include_finished", action="store_false", default=argparse.SUPPRESS, help="只列出运行中的 monitor")
+    _add_monitor_common(ml)
+
+    mo = m_cmds.add_parser("output", help=monitor_output.__doc__, description=monitor_output.__doc__, allow_abbrev=False)
+    mo.set_defaults(function=monitor_output)
+    mo.add_argument("monitor_id", help="monitor 编号")
+    mo.add_argument("--tail", type=int, default=argparse.SUPPRESS, help="返回最近 N 行 stdout")
+    mo.add_argument("--since-seq", type=int, default=argparse.SUPPRESS, help="只返回 seq 大于该值的行")
+    mo.add_argument("--stderr", dest="include_stderr", action="store_true", default=argparse.SUPPRESS, help="同时返回 stderr 尾部")
+    mo.add_argument("--stderr-tail", type=int, default=argparse.SUPPRESS, help="stderr 返回尾部行数")
+    mo.add_argument("--filter", dest="filter_pattern", default=argparse.SUPPRESS, help="按正则过滤输出行")
+    _add_monitor_common(mo)
+
+    mk = m_cmds.add_parser("kill", help=monitor_kill.__doc__, description=monitor_kill.__doc__, allow_abbrev=False)
+    mk.set_defaults(function=monitor_kill)
+    mk.add_argument("monitor_id", help="monitor 编号")
+    mk.add_argument("--reason", default=argparse.SUPPRESS, help="终止原因说明")
+    _add_monitor_common(mk)
+
+    mpause = m_cmds.add_parser("pause", help=monitor_pause.__doc__, description=monitor_pause.__doc__, allow_abbrev=False)
+    mpause.set_defaults(function=monitor_pause)
+    mpause.add_argument("monitor_id", help="monitor 编号")
+    _add_monitor_common(mpause)
+
+    mres = m_cmds.add_parser("resume", help=monitor_resume.__doc__, description=monitor_resume.__doc__, allow_abbrev=False)
+    mres.set_defaults(function=monitor_resume)
+    mres.add_argument("monitor_id", help="monitor 编号")
+    _add_monitor_common(mres)
+
+    mctrl = m_cmds.add_parser("control", help=monitor_control.__doc__, description=monitor_control.__doc__, allow_abbrev=False)
+    mctrl.set_defaults(function=monitor_control)
+    mctrl.add_argument("monitor_id", help="monitor 编号")
+    mctrl.add_argument("--action", required=True, choices=("pause", "resume", "update", "restart_now"), help="控制动作")
+    mctrl.add_argument("--delivery", choices=("steer", "inject", "followup"), default=argparse.SUPPRESS, help="通知投递模式")
+    mctrl.add_argument("--quiet", dest="quiet", action="store_true", default=argparse.SUPPRESS, help="开启静默模式")
+    mctrl.add_argument("--no-quiet", dest="quiet", action="store_false", default=argparse.SUPPRESS, help="关闭静默模式")
+    mctrl.add_argument("--restart", choices=("never", "on-failure", "always"), default=argparse.SUPPRESS, help="重启策略")
+    mctrl.add_argument("--ignore-line", dest="ignore_stdout_lines", action="append", default=argparse.SUPPRESS, help="精确忽略的 stdout 行（可重复）")
+    mctrl.add_argument("--ignore-pattern", dest="ignore_stdout_patterns", action="append", default=argparse.SUPPRESS, help="忽略的 stdout 正则（可重复）")
+    mctrl.add_argument("--match-pattern", dest="match_stdout_patterns", action="append", default=argparse.SUPPRESS, help="只保留匹配的 stdout 正则（可重复）")
+    mctrl.add_argument("--coalesce-ms", type=int, default=argparse.SUPPRESS, help="行合并窗口毫秒数")
+    _add_monitor_common(mctrl)
+
+    mcfg = m_cmds.add_parser("config", help=monitor_config.__doc__, description=monitor_config.__doc__, allow_abbrev=False)
+    mcfg.set_defaults(function=_cli_monitor_config)
+    mcfg.add_argument("action", nargs="?", default="get", choices=("get", "set", "reset"), help="配置操作（get/set/reset）")
+    mcfg.add_argument("--json-patch", dest="json_patch", default=argparse.SUPPRESS, help="JSON 对象格式的局部配置更新")
+    _add_monitor_common(mcfg)
+
     return parser
 
 
@@ -227,9 +351,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = vars(parser.parse_args(raw))
     function = args.pop("function")
-    args.pop("action")
+    args.pop("_top_command", None)
+    args.pop("_monitor_subcommand", None)
     args.pop("json", None)
-    if "local" in inspect.signature(function).parameters:
+    if "local" in inspect.signature(function).parameters and "host" not in args:
         args["local"] = True
     try:
         receipt = asyncio.run(_invoke(function, args))

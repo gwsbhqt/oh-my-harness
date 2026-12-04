@@ -16,7 +16,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "^(mcp_repl_py_(run|kernel_state)|mcp_agy-python-repl_(conversation|agy-python-repl)_(run_code|kernel_state)|call_mcp_tool)$",
+        "matcher": "^(mcp_repl_py_(run|kernel_state|monitor|monitor_output|monitor_kill|monitor_list|monitor_control|monitor_config)|mcp_agy-python-repl_(conversation|agy-python-repl)_(run_code|kernel_state)|call_mcp_tool)$",
         "hooks": [
           {
             "type": "command",
@@ -28,7 +28,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "^(mcp_repl_py_(run|kernel_state)|mcp_agy-python-repl_(conversation|agy-python-repl)_(run_code|kernel_state)|call_mcp_tool)$",
+        "matcher": "^(mcp_repl_py_(run|kernel_state|monitor|monitor_output|monitor_kill|monitor_list|monitor_control|monitor_config)|mcp_agy-python-repl_(conversation|agy-python-repl)_(run_code|kernel_state)|call_mcp_tool)$",
         "hooks": [
           {
             "type": "command",

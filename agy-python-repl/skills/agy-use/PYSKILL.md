@@ -61,7 +61,7 @@ archived = await skills.agy_use.archive("11112222")
 
 ## 健康检查与安全重启
 
-`doctor` 检查 `~/.gemini` 目录、`config.json`、`mcp_config.json`、插件与钩子、技能链接以及在线 `app-bridge` Sidecar（启用离线模式可仅做离线检查）。`restart` 默认先跑离线 `doctor`，通过后优雅退出 Antigravity、等主进程落净、可选执行前置命令、重新拉起 App 并等待 Sidecar 就绪；在 Antigravity 内部触发自重启时启用后台脱离模式，事后用重启状态查询核对结果。
+`doctor` 检查 `~/.gemini` 目录、`config.json`、`mcp_config.json`、插件与钩子、技能链接、`$DATA/monitor/` 配置文件以及在线 `app-bridge` Sidecar（启用离线模式可仅做离线检查，在线模式同时汇报 `monitor_available` 与 `monitors_active`）。`restart` 默认先跑离线 `doctor`，通过后先请求 Sidecar 暂停持久监听（`monitor_restart_prepare`），再优雅退出 Antigravity、等主进程落净、可选执行前置命令、重新拉起 App 并等待 Sidecar 就绪（若退出或前置命令失败则 best-effort 调用 `monitor_restart_abort` 恢复）。在 Antigravity 内部触发自重启时启用后台脱离模式，事后用重启状态查询核对结果。
 
 ```python
 diag = await skills.agy_use.doctor()
@@ -70,9 +70,23 @@ job = await skills.agy_use.restart(detach=True)
 status = await skills.agy_use.restart_status(request_id=job["request_id"])
 ```
 
+## 后台命令监听（`monitor`）
+
+通过 `bridge.sock` 在指定未归档桌面会话下启动、查看、暂停、恢复或终止后台命令监听（支持 `--workdir` 绝对路径、正则过滤、静默模式 `--quiet`、重启策略 `--restart` 与远端执行 `--exec-host`；`output` 为只读回看，不消费事件投递队列；`pause`/`resume`/`control`/`config` 可动态调整策略或全局配置）。启动前会自动解析并校验目标会话存在且未归档。
+
+```python
+started = await skills.agy_use.monitor_start("11112222", command="npm run dev", workdir="/abs/path/to/app", label="dev-server", restart="on-failure")
+listed = await skills.agy_use.monitor_list("11112222", include_finished=False)
+out = await skills.agy_use.monitor_output(started["id"], tail=100, include_stderr=True)
+await skills.agy_use.monitor_pause(started["id"])
+await skills.agy_use.monitor_resume(started["id"])
+await skills.agy_use.monitor_kill(started["id"], reason="done")
+cfg = await skills.agy_use.monitor_config("get")
+```
+
 ## 跨机器控制（`-H` / `hosts` / `use`）
 
-支持与 `dsh-use` 共用的 SSH 远程路由：单次转发到远端执行 `agy-use`（如 `doctor`、`health`、`sessions`、`read`、`last`、`send`、`archive`、`restart`；命令行传 `-H <主机别名>`，Python 传 `host="alpha"`），用 `hosts` 查看可用主机（返回 `target` 与 `hosts`），用 `use` 切换默认目标机器（传主机别名或 `local`，`clear=True` / `--clear` 清除默认设置），用 `--local`（Python 传 `local=True`）强制本机执行。默认机器只属于 `agy-use`，先查再改，远端失败不退回本机。
+支持与 `dsh-use` 共用的 SSH 远程路由：单次转发到远端执行 `agy-use`（如 `doctor`、`health`、`sessions`、`read`、`last`、`send`、`archive`、`restart`、`monitor`；命令行传 `-H <主机别名>`，Python 传 `host="alpha"`），用 `hosts` 查看可用主机（返回 `target` 与 `hosts`），用 `use` 切换默认目标机器（传主机别名或 `local`，`clear=True` / `--clear` 清除默认设置），用 `--local`（Python 传 `local=True`）强制本机执行。默认机器只属于 `agy-use`，先查再改，远端失败不退回本机。
 
 ```python
 avail = await skills.agy_use.hosts()
@@ -83,12 +97,13 @@ steps = await skills.agy_use.read("11112222", from_step=0, limit=20, host="alpha
 sent = await skills.agy_use.send("11112222", "请继续核对上一轮结果。", wait=True, host="alpha")
 archived = await skills.agy_use.archive("11112222", host="alpha")
 job = await skills.agy_use.restart(detach=True, host="alpha")
+mons = await skills.agy_use.monitor_list(include_finished=False, host="alpha")
 pinned = await skills.agy_use.use()
 ```
 
 ## 异步完成回调（`--notify`）
 
-派发长任务给另一条 AGY 会话时，可传入完成回调目标（支持 `self`、`agy:<UUID>`、`dsh:<会话ID>`），无需阻塞等待；后台 watcher 会脱离当前进程组等待目标落定并把结果摘要投递回目标会话，随时可查回调状态。
+派发长任务给另一条 AGY 会话时，可传入完成回调目标（支持 `self`、`agy:<UUID>`、`dsh:<会话ID>`），无需阻塞等待；后台 watcher 会脱离当前进程组等待目标落定并把结果摘要投递回目标会话，随时可查回调状态。Python 接口同时传入 `host=` 与 `notify=` 时，会在本机先行解析回调目标，远端仅执行发送不携带 `--notify`，成功后再由本机后台 watcher 跨机轮询远端会话并在结束后投递回本机目标。
 
 ```python
 sent = await skills.agy_use.send("11112222", "跑完回归测试并汇报结果", notify="agy:11112222-bbbb-0000-0000-000000000002")

@@ -50,7 +50,12 @@ def _write_status(path: Path, payload: dict[str, Any]) -> None:
         raise
 
 
-def _check_json_file(path: Path, *, allow_empty: bool = False) -> tuple[bool, str]:
+def _check_json_file(
+    path: Path,
+    *,
+    allow_empty: bool = False,
+    expected_types: tuple[type[Any], ...] = (dict,),
+) -> tuple[bool, str]:
     if not path.exists():
         if path.is_symlink():
             return False, f"broken symlink: {path}"
@@ -65,9 +70,26 @@ def _check_json_file(path: Path, *, allow_empty: bool = False) -> tuple[bool, st
         data = json.loads(raw)
     except json.JSONDecodeError as exc:
         return False, f"invalid JSON: {exc}"
-    if not isinstance(data, dict):
-        return False, f"expected JSON object, got {type(data).__name__}"
-    return True, f"valid JSON ({len(data)} top-level keys)"
+    if not isinstance(data, expected_types):
+        expected_name = "/".join(t.__name__ for t in expected_types)
+        return False, f"expected JSON {expected_name}, got {type(data).__name__}"
+    size_label = f"{len(data)} top-level keys" if isinstance(data, dict) else f"{len(data)} items"
+    return True, f"valid JSON ({size_label})"
+
+
+def _resolve_monitor_data_dir(home: str | Path | None, home_dir: Path) -> Path:
+    if home is None:
+        env_dir = (
+            os.environ.get("AGY_MONITOR_DATA")
+            or os.environ.get("PLUGIN_DATA")
+            or os.environ.get("AGY_PYTHON_REPL_DATA")
+        )
+        if env_dir and env_dir.strip():
+            return Path(env_dir).expanduser()
+        app_data = os.environ.get("ANTIGRAVITY_APP_DATA_DIR", "").strip()
+        if app_data:
+            return Path(app_data).expanduser() / "plugin_data" / "repl"
+    return home_dir / ".gemini" / "antigravity" / "plugin_data" / "repl"
 
 
 def _check_plugins(plugins_dir: Path) -> tuple[bool, str]:
@@ -171,11 +193,24 @@ async def doctor(
     ok_sk, msg_sk = _check_skill_roots(home_dir)
     checks.append({"name": "skill-roots", "ok": ok_sk, "detail": msg_sk})
 
+    monitor_dir = _resolve_monitor_data_dir(home, home_dir) / "monitor"
+    ok_mon_cfg, msg_mon_cfg = _check_json_file(monitor_dir / "config.json")
+    checks.append({"name": "monitor-config", "ok": ok_mon_cfg, "detail": msg_mon_cfg})
+
+    ok_mon_susp, msg_mon_susp = _check_json_file(monitor_dir / "suspended.json", expected_types=(dict, list))
+    checks.append({"name": "monitor-suspended", "ok": ok_mon_susp, "detail": msg_mon_susp})
+
     bridge_health: dict[str, Any] | None = None
     if not offline:
         bridge_health = await call_bridge("health", socket_path=socket_path, timeout=seconds)
         if bridge_health.get("ok"):
-            checks.append({"name": "app-bridge", "ok": True, "detail": "sidecar healthy"})
+            mon_avail = bool(bridge_health.get("monitor_available", False))
+            mon_active = bridge_health.get("monitors_active", 0)
+            checks.append({
+                "name": "app-bridge",
+                "ok": True,
+                "detail": f"sidecar healthy (monitor_available={mon_avail}, monitors_active={mon_active})",
+            })
         else:
             err = bridge_health.get("error") or bridge_health.get("error_code") or "unavailable"
             checks.append({"name": "app-bridge", "ok": False, "detail": str(err)})
@@ -189,6 +224,8 @@ async def doctor(
     }
     if bridge_health is not None:
         out["health"] = bridge_health
+        out["monitor_available"] = bool(bridge_health.get("monitor_available", False))
+        out["monitors_active"] = bridge_health.get("monitors_active", 0) if bridge_health.get("ok") else None
     if failed:
         out["error_code"] = "doctor-failed"
         out["error"] = f"checks failed: {', '.join(failed)}"
@@ -244,6 +281,7 @@ async def _run_restart_flow(
     quit_fn: Callable[[], tuple[bool, str]] = _quit_app,
     launch_fn: Callable[[Path], tuple[bool, str]] = _launch_app,
     health_fn: Callable[..., Any] | None = None,
+    bridge_fn: Callable[..., Any] | None = None,
     poll_interval: float = 0.5,
 ) -> dict[str, Any]:
     started = time.time()
@@ -263,6 +301,19 @@ async def _run_restart_flow(
         _write_status(status_path, state)
         return state
 
+    async def best_effort_bridge(op: str) -> dict[str, Any] | None:
+        fn = bridge_fn
+        if fn is None:
+            # Skip touching the default user bridge socket when tests inject fake health hooks without socket_path.
+            if socket_path is None and health_fn is not None:
+                return None
+            fn = call_bridge
+        try:
+            resp = await fn(op, {}, socket_path=socket_path, timeout=10.0)
+        except Exception as exc:
+            return {"ok": False, "error_code": "bridge-error", "error": str(exc)}
+        return resp if isinstance(resp, dict) else {"ok": False, "error_code": "invalid-bridge-response"}
+
     save("starting")
 
     if not skip_doctor:
@@ -278,10 +329,20 @@ async def _run_restart_flow(
                 doctor=doc,
             )
 
+    monitors_prepared = False
     if is_running_fn(app_path):
+        prep = await best_effort_bridge("monitor_restart_prepare")
+        if prep is not None and prep.get("ok"):
+            monitors_prepared = True
+            suspended = prep.get("suspended")
+            state["monitors_suspended"] = suspended if isinstance(suspended, list) else []
+        else:
+            state["monitors_suspended"] = []
         save("quitting")
         q_ok, q_err = quit_fn()
         if not q_ok:
+            if monitors_prepared:
+                state["monitors_abort_recovery"] = await best_effort_bridge("monitor_restart_abort")
             return save(
                 "quit_failed",
                 ok=False,
@@ -293,6 +354,8 @@ async def _run_restart_flow(
         deadline = time.monotonic() + quit_timeout
         while is_running_fn(app_path):
             if time.monotonic() >= deadline:
+                if monitors_prepared:
+                    state["monitors_abort_recovery"] = await best_effort_bridge("monitor_restart_abort")
                 return save(
                     "quit_timeout",
                     ok=False,
@@ -302,12 +365,16 @@ async def _run_restart_flow(
                     error=f"Antigravity did not exit within {quit_timeout}s",
                 )
             await asyncio.sleep(poll_interval)
+    else:
+        state["monitors_suspended"] = []
 
     if before:
         save("before_hook", before=before)
         shell = shutil.which("sh") or "/bin/sh"
         res = subprocess.run([shell, "-c", before], capture_output=True, text=True)
         if res.returncode != 0:
+            if monitors_prepared:
+                state["monitors_abort_recovery"] = await best_effort_bridge("monitor_restart_abort")
             return save(
                 "before_hook_failed",
                 ok=False,
@@ -345,6 +412,7 @@ async def _run_restart_flow(
                 ok=True,
                 finished_at=time.time(),
                 health=last_health,
+                monitors_active_after=last_health.get("monitors_active"),
             )
         if time.monotonic() >= deadline:
             return save(

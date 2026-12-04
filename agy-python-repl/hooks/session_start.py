@@ -111,11 +111,22 @@ def main() -> None:
 
     starting = "--pre-invocation" not in sys.argv[1:]
     data = _data_dir()
-    if not starting and _pre_invocation_noop(data, conv_id, _fast_workspace(payload)):
+    src_dir = str(Path(__file__).resolve().parents[1] / "src")
+    if src_dir not in sys.path:
+        sys.path.insert(0, src_dir)
+    from agy_python_repl.monitor.inbox import drain_inbox, has_inbox
+
+    inbox_entries: list[dict] = []
+    try:
+        if has_inbox(data, conv_id):
+            inbox_entries = drain_inbox(data, conv_id)
+    except OSError:
+        inbox_entries = []
+
+    if not starting and not inbox_entries and _pre_invocation_noop(data, conv_id, _fast_workspace(payload)):
         print("{}")
         return
 
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
     from agy_python_repl.session_routing import record_workspace, resolve_workspace
 
     try:
@@ -129,7 +140,15 @@ def main() -> None:
         first = starting
     hint = _snapshot_hint(data, conv_id) if starting or first else ""
     msg = " ".join(filter(None, (START_GUIDANCE if first else "", hint)))
-    print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": msg}}]} if msg else {}))
+    inject_steps: list[dict] = []
+    if msg:
+        inject_steps.append({"systemMessage": {"systemMessage": msg}})
+    for entry in inbox_entries:
+        if isinstance(entry, dict):
+            text = entry.get("text")
+            if isinstance(text, str) and text:
+                inject_steps.append({"systemMessage": {"systemMessage": text}})
+    print(json.dumps({"injectSteps": inject_steps} if inject_steps else {}))
 
 
 if __name__ == "__main__":

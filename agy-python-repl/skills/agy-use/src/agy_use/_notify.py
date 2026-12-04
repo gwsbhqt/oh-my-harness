@@ -72,11 +72,12 @@ def resolve_notify_target(spec: str, *, env: dict[str, str] | None = None) -> tu
     return ("agy", raw)
 
 
-def _format_notice(watch_id: str, source_cid: str, waited: dict[str, Any]) -> str:
+def _format_notice(watch_id: str, source_cid: str, waited: dict[str, Any], *, source_host: str | None = None) -> str:
     ok = bool(waited.get("ok"))
     status = str(waited.get("status") or ("completed" if ok else "failed"))
     timed_out = bool(waited.get("timed_out"))
-    header = f"[agy-use notify] 会话 {source_cid} 已结束（status={status}, ok={ok}, timed_out={timed_out}, watch_id={watch_id}）"
+    host_tag = f"（host={source_host}）" if source_host else ""
+    header = f"[agy-use notify] 会话 {source_cid}{host_tag} 已结束（status={status}, ok={ok}, timed_out={timed_out}, watch_id={watch_id}）"
     lines = [header]
     reply = waited.get("reply")
     if isinstance(reply, str) and reply.strip():
@@ -102,6 +103,7 @@ async def _deliver_agy(target_id: str, message: str, *, socket_path: str | Path 
         wait_receipt=True,
         timeout=30,
         socket_path=socket_path,
+        local=True,
     )
 
 
@@ -141,6 +143,7 @@ async def _run_notify_worker(
     state["phase"] = "waiting"
     _write_json_atomic(watch_file, state)
 
+    source_host = state.get("source_host")
     if wait_fn is None:
         from . import wait as agy_wait
 
@@ -154,6 +157,8 @@ async def _run_notify_worker(
                 timeout=float(state.get("notify_timeout", 1800)),
                 poll_interval=float(state.get("poll_interval", 1.0)),
                 socket_path=state.get("socket_path"),
+                host=source_host,
+                local=(source_host is None),
             )
 
         wait_call = _default_wait
@@ -174,15 +179,16 @@ async def _run_notify_worker(
     }
     _write_json_atomic(watch_file, state)
 
-    notice = _format_notice(state["watch_id"], state["source_conversation_id"], waited)
+    notice = _format_notice(state["watch_id"], state["source_conversation_id"], waited, source_host=source_host)
     kind = state["notify_kind"]
     target = state["notify_target"]
+    local_socket = None if source_host else state.get("socket_path")
     try:
         if kind == "dsh":
             dsh_fn = deliver_dsh_fn or _deliver_dsh
             delivery = await dsh_fn(target, notice)
         else:
-            agy_fn = deliver_agy_fn or (lambda tid, msg: _deliver_agy(tid, msg, socket_path=state.get("socket_path")))
+            agy_fn = deliver_agy_fn or (lambda tid, msg: _deliver_agy(tid, msg, socket_path=local_socket))
             delivery = await agy_fn(target, notice)
     except Exception as exc:
         delivery = {"ok": False, "error": str(exc)}
@@ -194,6 +200,21 @@ async def _run_notify_worker(
     state["delivery"] = delivery
     _write_json_atomic(watch_file, state)
     return state
+
+
+def _spawn_watch_process(wfile: Path) -> None:
+    env = dict(os.environ)
+    pkg_src = str(Path(__file__).resolve().parents[1])
+    existing_pp = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = f"{pkg_src}:{existing_pp}" if existing_pp else pkg_src
+    subprocess.Popen(
+        [sys.executable, "-m", "agy_use._notify", "--watch-file", str(wfile)],
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env=env,
+    )
 
 
 def schedule_notify_watch(
@@ -209,6 +230,7 @@ def schedule_notify_watch(
     poll_interval: float = 1.0,
     socket_path: str | Path | None = None,
     state_dir: str | Path | None = None,
+    source_host: str | None = None,
 ) -> dict[str, Any]:
     watch_id = str(uuid.uuid4())
     wfile = _watch_dir(state_dir) / f"{watch_id}.json"
@@ -217,6 +239,7 @@ def schedule_notify_watch(
         "watch_id": watch_id,
         "phase": "scheduled",
         "source_conversation_id": source_conversation_id,
+        "source_host": source_host,
         "since_step": since_step,
         "since_time": since_time,
         "prompt": prompt,
@@ -231,26 +254,17 @@ def schedule_notify_watch(
         "watch_file": str(wfile),
     }
     _write_json_atomic(wfile, record)
-
-    env = dict(os.environ)
-    pkg_src = str(Path(__file__).resolve().parents[1])
-    existing_pp = env.get("PYTHONPATH", "")
-    env["PYTHONPATH"] = f"{pkg_src}:{existing_pp}" if existing_pp else pkg_src
-    subprocess.Popen(
-        [sys.executable, "-m", "agy_use._notify", "--watch-file", str(wfile)],
-        start_new_session=True,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        env=env,
-    )
-    return {
+    _spawn_watch_process(wfile)
+    out = {
         "scheduled": True,
         "watch_id": watch_id,
         "kind": notify_kind,
         "target": notify_target,
         "watch_file": str(wfile),
     }
+    if source_host is not None:
+        out["source_host"] = source_host
+    return out
 
 
 async def notify_status(
