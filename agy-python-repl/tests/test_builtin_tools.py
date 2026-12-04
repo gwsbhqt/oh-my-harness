@@ -1308,3 +1308,28 @@ short_ok = await repl.require_complete(await bash("printf ok"))
         r_grep_num = await manager.run_code("g.matches[0].line_number", cwd=self.workspace)
         self.assertEqual(r_grep_num["status"], "error", r_grep_num)
         self.assertIn("use .lineNumber", r_grep_num["error"]["evalue"])
+
+    async def test_bash_blocks_raw_ssh_and_scp_with_opt_outs(self) -> None:
+        tools = create_builtin_tools(capture_dir=self.data / "captures")
+        for cmd in (
+            'ssh alpha "echo hi"',
+            'scp a.txt alpha:/tmp/a.txt',
+            'FOO=1 timeout 5 ssh alpha "ls"',
+            'ssh -T alpha "ls"',
+        ):
+            with self.subTest(cmd=cmd):
+                with self.assertRaises(ToolCallError) as ctx:
+                    await tools["bash"](cmd, workdir=self.workspace)
+                self.assertIn("skills.remote_host", str(ctx.exception))
+
+        for cmd, kwargs in (
+            ("ssh -V", {}),
+            ("ssh -G alpha", {}),
+            ("echo 'ssh alpha'", {}),
+            ("echo ok # raw-ssh", {}),
+            ("echo ok", {"env": {"AGY_ALLOW_RAW_SSH": "1"}}),
+        ):
+            with self.subTest(cmd=cmd, kwargs=kwargs):
+                res = await tools["bash"](cmd, workdir=self.workspace, **kwargs)
+                self.assertTrue(res.ok or cmd.startswith("ssh"), res.errors())
+

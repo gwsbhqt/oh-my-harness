@@ -172,5 +172,33 @@ class ShellRedirectHookTests(unittest.TestCase):
         self.assertEqual(json.loads(malformed.stdout), {"decision": "allow"})
 
 
+
+    def test_blocks_raw_ssh_and_scp_and_allows_diagnostics_and_opt_outs(self) -> None:
+        for cmd in (
+            'ssh alpha "ls"',
+            'scp ./a.txt alpha:/tmp/a.txt',
+            'cd /tmp && env FOO=1 ssh alpha "uname -a"',
+            'ssh -T alpha "ls"',
+            'ssh alpha "ls" # host-shell',
+            'AGY_HOST_SHELL=1 ssh alpha "ls"',
+        ):
+            with self.subTest(cmd=cmd):
+                denied = REDIRECT.handle(_payload(cmd))
+                self.assertEqual(denied["decision"], "deny")
+                self.assertIn("remote-host", denied["reason"])
+
+        for cmd in (
+            "ssh -G alpha # host-shell",
+            "ssh -V # host-shell",
+            "ssh -T git@github.com # host-shell",
+            "ssh -O check alpha # host-shell",
+            'ssh alpha "ls" # raw-ssh # host-shell',
+            'AGY_ALLOW_RAW_SSH=1 ssh alpha "ls" # host-shell',
+            'echo "ssh alpha" # host-shell',
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(REDIRECT.handle(_payload(cmd)), {"decision": "allow"})
+
+
 if __name__ == "__main__":
     unittest.main()
