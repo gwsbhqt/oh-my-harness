@@ -151,10 +151,10 @@ _POSITIONAL: dict[str, tuple[str, ...]] = {
 }
 
 _OPTIONS = {
-    "read": {"offset", "limit", "allow_cli_doc"},
+    "read": {"offset", "limit"},
     "write": set(),
     "edit": {"replace_all", "edits"},
-    "bash": {"workdir", "stdin", "timeoutMs", "env", "run_in_background", "allow_skill_cli"},
+    "bash": {"workdir", "stdin", "timeoutMs", "env", "run_in_background"},
     "glob": {"limit", "scope"},
     "grep": {"scope", "include", "case_sensitive", "fixed_strings", "limit"},
 }
@@ -851,24 +851,9 @@ def _resolve_path(raw: Any, tool_name: str, *, allow_missing: bool = False, abso
 
 
 async def _read_impl(payload: dict[str, Any]) -> _ReadResult:
-    allow_cli_doc = payload.get("allow_cli_doc", False)
-    if type(allow_cli_doc) is not bool:
-        raise ToolCallError("read", "allow_cli_doc must be a bool")
     target = _resolve_path(payload.get("file_path"), "read")
     if target.is_dir():
         raise ToolCallError("read", f"Path is a directory, not a file: {target}")
-    if not allow_cli_doc:
-        from .skill_guards import find_pyskill_sibling
-
-        found = find_pyskill_sibling(target)
-        if found is not None:
-            pyskill_path, skill_name = found
-            raise ToolCallError(
-                "read",
-                f"Skill {skill_name!r} provides PYSKILL.md for Python kernels. "
-                f"Call await skills.describe({skill_name!r}) or read {pyskill_path} instead of CLI SKILL.md "
-                "(pass allow_cli_doc=True only when editing SKILL.md).",
-            )
     offset = payload.get("offset", 1)
     limit = payload.get("limit", _MAX_READ_LIMIT)
     if type(offset) is not int or offset < 1:
@@ -1240,70 +1225,16 @@ async def require_complete_stream(receipt: Any, stream: str = "stdout", *, check
     )
 
 
-def _pyskill_commands_from_ns(skills_ns: Any) -> dict[str, str]:
-    entries = getattr(skills_ns, "_entries", None)
-    if not isinstance(entries, dict):
-        return {}
-    out: dict[str, str] = {}
-    for key, entry in entries.items():
-        if not isinstance(entry, dict):
-            continue
-        doc_path = str(entry.get("doc_path") or "")
-        if Path(doc_path).name != "PYSKILL.md":
-            continue
-        name = entry.get("name")
-        if isinstance(name, str) and name:
-            out[name] = str(key)
-    return out
-
-
-def _pyskill_exports_hint(skills_ns: Any, import_name: str) -> str:
-    loaded = getattr(skills_ns, "_loaded", None)
-    if not isinstance(loaded, dict):
-        return ""
-    mod = loaded.get(import_name)
-    if mod is None:
-        return ""
-    names = [n for n in dir(mod) if not n.startswith("_") and callable(getattr(mod, n, None))]
-    if not names:
-        return ""
-    shown = ", ".join(names[:12])
-    more = f", +{len(names) - 12} more" if len(names) > 12 else ""
-    return f" Exports: {shown}{more}."
-
-
-async def _bash_impl(
-    payload: dict[str, Any],
-    *,
-    capture_dir: Path | None = None,
-    skills_ns: Any = None,
-) -> _BashResult:
+async def _bash_impl(payload: dict[str, Any], *, capture_dir: Path | None = None) -> _BashResult:
     command = payload.get("command")
     if not isinstance(command, str):
         raise ToolCallError("bash", f"command must be a non-empty string (got {type(command).__name__})")
     if not command.strip():
         raise ToolCallError("bash", "command must be a non-empty string")
-    allow_skill_cli = payload.get("allow_skill_cli", False)
-    if type(allow_skill_cli) is not bool:
-        raise ToolCallError("bash", "allow_skill_cli must be a bool")
     if type(payload.get("run_in_background", False)) is not bool:
         raise ToolCallError("bash", "run_in_background must be a bool")
     if payload.get("run_in_background"):
         raise ToolCallError("bash", "run_in_background requires a host job queue; this helper runs in the foreground")
-    if not allow_skill_cli and skills_ns is not None:
-        from .skill_guards import detect_pyskill_cli_invocation
-
-        hit = detect_pyskill_cli_invocation(command, _pyskill_commands_from_ns(skills_ns))
-        if hit is not None:
-            cli_name, import_name = hit
-            hint = _pyskill_exports_hint(skills_ns, import_name)
-            raise ToolCallError(
-                "bash",
-                f"{cli_name!r} is available as Python skill skills.{import_name}.{hint} "
-                f"Call skills.{import_name} directly (await skills.describe({cli_name!r}) for docs, "
-                f"await skills.reload({cli_name!r}) after editing source). "
-                "Pass allow_skill_cli=True only when explicitly testing the CLI executable.",
-            )
     raw_dir = payload.get("workdir")
     work_dir = _resolve_path(raw_dir, "bash") if raw_dir is not None else Path.cwd()
     if not work_dir.is_dir():
@@ -1837,19 +1768,11 @@ BUILTIN_TOOL_NAMES = frozenset(_IMPLS)
 class BuiltinTool:
     """Awaitable top-level helper matching DSH's positional/dict/keyword call contract."""
 
-    __slots__ = ("_name", "__name__", "_doc", "_capture_dir", "_skills_ns")
+    __slots__ = ("_name", "__name__", "_doc", "_capture_dir")
 
-    def __init__(
-        self,
-        name: str,
-        doc: str,
-        *,
-        capture_dir: Path | None = None,
-        skills_ns: Any = None,
-    ) -> None:
+    def __init__(self, name: str, doc: str, *, capture_dir: Path | None = None) -> None:
         self._name = name
         self._capture_dir = capture_dir.absolute() if capture_dir is not None else None
-        self._skills_ns = skills_ns
         self.__name__ = name
         self._doc = doc
 
@@ -1859,27 +1782,24 @@ class BuiltinTool:
 
     def __call__(self, *args: Any, **kwargs: Any):
         payload = _fold_arguments(self._name, args, kwargs)
-        if self._name == "bash":
-            directory = getattr(self, "_capture_dir", None)
-            skills_ns = getattr(self, "_skills_ns", None)
-            if directory is not None or skills_ns is not None:
-                return _bash_impl(payload, capture_dir=directory, skills_ns=skills_ns)
+        if self._name == "bash" and (directory := getattr(self, "_capture_dir", None)) is not None:
+            return _bash_impl(payload, capture_dir=directory)
         return _IMPLS[self._name](payload)
 
     def __repr__(self) -> str:
         return f"<agy repl tool {self._name!r}>"
 
 
-def create_builtin_tools(*, capture_dir: Path | None = None, skills_ns: Any = None) -> dict[str, Any]:
+def create_builtin_tools(*, capture_dir: Path | None = None) -> dict[str, Any]:
     """Build the six shortcuts with an optional session directory for complete Bash streams."""
     return {
-        "read": BuiltinTool("read", "await read(path, *, offset=1, limit=2000, allow_cli_doc=False) -> numbered lines and .text for this page"),
+        "read": BuiltinTool("read", "await read(path, *, offset=1, limit=2000) -> numbered lines and .text for this page"),
         "write": BuiltinTool("write", "await write(path, content) -> UTF-8 create/update receipt with before and after"),
         "edit": BuiltinTool("edit", "await edit(path, old_string, new_string, *, replace_all=False) "
                                     "or await edit(path, edits=[{'old_string': ..., 'new_string': ...}]) -> literal changes, checked before writing"),
         "bash": BuiltinTool("bash", "await bash(command, description=None, *, workdir=None, stdin=None, "
-                                    "timeoutMs=None, env=None, allow_skill_cli=False) -> foreground result; a timeout stops the local "
-                                    "process group (cwd and timeout_ms are aliases)", capture_dir=capture_dir, skills_ns=skills_ns),
+                                    "timeoutMs=None, env=None) -> foreground result; a timeout stops the local "
+                                    "process group (cwd and timeout_ms are aliases)", capture_dir=capture_dir),
         "glob": BuiltinTool("glob", "await glob(pattern, path=None, *, scope='normal', limit=1000) -> files, newest first; patterns with / "
                                     "start at path (default: cwd), other patterns match basenames; scope='all' includes ignored files"),
         "grep": BuiltinTool("grep", "await grep(pattern, path=None, *, include=None, scope='normal', case_sensitive=True, "
