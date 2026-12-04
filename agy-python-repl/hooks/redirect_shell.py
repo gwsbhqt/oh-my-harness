@@ -6,21 +6,11 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-
-_SRC_DIR = str(Path(__file__).resolve().parents[1] / "src")
-if _SRC_DIR not in sys.path:
-    sys.path.insert(0, _SRC_DIR)
-
-from agy_python_repl.skill_guards import (  # noqa: E402
-    detect_pyskill_cli_invocation,
-    discover_pyskill_commands,
-    split_shell_segments as _split_shell_segments,
-    unwrap_shell_segment as _unwrap_segment,
-)
 
 SERVER_NAME = "repl_py"
 RUN_CODE_TOOL = f"mcp_{SERVER_NAME}_run"
@@ -83,7 +73,8 @@ _INSPECT_COMMANDS = frozenset({
     "yq",
 })
 
-
+_WRAPPER_COMMANDS = frozenset({"builtin", "command", "env", "nice", "nohup", "time", "timeout"})
+_SEGMENT_SEPS = frozenset({";", ";;", "&", "&&", "|", "||", "|&", "\n"})
 
 _REASONS = {
     "python": (
@@ -125,9 +116,7 @@ def _is_raw_remote_ssh_segment(cmd: str, args: list[str]) -> bool:
         if arg == "--":
             positionals += n - i - 1
             break
-        if arg in ("-V", "-h", "--help", "-G", "-Q") or arg.startswith("-O"):
-            return False
-        if arg == "-O":
+        if arg in ("-V", "-h", "--help", "-G", "-Q") or arg.startswith("-O") or arg == "-O":
             return False
         if arg == "-T":
             has_dash_t = True
@@ -149,12 +138,58 @@ def _is_raw_remote_ssh_segment(cmd: str, args: list[str]) -> bool:
     return True
 
 
-def _workspace_from_payload(payload: dict) -> str | None:
-    paths = payload.get("workspacePaths")
-    if isinstance(paths, list) and paths and isinstance(paths[0], str) and paths[0]:
-        return paths[0]
-    cwd = payload.get("cwd")
-    return cwd if isinstance(cwd, str) and cwd else None
+def _split_shell_segments(command_line: str) -> list[list[str]]:
+    """Split a shell command line into non-empty token segments on shell operators."""
+    try:
+        lexer = shlex.shlex(command_line, posix=True, punctuation_chars=";&|")
+        lexer.whitespace = " \t\r"
+        lexer.whitespace_split = False
+        tokens = list(lexer)
+    except ValueError:
+        raw_parts = re.split(r"(?:&&|\|\||[;|\n])", command_line)
+        return [part.split() for part in raw_parts if part.strip()]
+
+    segments: list[list[str]] = []
+    current: list[str] = []
+    for tok in tokens:
+        if tok in _SEGMENT_SEPS or (tok and set(tok) <= set(";&|\n")):
+            if current:
+                segments.append(current)
+                current = []
+        else:
+            current.append(tok)
+    if current:
+        segments.append(current)
+    return segments
+
+
+def _unwrap_segment(tokens: list[str]) -> tuple[str, list[str]]:
+    """Return (command_basename, remaining_args) after stripping env vars and wrapper commands."""
+    i = 0
+    n = len(tokens)
+    while i < n:
+        tok = tokens[i]
+        if _ENV_ASSIGN_RE.match(tok):
+            i += 1
+            continue
+        base = Path(tok).name
+        if base in _WRAPPER_COMMANDS:
+            i += 1
+            # Skip option flags belonging to the wrapper (and env's NAME=VAL / timeout's duration).
+            while i < n and tokens[i].startswith("-"):
+                opt = tokens[i]
+                i += 1
+                if base == "env" and opt in ("-u", "-C", "-S", "--unset", "--chdir") and i < n:
+                    i += 1
+                elif base == "timeout" and opt in ("-k", "-s", "--kill-after", "--signal") and i < n:
+                    i += 1
+                elif base == "nice" and opt == "-n" and i < n:
+                    i += 1
+            if base == "timeout" and i < n and re.fullmatch(r"\d+(?:\.\d+)?[smhd]?", tokens[i]):
+                i += 1
+            continue
+        return base, tokens[i + 1 :]
+    return "", []
 
 
 def _is_test_runner_python(cmd: str, args: list[str]) -> bool:
@@ -249,21 +284,6 @@ def handle(payload: dict) -> dict:
         return {"decision": "deny", "reason": _REASONS["remote_ssh"]}
     if _HOST_ENV_ALLOW_RE.search(command_line):
         return {"decision": "allow"}
-    pyskill_hit = detect_pyskill_cli_invocation(
-        command_line,
-        discover_pyskill_commands(_workspace_from_payload(payload)),
-    )
-    if pyskill_hit is not None:
-        cli_name, import_name = pyskill_hit
-        return {
-            "decision": "deny",
-            "reason": (
-                f"Blocked by repl: '{cli_name}' is available as Python skill skills.{import_name} in {RUN_CODE_TOOL}. "
-                f"Call skills.{import_name} directly (use await skills.describe({cli_name!r}) for PYSKILL docs, "
-                f"or await skills.reload({cli_name!r}) after editing source). "
-                "Set AGY_HOST_SHELL=1 only when testing the CLI binary itself or running a >150s host-shell task."
-            ),
-        }
     if _HOST_SHELL_MARKER_RE.search(command_line):
         if _classify_command(command_line) == "remote_ssh":
             return {"decision": "deny", "reason": _REASONS["remote_ssh"]}
