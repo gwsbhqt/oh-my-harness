@@ -9,7 +9,7 @@
 | 改动内容 | 必须运行的检查 |
 | --- | --- |
 | 文档、链接或公开元数据 | `pnpm run check:public`；涉及视觉素材时人工审阅渲染后的 PNG / SVG |
-| 单个 `dsh-*` 插件 | 在该插件目录运行 `pnpm run check`；涉及宿主加载时运行 `dsh-doctor` 试启动 |
+| `dsh-*` 插件与共享插件工具 | 已归档至 [`archive/`](../archive/README.md)，不再参与常规检查 |
 | `agy-python-repl` | `uv run --frozen --python 3.14 python -m unittest discover -s tests -v` 与 `skills/agy-use/tests`，外加 `bundle.sh` + `agy plugin validate --strict` |
 | Python 技能（`skills/*`） | 在各自技能环境跑 `pytest`（如 `uv run --no-project --with pytest --with pillow pytest`）并复核命令行入口与打包 |
 | `tooling/` 或 `skills/_shared/` | `pnpm run test:tooling`，并运行受影响插件与技能的检查 |

@@ -125,7 +125,7 @@ dsh --version
 dsh plugin --profile workbench install
 ```
 
-组合包已内置加载入口声明，无需手动重复 `insert`。如果同时安装多个插件，建议一并加入 [dsh-doctor](../dsh-doctor/README.md)，在重启前执行离线构建校验与隔离试启动。
+组合包已内置加载入口声明，无需手动重复 `insert`。如果同时安装多个插件，建议一并加入 [dsh-doctor](../archive/dsh-doctor/README.md)，在重启前执行离线构建校验与隔离试启动。
 
 ### 4. 验证内核状态
 
@@ -141,8 +141,8 @@ dsh plugin --profile workbench install
 
 | 下一步需求 | 推荐入口 |
 | --- | --- |
-| 外部 Agent 遥控 DSH、派活、等回执与监督 | [dsh-use](../dsh-use/README.md) |
-| 后台任务有新事件再唤醒会话 | [dsh-monitor](../dsh-monitor/README.md) |
+| 外部 Agent 遥控 DSH、派活、等回执与监督 | [dsh-use](../archive/dsh-use/README.md) |
+| 后台任务有新事件再唤醒会话 | [dsh-monitor](../archive/dsh-monitor/README.md) |
 | 长对话有界压缩、防复读、图片与提示词治理 | [部件目录 · 上下文治理](components.md#3-上下文治理) |
 | 固定提交打包、校验和回退流程 | [维护指南](maintenance.md) |
 

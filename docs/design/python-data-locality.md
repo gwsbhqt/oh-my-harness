@@ -55,7 +55,7 @@ counts["errors_by_service"], [row["seq"] for row in counts["first_error_samples"
 
 1. **按未使用格数衰减**：变量不按挂钟时间过期，而是按“未经使用的用户代码格”计数——默认连续 100 格未引用进入归档（后续点名仍可自动取回），200 格删除。高开销结果可用 `repl.keep` 钉住，状态可用 `repl.list` / `repl.describe` 查看。
 2. **1.5 秒防抖快照与安全恢复**：成功代码格结束后 1.5 秒防抖写盘（正常重启前补存）。新进程拉起后先重建工具和技能，再恢复可序列化变量与函数；若恢复不完整，关闭内核时保留原快照以免覆盖现场。
-3. **变量跨格，权限随格销毁**：[`LeaseRegistry`](../../dsh-python-repl/src/lease.ts) 按 `(runId, epoch)` 绑定每次 `run_code` 的宿主工具能力。格子结束或取消时，该租约在外层 Promise 兑现前同步撤销：
+3. **变量跨格，权限随格销毁**：[`LeaseRegistry`](../../archive/dsh-python-repl/src/lease.ts) 按 `(runId, epoch)` 绑定每次 `run_code` 的宿主工具能力。格子结束或取消时，该租约在外层 Promise 兑现前同步撤销：
 
 ```ts
 // dsh-python-repl/src/lease.ts: 绝不回退到“当前最新格子”
@@ -90,7 +90,7 @@ resolve(runId: string, epoch: number, tool: string): LeaseLookup {
 
 ## 参考实现与测试
 
-- 组件说明：[dsh-python-repl](../../dsh-python-repl/README.md) · [agy-python-repl](../../agy-python-repl/README.md) · [python-repl-core](../../python-repl-core/README.md)
-- 上游内核来源：[Prime Agent `v0.10.3` 溯源](../../dsh-python-repl/vendor/PROVENANCE.md) · [本地兼容层](../../dsh-python-repl/python/compat/README.md)
-- 核心实现：[运行时注册](../../dsh-python-repl/src/index.ts) · [会话协调](../../dsh-python-repl/src/session.ts) · [逐格租约](../../dsh-python-repl/src/lease.ts) · [后台授权](../../dsh-python-repl/src/background-tools.ts)
-- 回归测试：[结果完整性](../../dsh-python-repl/test/result-safety.test.ts) · [展示上限](../../dsh-python-repl/test/output-budget.test.ts) · [租约撤销](../../dsh-python-repl/test/lease.test.ts) · [取消语义](../../dsh-python-repl/test/cancel.test.ts) · [跨进程快照](../../dsh-python-repl/test/kernel-snapshot.test.ts) · [10K 行微基准](../../benchmarks/README.md)
+- 组件说明：[dsh-python-repl](../../archive/dsh-python-repl/README.md) · [agy-python-repl](../../agy-python-repl/README.md) · [python-repl-core](../../python-repl-core/README.md)
+- 上游内核来源：[Prime Agent `v0.10.3` 溯源](../../python-repl-core/vendor/PROVENANCE.md) · [本地兼容层](../../archive/dsh-python-repl/python/compat/README.md)
+- 核心实现：[运行时注册](../../archive/dsh-python-repl/src/index.ts) · [会话协调](../../archive/dsh-python-repl/src/session.ts) · [逐格租约](../../archive/dsh-python-repl/src/lease.ts) · [后台授权](../../archive/dsh-python-repl/src/background-tools.ts)
+- 回归测试：[结果完整性](../../archive/dsh-python-repl/test/result-safety.test.ts) · [展示上限](../../archive/dsh-python-repl/test/output-budget.test.ts) · [租约撤销](../../archive/dsh-python-repl/test/lease.test.ts) · [取消语义](../../archive/dsh-python-repl/test/cancel.test.ts) · [跨进程快照](../../archive/dsh-python-repl/test/kernel-snapshot.test.ts) · [10K 行微基准](../../benchmarks/README.md)

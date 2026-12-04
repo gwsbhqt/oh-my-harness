@@ -50,12 +50,12 @@ Each `dsh-*` directory is an independent package so profiles can `link:` only wh
 | Area | Entry points |
 | --- | --- |
 | Shared kernel client, display budget, snapshot store | [kernel_client.py](../python-repl-core/src/python_repl_core/kernel_client.py) · [output_budget.py](../python-repl-core/src/python_repl_core/output_budget.py) · [snapshot_store.py](../python-repl-core/src/python_repl_core/snapshot_store.py) |
-| DSH kernel lifecycle, per-cell leases, background tools | [session.ts](../dsh-python-repl/src/session.ts) · [lease.ts](../dsh-python-repl/src/lease.ts) · [background-tools.ts](../dsh-python-repl/src/background-tools.ts) |
+| DSH kernel lifecycle, per-cell leases, background tools | [session.ts](../archive/dsh-python-repl/src/session.ts) · [lease.ts](../archive/dsh-python-repl/src/lease.ts) · [background-tools.ts](../archive/dsh-python-repl/src/background-tools.ts) |
 | Antigravity MCP server and session routing | [server.py](../agy-python-repl/src/agy_python_repl/server.py) · [session_routing.py](../agy-python-repl/src/agy_python_repl/session_routing.py) |
-| Dispatch receipts, settled watches, cross-host notices | [service.ts](../dsh-use/src/service.ts) · [done-watch.ts](../dsh-use/src/done-watch.ts) · [agy-notify.ts](../dsh-use/src/agy-notify.ts) |
-| Bounded compaction retention & user-text appendix | [summary.ts](../dsh-compaction-bound/src/summary.ts) · [retain.ts](../dsh-compaction-bound/src/retain.ts) |
+| Dispatch receipts, settled watches, cross-host notices | [service.ts](../archive/dsh-use/src/service.ts) · [done-watch.ts](../archive/dsh-use/src/done-watch.ts) · [agy-notify.ts](../archive/dsh-use/src/agy-notify.ts) |
+| Bounded compaction retention & user-text appendix | [summary.ts](../archive/dsh-compaction-bound/src/summary.ts) · [retain.ts](../archive/dsh-compaction-bound/src/retain.ts) |
 | Unified browser API and native macOS runner | [browser_use/__init__.py](../skills/browser-use/src/browser_use/__init__.py) · [computer-use.swift](../skills/computer-use/bin/computer-use.swift) |
 | Shared SSH selection and transport | [target.py](../skills/_shared/agentkit/remote/target.py) · [ssh.py](../skills/_shared/agentkit/remote/ssh.py) |
-| Upstream Prime provenance and SHA-256 verification | [PROVENANCE.md](../dsh-python-repl/vendor/PROVENANCE.md) |
+| Upstream Prime provenance and SHA-256 verification | [PROVENANCE.md](../python-repl-core/vendor/PROVENANCE.md) |
 
 Continue with [Docs by scenario](README.en.md#read-by-scenario), [Dotfiles integration](dotfiles.en.md), or [Maintenance](maintenance.en.md).

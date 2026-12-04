@@ -45,7 +45,7 @@ workspace/
 
 ## 可选外部集成的边界
 
-`dsh-use` 的会话查询、派发、回执与等待完全独立工作，选模型可直接读取插件配置里的 `tiers.normal` / `tiers.fast` 或显式模型路径。**本仓库不内置模型额度服务**：`quota` 查询需要外部兼容服务上报，未配置时会明确返回 `quota-unavailable`，不会伪造可用额度。详见 [dsh-use 配置](../dsh-use/README.md#配置)。
+`dsh-use` 的会话查询、派发、回执与等待完全独立工作，选模型可直接读取插件配置里的 `tiers.normal` / `tiers.fast` 或显式模型路径。**本仓库不内置模型额度服务**：`quota` 查询需要外部兼容服务上报，未配置时会明确返回 `quota-unavailable`，不会伪造可用额度。详见 [dsh-use 配置](../archive/dsh-use/README.md#配置)。
 
 ## 从私人配置抽离通用部件
 

@@ -18,14 +18,14 @@ Pick an entry point by the problem you want to solve. Component READMEs own inst
 
 | Scenario | Component docs | Design essay |
 | --- | --- | --- |
-| Keep Python state across turns in DSH or Antigravity | [dsh-python-repl](../dsh-python-repl/README.en.md) · [agy-python-repl](../agy-python-repl/README.en.md) | [Keep the data in Python, put the evidence in the conversation](design/python-data-locality.en.md) |
-| Dispatch across sessions with receipts and verification | [dsh-use](../dsh-use/README.en.md) | [A controller and a worker need receipts, state, and an acceptance boundary](design/controller-worker.en.md) |
-| Wake an agent on background events and guard bad streams | [dsh-monitor](../dsh-monitor/README.en.md) · [dsh-guard](../dsh-guard/README.en.md) | [Long outputs, bad streams, and background events need separate boundaries](design/output-guard.en.md) |
-| Retain exact user requirements across compaction | [dsh-compaction-bound](../dsh-compaction-bound/README.en.md) | [Three generations of context compaction](design/three-generations-of-compaction.en.md) |
+| Keep Python state across turns in DSH or Antigravity | [dsh-python-repl](../archive/dsh-python-repl/README.en.md) · [agy-python-repl](../agy-python-repl/README.en.md) | [Keep the data in Python, put the evidence in the conversation](design/python-data-locality.en.md) |
+| Dispatch across sessions with receipts and verification | [dsh-use](../archive/dsh-use/README.en.md) | [A controller and a worker need receipts, state, and an acceptance boundary](design/controller-worker.en.md) |
+| Wake an agent on background events and guard bad streams | [dsh-monitor](../archive/dsh-monitor/README.en.md) · [dsh-guard](../archive/dsh-guard/README.en.md) | [Long outputs, bad streams, and background events need separate boundaries](design/output-guard.en.md) |
+| Retain exact user requirements across compaction | [dsh-compaction-bound](../archive/dsh-compaction-bound/README.en.md) | [Three generations of context compaction](design/three-generations-of-compaction.en.md) |
 | Control Cra / Chrome pages and macOS windows | [browser-use](../skills/browser-use/README.en.md) · [computer-use](../skills/computer-use/README.en.md) | [Browser tab targeting](design/browser-control.en.md) · [Desktop window binding](design/desktop-control.en.md) |
 | Operate remote hosts over SSH and isolate targets | [remote-host](../skills/remote-host/README.en.md) | [Task isolation is a set of boundaries](design/task-isolation.en.md) |
 
-Additional context and UI plugins: [dsh-message-tidy](../dsh-message-tidy/README.en.md) · [dsh-image-cap](../dsh-image-cap/README.en.md) · [dsh-history-cap](../dsh-history-cap/README.en.md) · [dsh-session-link](../dsh-session-link/README.en.md) · [dsh-grep-scope](../dsh-grep-scope/README.en.md) · [dsh-prompt-prefix](../dsh-prompt-prefix/README.en.md) · [dsh-runtime](../dsh-runtime/README.en.md) · [dsh-doctor](../dsh-doctor/README.en.md) · [dsh-settings](../dsh-settings/README.en.md) · [dsh-session-tidy](../dsh-session-tidy/README.en.md) · [dsh-session-ui](../dsh-session-ui/README.en.md).
+Additional context and UI plugins: [dsh-message-tidy](../archive/dsh-message-tidy/README.en.md) · [dsh-image-cap](../archive/dsh-image-cap/README.en.md) · [dsh-history-cap](../archive/dsh-history-cap/README.en.md) · [dsh-session-link](../archive/dsh-session-link/README.en.md) · [dsh-grep-scope](../archive/dsh-grep-scope/README.en.md) · [dsh-prompt-prefix](../archive/dsh-prompt-prefix/README.en.md) · [dsh-runtime](../archive/dsh-runtime/README.en.md) · [dsh-doctor](../archive/dsh-doctor/README.en.md) · [dsh-settings](../archive/dsh-settings/README.en.md) · [dsh-session-tidy](../archive/dsh-session-tidy/README.en.md) · [dsh-session-ui](../archive/dsh-session-ui/README.en.md).
 
 ## Benchmarks and visual assets
 

@@ -87,7 +87,7 @@ python3 benchmarks/run.py --check benchmarks/results.json    # 校验源码哈�
 
 ### 有界上下文压缩：`dsh-compaction-bound` 附录体积
 
-[compaction-budget.mjs](compaction-budget.mjs) 直接导入生产实现 [summary.ts](../dsh-compaction-bound/src/summary.ts) 的 `boundItems`、`itemLine`、`attachmentText` 与 `parseAttachment`，验证默认预算（`retainTokens=12000`、`summaryChars=12000`、`userMessageChars=8000`、`userIndexChars=2000`）下随消息数增长的附录体积：
+[compaction-budget.mjs](compaction-budget.mjs) 直接导入生产实现 [summary.ts](../archive/dsh-compaction-bound/src/summary.ts) 的 `boundItems`、`itemLine`、`attachmentText` 与 `parseAttachment`，验证默认预算（`retainTokens=12000`、`summaryChars=12000`、`userMessageChars=8000`、`userIndexChars=2000`）下随消息数增长的附录体积：
 
 | 样例场景 | 用户消息数 | 无界逐字附录 (UTF-16) | 有界压缩附录 (UTF-16) | 估算 Token | 完整条目 / 索引 / 合并范围 |
 | --- | ---: | ---: | ---: | ---: | --- |

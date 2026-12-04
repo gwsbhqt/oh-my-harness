@@ -8,7 +8,7 @@
 2. **把单轮结束当成任务完成**：一轮返回 `completed`，但后台编译进程还在跑、子代理还在排队，或者长工只是用完了 10 轮分段上限停下等人验收。
 3. **靠模型轮询“还在吗”烧光上下文**：主控每两分钟被唤醒一次输出“继续等待”，无关历史不断滚雪球，真到验收时已经记不清当初定的红线。
 
-[`dsh-use`](../../dsh-use/README.md) 与 [`dsh-supervise`](../../dsh-use/skills/dsh-supervise/SKILL.md) 并没有在 DSH 之外再造一套多 Agent 引擎，而是把 DSH 已有的会话、持久目标和后台任务状态接成一条可核对的闭环：**派发拿回执 → 事件等稳态 → 看守查异常 → 独立证据验收**。
+[`dsh-use`](../../archive/dsh-use/README.md) 与 [`dsh-supervise`](../../archive/dsh-use/skills/dsh-supervise/SKILL.md) 并没有在 DSH 之外再造一套多 Agent 引擎，而是把 DSH 已有的会话、持久目标和后台任务状态接成一条可核对的闭环：**派发拿回执 → 事件等稳态 → 看守查异常 → 独立证据验收**。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/controller-worker-dark.svg">
@@ -27,7 +27,7 @@
 
 ### 1. 派活前先交付自包含任务书
 
-长工看不到主控的早期对话。[任务书模板](../../dsh-use/skills/dsh-supervise/references/brief-template.md)强制写清终态定义、检查清单、验证命令、禁止触碰的资源边界以及需要主控拍板的里程碑。主控把日常执行交给快档模型并保持自身会话精简；等长工期间主控暂停自己的持久目标，避免空转消耗轮次。
+长工看不到主控的早期对话。[任务书模板](../../archive/dsh-use/skills/dsh-supervise/references/brief-template.md)强制写清终态定义、检查清单、验证命令、禁止触碰的资源边界以及需要主控拍板的里程碑。主控把日常执行交给快档模型并保持自身会话精简；等长工期间主控暂停自己的持久目标，避免空转消耗轮次。
 
 ### 2. 发送回执锁定观察起点
 
@@ -39,11 +39,11 @@
 登记通知失败 -> 回执仍保留发送结果与通知错误；改用 wait --settled 跟进
 ```
 
-[`dsh_use` Python 异步包装](../../dsh-use/skills/dsh-use/src/dsh_use/__init__.py) 原样保留 CLI 的 JSON、退出码与标准错误；取消本地等待不会自动撤回远端 DSH 会话。
+[`dsh_use` Python 异步包装](../../archive/dsh-use/skills/dsh-use/src/dsh_use/__init__.py) 原样保留 CLI 的 JSON、退出码与标准错误；取消本地等待不会自动撤回远端 DSH 会话。
 
 ### 3. `wait --settled`：比“本轮结束”更深的稳态判定
 
-[`service.ts`](../../dsh-use/src/service.ts) 中的完成检查不会在单轮结束时立刻放行，而是逐项核对：
+[`service.ts`](../../archive/dsh-use/src/service.ts) 中的完成检查不会在单轮结束时立刻放行，而是逐项核对：
 
 | 检查项 | 判定规则 |
 | --- | --- |
@@ -58,8 +58,8 @@
 
 协同过程把“代码轮询”和“模型唤醒”彻底拆开：
 
-- **持久化完成观察 ([`done-watch.ts`](../../dsh-use/src/done-watch.ts))**：订阅宿主状态事件并辅以 5 秒兜底检查，复用了 `wait --settled` 的稳态判定。同一长工与接收者的重复登记会自动合并；问题提醒按标识去重，不会每次检查反复刷屏。进程重启时，待完成观察恢复运行；但重启前正处于 `delivering`（投递中）的记录会被标为失败而不再盲目重投——因为进程无法确定对方是否已经收到。
-- **独立看守程序 ([`watchdog.py`](../../dsh-use/skills/dsh-supervise/scripts/watchdog.py))**：每 **120 秒**读取结构化状态、目标阶段、任务归属与转录序号（停滞阈值 **30 分钟**，断连告警阈值 **15 分钟**）。只有在“序号停滞且仍有忙碌条件”或“连续断连超时”时才唤醒主控，正常进展安静写入上下文，不浪费主控模型步数。
+- **持久化完成观察 ([`done-watch.ts`](../../archive/dsh-use/src/done-watch.ts))**：订阅宿主状态事件并辅以 5 秒兜底检查，复用了 `wait --settled` 的稳态判定。同一长工与接收者的重复登记会自动合并；问题提醒按标识去重，不会每次检查反复刷屏。进程重启时，待完成观察恢复运行；但重启前正处于 `delivering`（投递中）的记录会被标为失败而不再盲目重投——因为进程无法确定对方是否已经收到。
+- **独立看守程序 ([`watchdog.py`](../../archive/dsh-use/skills/dsh-supervise/scripts/watchdog.py))**：每 **120 秒**读取结构化状态、目标阶段、任务归属与转录序号（停滞阈值 **30 分钟**，断连告警阈值 **15 分钟**）。只有在“序号停滞且仍有忙碌条件”或“连续断连超时”时才唤醒主控，正常进展安静写入上下文，不浪费主控模型步数。
 
 本地无需启动真实长工即可验证看守的状态机逻辑：
 
@@ -75,6 +75,6 @@ python3 -I dsh-use/skills/dsh-supervise/scripts/test_watchdog.py
 
 ## 参考实现与测试
 
-- 插件与技能入口：[dsh-use 说明](../../dsh-use/README.md) · [dsh-supervise 技能](../../dsh-use/skills/dsh-supervise/SKILL.md) · [任务书模板](../../dsh-use/skills/dsh-supervise/references/brief-template.md)
-- 核心实现：[网关适配](../../dsh-use/src/gateway.ts) · [稳态判定](../../dsh-use/src/service.ts) · [持久化完成观察](../../dsh-use/src/done-watch.ts) · [结构化看守](../../dsh-use/skills/dsh-supervise/scripts/watchdog.py)
-- 单元测试：[完成观察测试](../../dsh-use/test/done-watch.test.ts) · [看守状态机测试](../../dsh-use/skills/dsh-supervise/scripts/test_watchdog.py)
+- 插件与技能入口：[dsh-use 说明](../../archive/dsh-use/README.md) · [dsh-supervise 技能](../../archive/dsh-use/skills/dsh-supervise/SKILL.md) · [任务书模板](../../archive/dsh-use/skills/dsh-supervise/references/brief-template.md)
+- 核心实现：[网关适配](../../archive/dsh-use/src/gateway.ts) · [稳态判定](../../archive/dsh-use/src/service.ts) · [持久化完成观察](../../archive/dsh-use/src/done-watch.ts) · [结构化看守](../../archive/dsh-use/skills/dsh-supervise/scripts/watchdog.py)
+- 单元测试：[完成观察测试](../../archive/dsh-use/test/done-watch.test.ts) · [看守状态机测试](../../archive/dsh-use/skills/dsh-supervise/scripts/test_watchdog.py)

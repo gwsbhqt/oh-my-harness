@@ -163,7 +163,7 @@ export function documentationIssues(files) {
     for (let dir = path.posix.dirname(file); dir !== '.'; dir = path.posix.dirname(dir)) directories.add(dir)
   }
   for (const [file, source] of files) {
-    if (source === null || !/\.(?:md|html?)$|^llms\.txt$/i.test(file) || /(?:^|\/)(?:tests?|fixtures)\//.test(file)) continue
+    if (source === null || file.startsWith('archive/') || !/\.(?:md|html?)$|^llms\.txt$/i.test(file) || /(?:^|\/)(?:tests?|fixtures)\//.test(file)) continue
     for (const { target, line } of documentLinks(source, { markdown: !/\.html?$/i.test(file) })) {
       const report = reason => issues.push({ file, line, reason, target })
       if (/^file:/i.test(target)) { report('local file URL is outside the published repository'); continue }

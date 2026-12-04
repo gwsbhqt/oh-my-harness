@@ -18,14 +18,14 @@
 
 | 场景 | 部件文档 | 设计文章 |
 | --- | --- | --- |
-| 在 DSH 或 Antigravity 中保留 Python 状态 | [dsh-python-repl](../dsh-python-repl/README.md) · [agy-python-repl](../agy-python-repl/README.md) | [数据留在 Python，证据放进对话](design/python-data-locality.md) |
-| 多会话分工派单、收执与独立验收 | [dsh-use](../dsh-use/README.md) | [主控与长工的回执、状态与验收](design/controller-worker.md) |
-| 后台进程有事件再唤醒会话 | [dsh-monitor](../dsh-monitor/README.md) · [dsh-guard](../dsh-guard/README.md) | [长输出、坏输出和后台事件需要各自收口](design/output-guard.md) |
-| 长对话压缩后保留用户原话与约束 | [dsh-compaction-bound](../dsh-compaction-bound/README.md) | [三代上下文压缩方案](design/three-generations-of-compaction.md) |
+| 在 DSH 或 Antigravity 中保留 Python 状态 | [dsh-python-repl](../archive/dsh-python-repl/README.md) · [agy-python-repl](../agy-python-repl/README.md) | [数据留在 Python，证据放进对话](design/python-data-locality.md) |
+| 多会话分工派单、收执与独立验收 | [dsh-use](../archive/dsh-use/README.md) | [主控与长工的回执、状态与验收](design/controller-worker.md) |
+| 后台进程有事件再唤醒会话 | [dsh-monitor](../archive/dsh-monitor/README.md) · [dsh-guard](../archive/dsh-guard/README.md) | [长输出、坏输出和后台事件需要各自收口](design/output-guard.md) |
+| 长对话压缩后保留用户原话与约束 | [dsh-compaction-bound](../archive/dsh-compaction-bound/README.md) | [三代上下文压缩方案](design/three-generations-of-compaction.md) |
 | 控制 Cra / Chrome 网页与 Mac 原生窗口 | [browser-use](../skills/browser-use/README.md) · [computer-use](../skills/computer-use/README.md) | [网页标签选择](design/browser-control.md) · [桌面窗口绑定](design/desktop-control.md) |
 | 跨 SSH 操作远端主机与隔离任务目标 | [remote-host](../skills/remote-host/README.md) | [任务隔离与目标边界](design/task-isolation.md) |
 
-其他上下文与界面插件：[dsh-message-tidy](../dsh-message-tidy/README.md) · [dsh-image-cap](../dsh-image-cap/README.md) · [dsh-history-cap](../dsh-history-cap/README.md) · [dsh-session-link](../dsh-session-link/README.md) · [dsh-grep-scope](../dsh-grep-scope/README.md) · [dsh-prompt-prefix](../dsh-prompt-prefix/README.md) · [dsh-runtime](../dsh-runtime/README.md) · [dsh-doctor](../dsh-doctor/README.md) · [dsh-settings](../dsh-settings/README.md) · [dsh-session-tidy](../dsh-session-tidy/README.md) · [dsh-session-ui](../dsh-session-ui/README.md)。
+其他上下文与界面插件：[dsh-message-tidy](../archive/dsh-message-tidy/README.md) · [dsh-image-cap](../archive/dsh-image-cap/README.md) · [dsh-history-cap](../archive/dsh-history-cap/README.md) · [dsh-session-link](../archive/dsh-session-link/README.md) · [dsh-grep-scope](../archive/dsh-grep-scope/README.md) · [dsh-prompt-prefix](../archive/dsh-prompt-prefix/README.md) · [dsh-runtime](../archive/dsh-runtime/README.md) · [dsh-doctor](../archive/dsh-doctor/README.md) · [dsh-settings](../archive/dsh-settings/README.md) · [dsh-session-tidy](../archive/dsh-session-tidy/README.md) · [dsh-session-ui](../archive/dsh-session-ui/README.md)。
 
 ## 评测与演示素材
 

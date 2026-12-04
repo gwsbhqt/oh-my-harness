@@ -7,7 +7,7 @@
 | `4dd797a` | DSH 与 AGY 共用结果安全检查；恢复副本中绑定在函数内的数据与直接读取保持一致。 | [副本测试](../../../python-repl-core/tests/test_recovery_copies.py) |
 | `7a64a1e` | 可重新导入的模块在进程重启后自动恢复至原变量名；技能发现先返回摘要再按需展开。 | [AGY 重启用例](../../../agy-python-repl/tests/test_kernel_restart.py) · [技能发现用例](../../../python-repl-core/tests/test_skills_runtime.py) |
 | `c51d4f7` | 保存副本显式指定变量名；搜索结果直接携带可用路径、行号与正文。 | [共享契约](../../../python-repl-core/tests/workbench_contract.py) · [AGY 工具用例](../../../agy-python-repl/tests/test_builtin_tools.py) |
-| `714e9ff` | 预览与大小检查识别保存在副本里的内置工具回执；排名引导对齐用户所问字段与并列项。 | [DSH 回执验收](../../../dsh-python-repl/test/python/test_result_safety.py) · [AGY 预置环境](../../../agy-python-repl/tests/test_prelude.py) · [共享预览测试](../../../python-repl-core/tests/test_introspect.py) |
+| `714e9ff` | 预览与大小检查识别保存在副本里的内置工具回执；排名引导对齐用户所问字段与并列项。 | [DSH 回执验收](../../../archive/dsh-python-repl/test/python/test_result_safety.py) · [AGY 预置环境](../../../agy-python-repl/tests/test_prelude.py) · [共享预览测试](../../../python-repl-core/tests/test_introspect.py) |
 
 ## 基准基线对应关系
 

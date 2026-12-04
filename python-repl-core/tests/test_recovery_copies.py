@@ -128,7 +128,7 @@ class RecoveryCopyViews(unittest.TestCase):
 class RecoveryCopyFormat(unittest.TestCase):
     def test_existing_copy_layout_reads_into_an_independent_dictionary(self):
         project = Path(__file__).resolve().parents[2]
-        paths = [str(project / "dsh-python-repl/vendor/prime"), str(project / "dsh-python-repl/python/compat")]
+        paths = [str(project / "python-repl-core/vendor/prime"), str(project / "python-repl-core/src/python_repl_core/compat")]
         self.enterContext(patch.object(sys, "path", paths + sys.path))
         self.enterContext(patch.object(sys, "dont_write_bytecode", True))
         from rlm import repl

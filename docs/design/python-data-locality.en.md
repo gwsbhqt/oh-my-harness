@@ -57,7 +57,7 @@ Keeping a Python namespace alive across turns introduces two failure modes: unbo
 
 1. **Cell-aged eviction**: Variables age by unused user cells rather than wall-clock time—archived after 100 idle cells (auto-restored if referenced by name later) and evicted after 200. Expensive intermediates can be pinned with `repl.keep` and inspected via `repl.list` / `repl.describe`.
 2. **1.5-second debounced snapshots**: After each successful cell, the host debounces a snapshot write (and flushes on orderly shutdown). A restarted kernel rebuilds its tools and skills before restoring serializable variables and functions; if restoration is partial, closing the kernel preserves the prior snapshot rather than overwriting it.
-3. **Variables outlive a cell; tool grants do not**: [`LeaseRegistry`](../../dsh-python-repl/src/lease.ts) keys every tool grant by `(runId, epoch)` and revokes it synchronously before the outer `run_code` promise resolves:
+3. **Variables outlive a cell; tool grants do not**: [`LeaseRegistry`](../../archive/dsh-python-repl/src/lease.ts) keys every tool grant by `(runId, epoch)` and revokes it synchronously before the outer `run_code` promise resolves:
 
 ```ts
 // dsh-python-repl/src/lease.ts: never fall back to "the current cell"
@@ -92,7 +92,7 @@ Where this design pays a cost or reaches its boundary:
 
 ## Sources & Verification
 
-- Components: [dsh-python-repl](../../dsh-python-repl/README.en.md) · [agy-python-repl](../../agy-python-repl/README.en.md) · [python-repl-core](../../python-repl-core/README.en.md)
-- Upstream kernel: [Prime Agent `v0.10.3` provenance](../../dsh-python-repl/vendor/PROVENANCE.md) · [compat layer](../../dsh-python-repl/python/compat/README.md)
-- Implementation: [runtime registration](../../dsh-python-repl/src/index.ts) · [session coordinator](../../dsh-python-repl/src/session.ts) · [per-cell leases](../../dsh-python-repl/src/lease.ts) · [background grants](../../dsh-python-repl/src/background-tools.ts)
-- Tests & benchmarks: [result safety](../../dsh-python-repl/test/result-safety.test.ts) · [output budget](../../dsh-python-repl/test/output-budget.test.ts) · [leases](../../dsh-python-repl/test/lease.test.ts) · [cancellation](../../dsh-python-repl/test/cancel.test.ts) · [snapshots](../../dsh-python-repl/test/kernel-snapshot.test.ts) · [10K-row benchmark](../../benchmarks/README.en.md)
+- Components: [dsh-python-repl](../../archive/dsh-python-repl/README.en.md) · [agy-python-repl](../../agy-python-repl/README.en.md) · [python-repl-core](../../python-repl-core/README.en.md)
+- Upstream kernel: [Prime Agent `v0.10.3` provenance](../../python-repl-core/vendor/PROVENANCE.md) · [compat layer](../../archive/dsh-python-repl/python/compat/README.md)
+- Implementation: [runtime registration](../../archive/dsh-python-repl/src/index.ts) · [session coordinator](../../archive/dsh-python-repl/src/session.ts) · [per-cell leases](../../archive/dsh-python-repl/src/lease.ts) · [background grants](../../archive/dsh-python-repl/src/background-tools.ts)
+- Tests & benchmarks: [result safety](../../archive/dsh-python-repl/test/result-safety.test.ts) · [output budget](../../archive/dsh-python-repl/test/output-budget.test.ts) · [leases](../../archive/dsh-python-repl/test/lease.test.ts) · [cancellation](../../archive/dsh-python-repl/test/cancel.test.ts) · [snapshots](../../archive/dsh-python-repl/test/kernel-snapshot.test.ts) · [10K-row benchmark](../../benchmarks/README.en.md)

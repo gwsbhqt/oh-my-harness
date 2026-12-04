@@ -4,7 +4,7 @@
 
 长对话压缩有两个极易顾此失彼的失败模式：要么保留过多历史把上下文重新撑爆——在 10,000 条用户消息下，无界逐字附录高达 **3,619,298 个字符**；要么摘要替用户“转述”历史时悄悄丢掉一条关键约束（比如“别动生产 DNS”）。更隐蔽的坑在于：**把助手回复和用户纠正拼进同一条合成消息，会直接污染来源归属**。
 
-本项目的压缩设计经历了三代演进，最终把前两代复杂方案退役，沉淀为当前仅在两处动刀的 [`dsh-compaction-bound`](../../dsh-compaction-bound/README.md)：在 10,000 条消息下把压缩附录死死压在 **10,645 个字符（约 2,662 个估算 token）**，同时保持完整原文可按轮次确定性找回。
+本项目的压缩设计经历了三代演进，最终把前两代复杂方案退役，沉淀为当前仅在两处动刀的 [`dsh-compaction-bound`](../../archive/dsh-compaction-bound/README.md)：在 10,000 条消息下把压缩附录死死压在 **10,645 个字符（约 2,662 个估算 token）**，同时保持完整原文可按轮次确定性找回。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/compaction-curve-dark.svg">
@@ -31,14 +31,14 @@
 
 ### 1. 注入固定的近期保留基线（`retain.ts`）
 
-[`retain.ts`](../../dsh-compaction-bound/src/retain.ts) 只在预设条目未显式指定 `retainTokens` 或 `retainRatio` 时注入默认值（默认 `retainTokens = 12000`，按 DSH 四字符估算约 48,000 字符），其余字段原样保留并跟随宿主注册表代次。停用插件只移除它自己的注入。
+[`retain.ts`](../../archive/dsh-compaction-bound/src/retain.ts) 只在预设条目未显式指定 `retainTokens` 或 `retainRatio` 时注入默认值（默认 `retainTokens = 12000`，按 DSH 四字符估算约 48,000 字符），其余字段原样保留并跟随宿主注册表代次。停用插件只移除它自己的注入。
 
 ### 2. 改写摘要请求 + 生成有界原文附录（`summary.ts`）
 
 插件通过 `llm/stream` 拦截确认用途为压缩且前缀匹配的请求（若识别失败则保持原样不动，若超出模型窗口则由 `fit.ts` 最多两次压缩裁剪后再发），并做两件事：
 
 - **结构化摘要与安全缩短**：要求模型按固定分栏维护增量摘要（默认 `summaryChars = 12000`）。如果模型写超了，插件只拿这份摘要单独请求一次缩短；只有新稿符合长度、按序保留必需标题且**逐字保留“当前用户要求”章节不变**才替换，否则宁可保留超长原稿（记为 `over-kept`），绝不靠截尾删掉未解决的需求。
-- **按来源收集的用户原话附录**：绝不让模型自由挑选或改写用户原话。[`summary.ts`](../../dsh-compaction-bound/src/summary.ts) 只从宿主 user 来源和经校验的检查点附录中收集消息，按两级预算渲染成带转义保护的 JSON 行：
+- **按来源收集的用户原话附录**：绝不让模型自由挑选或改写用户原话。[`summary.ts`](../../archive/dsh-compaction-bound/src/summary.ts) 只从宿主 user 来源和经校验的检查点附录中收集消息，按两级预算渲染成带转义保护的 JSON 行：
   1. **逐字区 (`userMessageChars = 8000`)**：连续保留最新若干条完整原文；单条本身超过 8,000 字符的消息不截断，直接降级为索引条目。
   2. **索引与范围合并区 (`userIndexChars = 2000`)**：更早的消息降为带轮次、时间、长度和开头的索引行；索引区再满时，把最老条目合并成“轮次范围 + 条数”。
 
@@ -65,6 +65,6 @@
 
 ## 参考实现与测试
 
-- 组件说明：[dsh-compaction-bound](../../dsh-compaction-bound/README.md)
-- 核心源码：[配置与入口](../../dsh-compaction-bound/src/index.ts) · [保留量注入](../../dsh-compaction-bound/src/retain.ts) · [有界附录与摘要校验](../../dsh-compaction-bound/src/summary.ts) · [窗口适配](../../dsh-compaction-bound/src/fit.ts)
-- 验证与基准：[真实宿主链路测试](../../dsh-compaction-bound/test/host-chain.test.ts) · [格式与来源测试](../../dsh-compaction-bound/test/compaction-bound.test.ts) · [离线复现脚本](../../benchmarks/README.md)
+- 组件说明：[dsh-compaction-bound](../../archive/dsh-compaction-bound/README.md)
+- 核心源码：[配置与入口](../../archive/dsh-compaction-bound/src/index.ts) · [保留量注入](../../archive/dsh-compaction-bound/src/retain.ts) · [有界附录与摘要校验](../../archive/dsh-compaction-bound/src/summary.ts) · [窗口适配](../../archive/dsh-compaction-bound/src/fit.ts)
+- 验证与基准：[真实宿主链路测试](../../archive/dsh-compaction-bound/test/host-chain.test.ts) · [格式与来源测试](../../archive/dsh-compaction-bound/test/compaction-bound.test.ts) · [离线复现脚本](../../benchmarks/README.md)

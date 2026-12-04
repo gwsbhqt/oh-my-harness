@@ -4,11 +4,11 @@
 
 [← oh-my-harness](../README.en.md)
 
-Shared Python core for [dsh-python-repl](../dsh-python-repl/README.en.md) and [agy-python-repl](../agy-python-repl/README.en.md): async kernel client, atomic snapshots with CPython 3.14 annotation support, bounded previews, spill formatting, and the `skills.*` runtime.
+Shared Python core for [dsh-python-repl](../archive/dsh-python-repl/README.en.md) (archived) and [agy-python-repl](../agy-python-repl/README.en.md): async kernel client, atomic snapshots with CPython 3.14 annotation support, bounded previews, spill formatting, and the `skills.*` runtime.
 
 ## Why a shared core
 
-Both hosts drive the same unmodified upstream Prime kernel ([`vendor/prime/rlm/repl.py`](../dsh-python-repl/vendor/prime/rlm/repl.py), protocol 3) behind different host tool bridges. Centralizing protocol framing, snapshot safety, output bounding, and skill loading keeps both runtimes consistent:
+Both hosts drive the same unmodified upstream Prime kernel ([`vendor/prime/rlm/repl.py`](vendor/prime/rlm/repl.py), protocol 3) behind different host tool bridges. Centralizing protocol framing, snapshot safety, output bounding, and skill loading keeps both runtimes consistent:
 
 - **Predictable cell prelude**: `prelude` pre-binds `json`, `os`, `re`, `sys`, `time`, `asyncio`, `Path`, `Counter`, `defaultdict`, `timedelta`, and `timezone` so cells do not fail on missing stdlib imports after a `bash` step or kernel restart.
 - **Atomic snapshot publication**: `snapshot_store` commits the pickle payload and manifest together behind a POSIX symlink so open readers keep a consistent generation across concurrent saves. `snapshot_names` preserves shared container identity and explicit bindings; `snapshot_annotations` pickles CPython 3.14 deferred annotations (`__annotate__`) without evaluating type-checking-only symbols at runtime.
@@ -39,7 +39,7 @@ Both hosts drive the same unmodified upstream Prime kernel ([`vendor/prime/rlm/r
 
 Both hosts bundle `python-repl-core/src/python_repl_core` during their build or packaging step:
 
-- `dsh-python-repl`: copied into plugin build output by `scripts/build.mjs` (declared in [`dsh-python-repl/package.json`](../dsh-python-repl/package.json)).
+- `dsh-python-repl`: copied into plugin build output by `scripts/build.mjs` (declared in [`dsh-python-repl/package.json`](../archive/dsh-python-repl/package.json)).
 - `agy-python-repl`: copied into `_bundled/python_repl_core` by [`agy-python-repl/scripts/bundle.sh`](../agy-python-repl/scripts/bundle.sh).
 
 ## Tests

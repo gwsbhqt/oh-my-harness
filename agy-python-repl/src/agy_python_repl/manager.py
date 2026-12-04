@@ -282,7 +282,6 @@ def _default_vendor_dir() -> Path:
     for candidate in (
         plugin_root / "_bundled" / "vendor" / "prime",
         repo_root / "python-repl-core" / "vendor" / "prime",
-        repo_root / "dsh-python-repl" / "vendor" / "prime",
     ):
         if (candidate / "rlm" / "repl.py").is_file():
             return candidate

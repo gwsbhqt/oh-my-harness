@@ -28,7 +28,7 @@ class ManagerLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
     def test_immutable_blob_cache_reuses_and_invalidates_across_protocol_and_deletion(self) -> None:
         omh_root = Path(__file__).resolve().parents[2]
-        sources = [str(omh_root / "dsh-python-repl/vendor/prime"), str(omh_root / "dsh-python-repl/python/compat")]
+        sources = [str(omh_root / "python-repl-core/vendor/prime"), str(omh_root / "python-repl-core/src/python_repl_core/compat")]
         with patch.object(sys, "path", sources + sys.path), patch.object(sys, "dont_write_bytecode", True):
             import dill
             from python_repl_core import snapshot_names

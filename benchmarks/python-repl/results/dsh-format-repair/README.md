@@ -9,7 +9,7 @@
    - A09 将固定 schema 交付文件与自由格式交接笔记分离；A12/A16 明确“可信版本”指业务版本标签。
    - C09 区分快照字段与答卷摘要字段；C16 复核同一快照。
    - 沿用首轮种子 `234942809`，A 的 61 份材料、C 的 39 份材料、标准答案与裁判源码指纹均与首轮逐字节一致（[修订 A 包](fixtures/A.zip) · [修订 C 包](fixtures/C.zip) · [原 B 包](../round-001/fixtures/B.zip)）。
-2. **引入回合末格式检查钩子**：两种 DSH 模式共用 [`benchmark-final-format.mjs`](../../../../dsh-python-repl/scripts/benchmark-final-format.mjs)，仅检查末次答复是否为合法 JSON（或单个 JSON 代码围栏）。若夹带多余文字，允许模型在原回合内补交一次，额外请求与用量全部计入该回合（[指纹清单](protocol.json)）。
+2. **引入回合末格式检查钩子**：两种 DSH 模式共用 [`benchmark-final-format.mjs`](../../../../archive/dsh-python-repl/scripts/benchmark-final-format.mjs)，仅检查末次答复是否为合法 JSON（或单个 JSON 代码围栏）。若夹带多余文字，允许模型在原回合内补交一次，额外请求与用量全部计入该回合（[指纹清单](protocol.json)）。
 
 ## 两阶段实测验收
 

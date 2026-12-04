@@ -4,11 +4,11 @@
 
 [← 返回首页](../README.md)
 
-为 [dsh-python-repl](../dsh-python-repl/README.md) 和 [agy-python-repl](../agy-python-repl/README.md) 提供共用的 Prime Python 内核底座：协议客户端、原子快照与 3.14 注解兼容、有界预览、溢出落盘和 `skills.*` 运行时。
+为 [dsh-python-repl](../archive/dsh-python-repl/README.md)（已归档） 和 [agy-python-repl](../agy-python-repl/README.md) 提供共用的 Prime Python 内核底座：协议客户端、原子快照与 3.14 注解兼容、有界预览、溢出落盘和 `skills.*` 运行时。
 
 ## 为什么拆成公共核心
 
-两个宿主都要直接驱动同一份未修改的上游内核（[`vendor/prime/rlm/repl.py`](../dsh-python-repl/vendor/prime/rlm/repl.py)，protocol 3），区别只在于外层的工具桥和宿主框架。把协议收发、快照发布、对象裁剪和技能加载收进 `python-repl-core`，两边的行为边界和修复只需改一处：
+两个宿主都要直接驱动同一份未修改的上游内核（[`vendor/prime/rlm/repl.py`](vendor/prime/rlm/repl.py)，protocol 3），区别只在于外层的工具桥和宿主框架。把协议收发、快照发布、对象裁剪和技能加载收进 `python-repl-core`，两边的行为边界和修复只需改一处：
 
 - **预加载只留标准库**：`prelude` 在每个内核启动时注入 `json`、`os`、`re`、`sys`、`time`、`asyncio`、`Path`、`Counter`、`defaultdict`、`timedelta`、`timezone`，避免模型在 `bash` 子进程导入后下一格忘写 `import` 而白白报错重跑。
 - **快照发布不破坏旧状态**：`snapshot_store` 通过 POSIX 符号链接把数据文件与清单一起切换，读取方跨保存持有旧代快照也不受影响；`snapshot_names` 保住共享引用、显式覆盖的内置名以及函数闭包绑定；`snapshot_annotations` 处理 CPython 3.14 延迟注解（`__annotate__`）在运行期缺类型名时的序列化问题。
@@ -39,7 +39,7 @@
 
 两个宿主通过各自的构建或打包脚本将 `python-repl-core/src/python_repl_core` 打入交付物：
 
-- `dsh-python-repl`：构建时由 `scripts/build.mjs` 复制到插件输出目录（详见 [`dsh-python-repl/package.json`](../dsh-python-repl/package.json)）。
+- `dsh-python-repl`：构建时由 `scripts/build.mjs` 复制到插件输出目录（详见 [`dsh-python-repl/package.json`](../archive/dsh-python-repl/package.json)）。
 - `agy-python-repl`：独立打包时由 [`agy-python-repl/scripts/bundle.sh`](../agy-python-repl/scripts/bundle.sh) 复制进 `_bundled/python_repl_core`。
 
 ## 测试

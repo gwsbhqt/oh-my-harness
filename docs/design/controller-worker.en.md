@@ -8,7 +8,7 @@ When splitting a long job across two visible DSH conversations—a controller an
 2. **Mistaking turn completion for task completion**: A turn ends with `completed`, yet background builds are still running, subagents are queued, or the worker simply hit its 10-round segment cap.
 3. **Polling the worker with model turns**: Waking the controller every two minutes just to print “still waiting” balloons context until the controller loses track of its own acceptance criteria.
 
-[`dsh-use`](../../dsh-use/README.en.md) and [`dsh-supervise`](../../dsh-use/skills/dsh-supervise/SKILL.md) do not invent a separate multi-agent engine. They wire DSH's existing sessions, persistent goals, and job state into a verifiable control loop: **dispatch with a receipt → wait for settled state → supervise with structured heartbeats → accept against independent evidence**.
+[`dsh-use`](../../archive/dsh-use/README.en.md) and [`dsh-supervise`](../../archive/dsh-use/skills/dsh-supervise/SKILL.md) do not invent a separate multi-agent engine. They wire DSH's existing sessions, persistent goals, and job state into a verifiable control loop: **dispatch with a receipt → wait for settled state → supervise with structured heartbeats → accept against independent evidence**.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/controller-worker-dark.en.svg">
@@ -25,7 +25,7 @@ When splitting a long job across two visible DSH conversations—a controller an
 
 ### 1. Transferable Briefs & Separate Finish Lines
 
-The worker cannot see the controller's prior conversation. The [brief template](../../dsh-use/skills/dsh-supervise/references/brief-template.md) makes end state, checklist, verification commands, excluded resources, and controller review milestones explicit before dispatch. The controller typically delegates routine execution to a fast model tier in bounded 10-round goal segments while pausing its own goal so neither session burns turns just restating that it is waiting.
+The worker cannot see the controller's prior conversation. The [brief template](../../archive/dsh-use/skills/dsh-supervise/references/brief-template.md) makes end state, checklist, verification commands, excluded resources, and controller review milestones explicit before dispatch. The controller typically delegates routine execution to a fast model tier in bounded 10-round goal segments while pausing its own goal so neither session burns turns just restating that it is waiting.
 
 ### 2. Receipts Lock the Observation Boundary
 
@@ -37,11 +37,11 @@ Wait times out -> NEVER resend the task. Query sessionId and resume waiting from
 Watch setup fails after send -> Keep send receipt + error; fall back to `wait --settled`.
 ```
 
-The [Python async wrapper](../../dsh-use/skills/dsh-use/src/dsh_use/__init__.py) preserves raw JSON, exit codes, and stderr verbatim. Cancelling the local wrapper never silently cancels or replays the remote DSH session.
+The [Python async wrapper](../../archive/dsh-use/skills/dsh-use/src/dsh_use/__init__.py) preserves raw JSON, exit codes, and stderr verbatim. Cancelling the local wrapper never silently cancels or replays the remote DSH session.
 
 ### 3. `wait --settled`: Beyond “Turn Ended”
 
-[`service.ts`](../../dsh-use/src/service.ts) checks four invariants before declaring a session settled:
+[`service.ts`](../../archive/dsh-use/src/service.ts) checks four invariants before declaring a session settled:
 
 | Check | Rule |
 | --- | --- |
@@ -56,8 +56,8 @@ If required host state cannot be read, the command returns an explicit `unsuppor
 
 Code handles waiting; models wake only for decisions or verification:
 
-- **Durable completion watches ([`done-watch.ts`](../../dsh-use/src/done-watch.ts))**: Listens to host status events with a 5-second fallback timer using the same settled predicate. Concurrent registrations for the same worker/recipient merge automatically, and pending question notices are deduplicated by ID. Across restarts, pending watches resume—except records interrupted in `delivering`, which are marked failed rather than blindly re-sent because delivery status is unknown.
-- **Structured watchdog ([`watchdog.py`](../../dsh-use/skills/dsh-supervise/scripts/watchdog.py))**: Polls structured status, goal phase, job ownership, and transcript sequence every **120 seconds** (**30-minute** stall threshold, **15-minute** outage reminder). Unobserved network outages pause stall timers rather than firing false alarms; the controller model only wakes on real stalls, outages, or settled completion.
+- **Durable completion watches ([`done-watch.ts`](../../archive/dsh-use/src/done-watch.ts))**: Listens to host status events with a 5-second fallback timer using the same settled predicate. Concurrent registrations for the same worker/recipient merge automatically, and pending question notices are deduplicated by ID. Across restarts, pending watches resume—except records interrupted in `delivering`, which are marked failed rather than blindly re-sent because delivery status is unknown.
+- **Structured watchdog ([`watchdog.py`](../../archive/dsh-use/skills/dsh-supervise/scripts/watchdog.py))**: Polls structured status, goal phase, job ownership, and transcript sequence every **120 seconds** (**30-minute** stall threshold, **15-minute** outage reminder). Unobserved network outages pause stall timers rather than firing false alarms; the controller model only wakes on real stalls, outages, or settled completion.
 
 The watchdog state machine runs offline with synthetic clocks and states:
 
@@ -73,6 +73,6 @@ python3 -I dsh-use/skills/dsh-supervise/scripts/test_watchdog.py
 
 ## Sources & Tests
 
-- Plugin & skill docs: [dsh-use](../../dsh-use/README.en.md) · [dsh-supervise skill](../../dsh-use/skills/dsh-supervise/SKILL.md) · [brief template](../../dsh-use/skills/dsh-supervise/references/brief-template.md)
-- Implementation: [gateway adapter](../../dsh-use/src/gateway.ts) · [settled checks](../../dsh-use/src/service.ts) · [done-watch](../../dsh-use/src/done-watch.ts) · [watchdog](../../dsh-use/skills/dsh-supervise/scripts/watchdog.py)
-- Verification: [done-watch tests](../../dsh-use/test/done-watch.test.ts) · [watchdog tests](../../dsh-use/skills/dsh-supervise/scripts/test_watchdog.py)
+- Plugin & skill docs: [dsh-use](../../archive/dsh-use/README.en.md) · [dsh-supervise skill](../../archive/dsh-use/skills/dsh-supervise/SKILL.md) · [brief template](../../archive/dsh-use/skills/dsh-supervise/references/brief-template.md)
+- Implementation: [gateway adapter](../../archive/dsh-use/src/gateway.ts) · [settled checks](../../archive/dsh-use/src/service.ts) · [done-watch](../../archive/dsh-use/src/done-watch.ts) · [watchdog](../../archive/dsh-use/skills/dsh-supervise/scripts/watchdog.py)
+- Verification: [done-watch tests](../../archive/dsh-use/test/done-watch.test.ts) · [watchdog tests](../../archive/dsh-use/skills/dsh-supervise/scripts/test_watchdog.py)

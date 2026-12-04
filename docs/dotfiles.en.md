@@ -45,7 +45,7 @@ Here, a profile links plugins via `"link:../../oh-my-harness/dsh-python-repl"` a
 
 ## Optional External Integrations
 
-`dsh-use` session discovery, dispatch, receipts, and settled waits work standalone, and model selection can read `tiers.normal` / `tiers.fast` from plugin settings or take an explicit model ID. **This repository does not ship a model quota service**: `quota` queries an external compatible provider when present and returns `quota-unavailable` otherwise. See [dsh-use configuration](../dsh-use/README.en.md#configuration).
+`dsh-use` session discovery, dispatch, receipts, and settled waits work standalone, and model selection can read `tiers.normal` / `tiers.fast` from plugin settings or take an explicit model ID. **This repository does not ship a model quota service**: `quota` queries an external compatible provider when present and returns `quota-unavailable` otherwise. See [dsh-use configuration](../archive/dsh-use/README.en.md#configuration).
 
 ## Moving a Capability Out of Private Dotfiles
 

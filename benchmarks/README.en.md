@@ -87,7 +87,7 @@ Use `--export-log` and `--export-conclusion` to inspect the generated fixture an
 
 ### Bounded Compaction: `dsh-compaction-bound` Appendix Growth
 
-[compaction-budget.mjs](compaction-budget.mjs) imports `boundItems`, `itemLine`, `attachmentText`, and `parseAttachment` directly from production source [summary.ts](../dsh-compaction-bound/src/summary.ts) and measures appendix size under default budgets (`retainTokens=12000`, `summaryChars=12000`, `userMessageChars=8000`, `userIndexChars=2000`):
+[compaction-budget.mjs](compaction-budget.mjs) imports `boundItems`, `itemLine`, `attachmentText`, and `parseAttachment` directly from production source [summary.ts](../archive/dsh-compaction-bound/src/summary.ts) and measures appendix size under default budgets (`retainTokens=12000`, `summaryChars=12000`, `userMessageChars=8000`, `userIndexChars=2000`):
 
 | Fixture | User Messages | Unbounded Verbatim (UTF-16) | Bounded Appendix (UTF-16) | Est. Tokens | Full / Index / Range-Merged |
 | --- | ---: | ---: | ---: | ---: | --- |

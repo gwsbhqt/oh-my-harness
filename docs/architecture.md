@@ -50,12 +50,12 @@ oh-my-harness/
 | 关注模块 | 建议先看 |
 | --- | --- |
 | 共享内核客户端、输出预算与快照存储 | [kernel_client.py](../python-repl-core/src/python_repl_core/kernel_client.py) · [output_budget.py](../python-repl-core/src/python_repl_core/output_budget.py) · [snapshot_store.py](../python-repl-core/src/python_repl_core/snapshot_store.py) |
-| DSH 内核生命周期、每格授权与后台工具 | [session.ts](../dsh-python-repl/src/session.ts) · [lease.ts](../dsh-python-repl/src/lease.ts) · [background-tools.ts](../dsh-python-repl/src/background-tools.ts) |
+| DSH 内核生命周期、每格授权与后台工具 | [session.ts](../archive/dsh-python-repl/src/session.ts) · [lease.ts](../archive/dsh-python-repl/src/lease.ts) · [background-tools.ts](../archive/dsh-python-repl/src/background-tools.ts) |
 | Antigravity MCP 服务与会话路由 | [server.py](../agy-python-repl/src/agy_python_repl/server.py) · [session_routing.py](../agy-python-repl/src/agy_python_repl/session_routing.py) |
-| 多会话派单、落定监听与跨端通知 | [service.ts](../dsh-use/src/service.ts) · [done-watch.ts](../dsh-use/src/done-watch.ts) · [agy-notify.ts](../dsh-use/src/agy-notify.ts) |
-| 有界压缩保留与用户原话附录 | [summary.ts](../dsh-compaction-bound/src/summary.ts) · [retain.ts](../dsh-compaction-bound/src/retain.ts) |
+| 多会话派单、落定监听与跨端通知 | [service.ts](../archive/dsh-use/src/service.ts) · [done-watch.ts](../archive/dsh-use/src/done-watch.ts) · [agy-notify.ts](../archive/dsh-use/src/agy-notify.ts) |
+| 有界压缩保留与用户原话附录 | [summary.ts](../archive/dsh-compaction-bound/src/summary.ts) · [retain.ts](../archive/dsh-compaction-bound/src/retain.ts) |
 | 浏览器统一页操作与原生 macOS 执行器 | [browser_use/__init__.py](../skills/browser-use/src/browser_use/__init__.py) · [computer-use.swift](../skills/computer-use/bin/computer-use.swift) |
 | 共享 SSH 选机与传输 | [target.py](../skills/_shared/agentkit/remote/target.py) · [ssh.py](../skills/_shared/agentkit/remote/ssh.py) |
-| 上游 Prime 内核来源与哈希校验 | [PROVENANCE.md](../dsh-python-repl/vendor/PROVENANCE.md) |
+| 上游 Prime 内核来源与哈希校验 | [PROVENANCE.md](../python-repl-core/vendor/PROVENANCE.md) |
 
 继续阅读：[按场景导航](README.md#按场景阅读) · [与 dotfiles 配合](dotfiles.md) · [维护指南](maintenance.md)。

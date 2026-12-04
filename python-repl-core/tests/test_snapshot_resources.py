@@ -23,7 +23,7 @@ except ImportError:
 class SnapshotResources(unittest.TestCase):
     def setUp(self):
         project = Path(__file__).resolve().parents[2]
-        sources = [str(project / 'dsh-python-repl/vendor/prime'), str(project / 'dsh-python-repl/python/compat')]
+        sources = [str(project / 'python-repl-core/vendor/prime'), str(project / 'python-repl-core/src/python_repl_core/compat')]
         self.enterContext(patch.object(sys, 'path', sources + sys.path))
         self.enterContext(patch.object(sys, 'dont_write_bytecode', True))
         from rlm import repl

@@ -125,7 +125,7 @@ Install the profile dependencies and restart DSH (replace `workbench` with your 
 dsh plugin --profile workbench install
 ```
 
-The bundle already registers its loader entry; do not add a duplicate `insert`. When combining multiple plugins, consider adding [dsh-doctor](../dsh-doctor/README.en.md) to run offline build checks and isolated startup probes before restarting.
+The bundle already registers its loader entry; do not add a duplicate `insert`. When combining multiple plugins, consider adding [dsh-doctor](../archive/dsh-doctor/README.en.md) to run offline build checks and isolated startup probes before restarting.
 
 ### 4. Verify kernel state
 
@@ -141,8 +141,8 @@ Seeing `3` then `16` confirms in-session variable reuse. Serializable objects su
 
 | Next goal | Start here |
 | --- | --- |
-| Control a running DSH, dispatch tasks, wait on receipts | [dsh-use](../dsh-use/README.en.md) |
-| Wake a session from background logs or builds | [dsh-monitor](../dsh-monitor/README.en.md) |
+| Control a running DSH, dispatch tasks, wait on receipts | [dsh-use](../archive/dsh-use/README.en.md) |
+| Wake a session from background logs or builds | [dsh-monitor](../archive/dsh-monitor/README.en.md) |
 | Bounded compaction, output guards, image & prompt hygiene | [Component Catalog · Context Hygiene](components.en.md#3-context-hygiene) |
 | Pinned-commit builds, checksums, and rollback | [Maintenance](maintenance.en.md) |
 

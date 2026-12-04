@@ -9,7 +9,7 @@ The default documentation is Chinese (`README.md`); paired English docs (`*.en.m
 - [Overview (EN)](README.en.md) / [首页 (ZH)](README.md): Value proposition, Turn 1/Turn 2 kernel locality snippet, 48-turn and offline benchmark results, 3-track 2-minute quickstarts, 4-tier component map, and trust boundary.
 - [Documentation Index](docs/README.en.md) / [文档导航](docs/README.md): Scenario-based reading paths across hosts, components, and essays.
 - [Getting Started](docs/getting-started.en.md) / [上手指南](docs/getting-started.md): Step-by-step setup for Track A (standalone CLI skills), Track B (`agy-python-repl` on Antigravity), and Track C (`dsh-*` plugins on DeepSeek Harness).
-- [Component Catalog](docs/components.en.md) / [部件目录](docs/components.md): All 16 `dsh-*` plugins, `agy-python-repl`, `python-repl-core`, and 5 `skills/` grouped by problem.
+- [Component Catalog](docs/components.en.md) / [部件目录](docs/components.md): Archived `dsh-*` plugins (in `archive/`), active `agy-python-repl`, `python-repl-core`, and `skills/` grouped by problem.
 - [Architecture & Source Map](docs/architecture.en.md) / [架构与源码地图](docs/architecture.md): Host, upstream Prime kernel, and repository responsibilities plus source file entry points.
 - [Dotfiles Integration](docs/dotfiles.en.md) / [与 dotfiles 配合](docs/dotfiles.md): Keeping generic public code separate from personal profiles, symlinks, and optional integrations.
 - [Maintenance](docs/maintenance.en.md) / [维护指南](docs/maintenance.md): Verification matrix, pinned-commit build with SHA-256 verification, and rollback procedures.
@@ -17,29 +17,31 @@ The default documentation is Chinese (`README.md`); paired English docs (`*.en.m
 
 ## Components
 
+Note: DeepSeek Harness (`dsh-*`) plugins and shared plugin tooling are archived under `archive/` (see `archive/README.en.md`, tag `archive/dsh-plugins-2026-12`).
+
 ### Tier 1 — Persistent Python Core
 - [python-repl-core](python-repl-core/README.en.md): Shared Prime kernel client, bounded preview, snapshot recovery, and skill dependency runtime.
-- [dsh-python-repl](dsh-python-repl/README.en.md): Persistent Python execution environment for DeepSeek Harness (replaces built-in TS PTC; upstream provenance in [dsh-python-repl/vendor/PROVENANCE.md](dsh-python-repl/vendor/PROVENANCE.md)).
+- [dsh-python-repl](archive/dsh-python-repl/README.en.md): Persistent Python execution environment for DeepSeek Harness (replaces built-in TS PTC; upstream provenance in [dsh-python-repl/vendor/PROVENANCE.md](python-repl-core/vendor/PROVENANCE.md)).
 - [agy-python-repl](agy-python-repl/README.en.md): Antigravity MCP workbench with Kernel Inspector, `PreToolUse` command/skill/destructive-action guards, streaming AGY Monitor, and `agy-use`.
 
 ### Tier 2 — Multi-Session & Event Loops
-- [dsh-use](dsh-use/README.en.md): Local Unix socket, CLI, Python API, and MCP server for dispatch receipts, settled waits, notifications, and `dsh-supervise`.
-- [dsh-monitor](dsh-monitor/README.en.md): Producer-driven background event wakeups without polling.
-- [dsh-session-link](dsh-session-link/README.en.md): Compact session pointers that fetch turns and search hits on demand.
+- [dsh-use](archive/dsh-use/README.en.md): Local Unix socket, CLI, Python API, and MCP server for dispatch receipts, settled waits, notifications, and `dsh-supervise`.
+- [dsh-monitor](archive/dsh-monitor/README.en.md): Producer-driven background event wakeups without polling.
+- [dsh-session-link](archive/dsh-session-link/README.en.md): Compact session pointers that fetch turns and search hits on demand.
 
 ### Tier 3 — Context Hygiene & Runtime Stability
-- [dsh-compaction-bound](dsh-compaction-bound/README.en.md): Bounded compaction with fixed recent tail and capped exact user-message index.
-- [dsh-guard](dsh-guard/README.en.md): Stream anomaly detection (repetition, whitespace, oversized args, fake-done) plus goal-drift brakes.
-- [dsh-message-tidy](dsh-message-tidy/README.en.md): Reminder provenance, task-named background jobs, and diff-only config updates.
-- [dsh-image-cap](dsh-image-cap/README.en.md): Request image downscaling and per-turn attachment limits.
-- [dsh-history-cap](dsh-history-cap/README.en.md): UI transcript pagination (does not alter model context).
-- [dsh-grep-scope](dsh-grep-scope/README.en.md): Adds `all` search scope for hidden/ignored files and surfaces unreadable bounds.
-- [dsh-prompt-prefix](dsh-prompt-prefix/README.en.md): Stable ordering of instructions, skill catalogs, and memory profiles for prefix caching.
-- [dsh-runtime](dsh-runtime/README.en.md): Login-shell env restoration, symlink-preserving config saves, and patch normalization.
-- [dsh-doctor](dsh-doctor/README.en.md): Offline profile checks, build manifest verification, and isolated startup probe.
-- [dsh-settings](dsh-settings/README.en.md): Unified settings UI for presets, skill tiers, and quick replies.
-- [dsh-session-tidy](dsh-session-tidy/README.en.md): Bulk archive of finished one-off workspace sessions with undo.
-- [dsh-session-ui](dsh-session-ui/README.en.md): Live active job header, clickable paths, stall diagnostics, and session ID copy.
+- [dsh-compaction-bound](archive/dsh-compaction-bound/README.en.md): Bounded compaction with fixed recent tail and capped exact user-message index.
+- [dsh-guard](archive/dsh-guard/README.en.md): Stream anomaly detection (repetition, whitespace, oversized args, fake-done) plus goal-drift brakes.
+- [dsh-message-tidy](archive/dsh-message-tidy/README.en.md): Reminder provenance, task-named background jobs, and diff-only config updates.
+- [dsh-image-cap](archive/dsh-image-cap/README.en.md): Request image downscaling and per-turn attachment limits.
+- [dsh-history-cap](archive/dsh-history-cap/README.en.md): UI transcript pagination (does not alter model context).
+- [dsh-grep-scope](archive/dsh-grep-scope/README.en.md): Adds `all` search scope for hidden/ignored files and surfaces unreadable bounds.
+- [dsh-prompt-prefix](archive/dsh-prompt-prefix/README.en.md): Stable ordering of instructions, skill catalogs, and memory profiles for prefix caching.
+- [dsh-runtime](archive/dsh-runtime/README.en.md): Login-shell env restoration, symlink-preserving config saves, and patch normalization.
+- [dsh-doctor](archive/dsh-doctor/README.en.md): Offline profile checks, build manifest verification, and isolated startup probe.
+- [dsh-settings](archive/dsh-settings/README.en.md): Unified settings UI for presets, skill tiers, and quick replies.
+- [dsh-session-tidy](archive/dsh-session-tidy/README.en.md): Bulk archive of finished one-off workspace sessions with undo.
+- [dsh-session-ui](archive/dsh-session-ui/README.en.md): Live active job header, clickable paths, stall diagnostics, and session ID copy.
 
 ### Tier 4 — Device & Media Skills
 - [browser-use](skills/browser-use/README.en.md): Unified Cra (native MCP) and Chrome (DevTools MCP) page API and visual diffing.

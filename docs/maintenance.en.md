@@ -9,7 +9,7 @@
 | Change scope | Required verification |
 | --- | --- |
 | Docs, links, or public metadata | `pnpm run check:public`; visually inspect rendered PNGs/SVGs for graphic edits |
-| Individual `dsh-*` plugin | `pnpm run check` inside the plugin directory; run `dsh-doctor` isolated probe when host loading changes |
+| `dsh-*` plugins & plugin tooling | Archived under [`archive/`](../archive/README.en.md); excluded from regular checks |
 | `agy-python-repl` | `uv run --frozen --python 3.14 python -m unittest discover -s tests -v` and `skills/agy-use/tests`, plus `bundle.sh` + `agy plugin validate --strict` |
 | Python skills (`skills/*`) | Run `pytest` in each skill's environment (e.g. `uv run --no-project --with pytest --with pillow pytest`) and verify CLI + wheel/sdist build |
 | `tooling/` or `skills/_shared/` | `pnpm run test:tooling`, plus checks on every affected consumer |

@@ -4,7 +4,7 @@ Follow the user's task, the host's permissions, and more specific component inst
 
 ## Locate the real owner
 
-- Root `dsh-*` directories contain independent DSH plugins. `tooling/` contains their shared build and contract utilities.
+- `agy-python-repl`, `python-repl-core`, and `agy-memory` are active Antigravity components; retired DSH plugins and their build tooling are archived under `archive/` ([archive/README.en.md](archive/README.en.md)). `tooling/` holds public repository checks (`public-repository.mjs`).
 - `skills/browser-use`, `skills/computer-use`, and `skills/remote-host` contain the operating tools; `skills/shot-sheet` contains media review helpers. `skills/_shared` owns common transport, target handling, and CLI dispatch.
 - Start with the relevant README and source call path. Use [docs](docs/README.en.md) for scenarios and [design articles](docs/design/python-data-locality.md) for reasoning, not as substitutes for current code.
 - Keep source imports, tests, package metadata, and documentation inside the released boundary. Never introduce an implicit dependency on a local personal configuration or an unpublished plugin.

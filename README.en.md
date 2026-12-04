@@ -92,7 +92,10 @@ agy plugin install "$bundle_dir"
 
 Open a fresh desktop conversation, run `samples = [3, 5, 8]; len(samples)` in cell 1, then `sum(samples)` in cell 2. Returning `3` and `16` confirms kernel persistence. See [agy-python-repl](agy-python-repl/README.en.md).
 
-### Track C: DeepSeek Harness (`dsh-*` plugins)
+### Track C: DeepSeek Harness (`dsh-*` plugins, archived)
+
+> [!NOTE]
+> All `dsh-*` plugins and shared plugin build tooling are retired and archived under [`archive/`](archive/README.en.md) (tag `archive/dsh-plugins-2026-12`); active development continues on `agy-python-repl`, `python-repl-core`, `agy-memory`, and `skills/`.
 
 Requires macOS, Node.js `^22.19.0 || >=24.0.0`, pnpm, and uv. Build and verify the plugin from the repo root:
 
@@ -112,34 +115,34 @@ Components are organized in four tiers and installed individually:
 | Component | Role | Docs |
 | --- | --- | --- |
 | **python-repl-core** | Shared Prime kernel client, bounded preview, snapshot recovery, and skill loader | [README](python-repl-core/README.en.md) |
-| **dsh-python-repl** | Replaces DSH's TS PTC runner with persistent Python, snapshots, and host tool bridge | [README](dsh-python-repl/README.en.md) |
+| **dsh-python-repl** | Replaces DSH's TS PTC runner with persistent Python, snapshots, and host tool bridge | [README](archive/dsh-python-repl/README.en.md) |
 | **agy-python-repl** | Antigravity MCP workbench with Kernel Inspector, `PreToolUse` shell/skill/destructive-command guards, AGY Monitor, and `agy-use` | [README](agy-python-repl/README.en.md) |
 
 ### 2. Multi-Session & Event Loops
 
 | Component | Role | Docs |
 | --- | --- | --- |
-| **dsh-use** | Local socket, CLI, Python API, and MCP server for dispatch receipts, settled waits, and notices (includes `dsh-supervise`) | [README](dsh-use/README.en.md) |
+| **dsh-use** | Local socket, CLI, Python API, and MCP server for dispatch receipts, settled waits, and notices (includes `dsh-supervise`) | [README](archive/dsh-use/README.en.md) |
 | **agy-use** | Antigravity desktop session skill with local/remote SSH (`-H/--host`), completion callbacks (`--notify`), AGY Monitor control, and `doctor`/`restart` | [Skill Guide](agy-python-repl/skills/agy-use/SKILL.md) |
-| **dsh-monitor** | Producer-driven background event wakeups so agents watch builds and logs without polling | [README](dsh-monitor/README.en.md) |
-| **dsh-session-link** | Compact cross-session pointers that fetch turns and search hits on demand | [README](dsh-session-link/README.en.md) |
+| **dsh-monitor** | Producer-driven background event wakeups so agents watch builds and logs without polling | [README](archive/dsh-monitor/README.en.md) |
+| **dsh-session-link** | Compact cross-session pointers that fetch turns and search hits on demand | [README](archive/dsh-session-link/README.en.md) |
 
 ### 3. Context Hygiene & Runtime Stability
 
 | Component | Role | Docs |
 | --- | --- | --- |
-| **dsh-compaction-bound** | Bounded compaction keeping a fixed verbatim tail and capped user-message index | [README](dsh-compaction-bound/README.en.md) |
-| **dsh-guard** | Stream guard for repetition, whitespace, oversized args, and fake-done turns plus goal brakes | [README](dsh-guard/README.en.md) |
-| **dsh-message-tidy** | Provenance tags on reminders, task-named background jobs, and diff-only config updates | [README](dsh-message-tidy/README.en.md) |
-| **dsh-image-cap** | Downscales oversized attachments and caps per-turn image counts before model requests | [README](dsh-image-cap/README.en.md) |
-| **dsh-history-cap** | Paginates long session transcripts in the UI without altering model context | [README](dsh-history-cap/README.en.md) |
-| **dsh-grep-scope** | Adds an `all` search scope covering hidden/ignored files and surfaces unreadable paths | [README](dsh-grep-scope/README.en.md) |
-| **dsh-prompt-prefix** | Pins instructions, skill catalogs, and memory blocks in stable order for prefix caching | [README](dsh-prompt-prefix/README.en.md) |
-| **dsh-runtime** | Restores login-shell environment on desktop launch and preserves symlinks on config save | [README](dsh-runtime/README.en.md) |
-| **dsh-doctor** | Pre-restart diagnostics for profile dependencies, build manifests, and isolated startup | [README](dsh-doctor/README.en.md) |
-| **dsh-settings** | Unified settings pane with shared draft/discard/save controls for presets, skills, and quick replies | [README](dsh-settings/README.en.md) |
-| **dsh-session-tidy** | Bulk-archives finished one-off workspace sessions with undoable archive support | [README](dsh-session-tidy/README.en.md) |
-| **dsh-session-ui** | Live active jobs, clickable file paths, stall diagnostics, and one-click session ID copy | [README](dsh-session-ui/README.en.md) |
+| **dsh-compaction-bound** | Bounded compaction keeping a fixed verbatim tail and capped user-message index | [README](archive/dsh-compaction-bound/README.en.md) |
+| **dsh-guard** | Stream guard for repetition, whitespace, oversized args, and fake-done turns plus goal brakes | [README](archive/dsh-guard/README.en.md) |
+| **dsh-message-tidy** | Provenance tags on reminders, task-named background jobs, and diff-only config updates | [README](archive/dsh-message-tidy/README.en.md) |
+| **dsh-image-cap** | Downscales oversized attachments and caps per-turn image counts before model requests | [README](archive/dsh-image-cap/README.en.md) |
+| **dsh-history-cap** | Paginates long session transcripts in the UI without altering model context | [README](archive/dsh-history-cap/README.en.md) |
+| **dsh-grep-scope** | Adds an `all` search scope covering hidden/ignored files and surfaces unreadable paths | [README](archive/dsh-grep-scope/README.en.md) |
+| **dsh-prompt-prefix** | Pins instructions, skill catalogs, and memory blocks in stable order for prefix caching | [README](archive/dsh-prompt-prefix/README.en.md) |
+| **dsh-runtime** | Restores login-shell environment on desktop launch and preserves symlinks on config save | [README](archive/dsh-runtime/README.en.md) |
+| **dsh-doctor** | Pre-restart diagnostics for profile dependencies, build manifests, and isolated startup | [README](archive/dsh-doctor/README.en.md) |
+| **dsh-settings** | Unified settings pane with shared draft/discard/save controls for presets, skills, and quick replies | [README](archive/dsh-settings/README.en.md) |
+| **dsh-session-tidy** | Bulk-archives finished one-off workspace sessions with undoable archive support | [README](archive/dsh-session-tidy/README.en.md) |
+| **dsh-session-ui** | Live active jobs, clickable file paths, stall diagnostics, and one-click session ID copy | [README](archive/dsh-session-ui/README.en.md) |
 
 ### 4. Device & Media Skills
 
@@ -169,4 +172,4 @@ Further reading: [Architecture & Source Map](docs/architecture.en.md) · [Dotfil
 
 The Python kernels and trusted skills execute code directly with the host user's filesystem, network, and process permissions—**they are not sandboxes**. Browser, desktop, and SSH tools operate under real account credentials, and host tool approvals apply only to bridged tool calls. See [SECURITY.en.md](SECURITY.en.md) for trust boundaries and private vulnerability reporting.
 
-Released under the [MIT License](LICENSE). The Python execution and snapshot core originates from [Prime Agent](dsh-python-repl/vendor/PROVENANCE.md), preserving its upstream [license](dsh-python-repl/vendor/prime/LICENSE).
+Released under the [MIT License](LICENSE). The Python execution and snapshot core originates from [Prime Agent](python-repl-core/vendor/PROVENANCE.md), preserving its upstream [license](python-repl-core/vendor/prime/LICENSE).

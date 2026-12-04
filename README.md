@@ -92,7 +92,10 @@ agy plugin install "$bundle_dir"
 
 在 Antigravity 新开一条对话，第一格执行 `samples = [3, 5, 8]; len(samples)`，第二格直接执行 `sum(samples)`，两格分别返回 `3` 和 `16` 即说明持久内核就绪。详见 [agy-python-repl 说明](agy-python-repl/README.md)。
 
-### 路径 C：DeepSeek Harness 插件（`dsh-*`）
+### 路径 C：DeepSeek Harness 插件（`dsh-*`，已归档）
+
+> [!NOTE]
+> 所有 `dsh-*` 插件与共享构建工具已停止维护并归档至 [`archive/`](archive/README.md)（标签 `archive/dsh-plugins-2026-12`）；当前活跃组件为 `agy-python-repl`、`python-repl-core`、`agy-memory` 与 `skills/`。
 
 需要 macOS、Node.js `^22.19.0 || >=24.0.0`、pnpm 与 uv。先在仓库根目录构建并自检要用的插件：
 
@@ -112,34 +115,34 @@ pnpm --dir dsh-python-repl run check
 | 部件 | 定位 | 入口 |
 | --- | --- | --- |
 | **python-repl-core** | 共享 Prime 内核客户端、有界输出预览、快照恢复与技能加载器 | [说明](python-repl-core/README.md) |
-| **dsh-python-repl** | 为 DeepSeek Harness 替换内置 TS 执行器，支持跨轮变量、快照恢复与 `tools` 授权桥 | [说明](dsh-python-repl/README.md) |
+| **dsh-python-repl** | 为 DeepSeek Harness 替换内置 TS 执行器，支持跨轮变量、快照恢复与 `tools` 授权桥 | [说明](archive/dsh-python-repl/README.md) |
 | **agy-python-repl** | Antigravity MCP 工作台：含侧栏 Kernel Inspector、`PreToolUse` 命令/技能/破坏操作护栏、AGY Monitor 与 `agy-use` | [说明](agy-python-repl/README.md) |
 
 ### 2. 多会话协作与事件循环
 
 | 部件 | 定位 | 入口 |
 | --- | --- | --- |
-| **dsh-use** | 本机 socket、CLI、Python 与 MCP 入口，派单留回执、等任务真正落定后唤醒（含 `dsh-supervise`） | [说明](dsh-use/README.md) |
+| **dsh-use** | 本机 socket、CLI、Python 与 MCP 入口，派单留回执、等任务真正落定后唤醒（含 `dsh-supervise`） | [说明](archive/dsh-use/README.md) |
 | **agy-use** | Antigravity 桌面会话管理技能：支持本机/远端 SSH（`-H/--host`）、完成回调（`--notify`）、AGY Monitor 控制面与 `doctor`/`restart` | [技能说明](agy-python-repl/skills/agy-use/SKILL.md) |
-| **dsh-monitor** | 事件源驱动的实时唤醒，盯构建与日志变化而不靠模型轮询 | [说明](dsh-monitor/README.md) |
-| **dsh-session-link** | 跨会话只传轻量索引，按需拉取单轮详情与搜索结果 | [说明](dsh-session-link/README.md) |
+| **dsh-monitor** | 事件源驱动的实时唤醒，盯构建与日志变化而不靠模型轮询 | [说明](archive/dsh-monitor/README.md) |
+| **dsh-session-link** | 跨会话只传轻量索引，按需拉取单轮详情与搜索结果 | [说明](archive/dsh-session-link/README.md) |
 
 ### 3. 上下文治理与运行稳定性
 
 | 部件 | 定位 | 入口 |
 | --- | --- | --- |
-| **dsh-compaction-bound** | 有界压缩：保留固定最近原话尾部与限长用户指令索引 | [说明](dsh-compaction-bound/README.md) |
-| **dsh-guard** | 拦截复读、空白、超长参数与假完成输出流，配合空转刹车规则 | [说明](dsh-guard/README.md) |
-| **dsh-message-tidy** | 为系统提醒标明来源，后台任务按用途命名，配置变更只推差异 | [说明](dsh-message-tidy/README.md) |
-| **dsh-image-cap** | 发给模型前自动缩放超大图并限制单次附图数量 | [说明](dsh-image-cap/README.md) |
-| **dsh-history-cap** | 界面分页加载超长会话历史，避免切换会话卡顿 | [说明](dsh-history-cap/README.md) |
-| **dsh-grep-scope** | 为文件搜索增加含隐藏/忽略目录的 `all` 范围并暴露不可读边界 | [说明](dsh-grep-scope/README.md) |
-| **dsh-prompt-prefix** | 固定规范、技能与记忆画像顺序以提升前缀缓存命中 | [说明](dsh-prompt-prefix/README.md) |
-| **dsh-runtime** | 补齐桌面端登录 shell 环境变量，写入配置时保留软链接 | [说明](dsh-runtime/README.md) |
-| **dsh-doctor** | 重启前离线检查 profile 依赖、构建清单与隔离试启动 | [说明](dsh-doctor/README.md) |
-| **dsh-settings** | 合并模式偏好、技能分级与快捷回复到统一草稿/保存页 | [说明](dsh-settings/README.md) |
-| **dsh-session-tidy** | 批量归档当前工作区已结束的一次性会话并保留恢复入口 | [说明](dsh-session-tidy/README.md) |
-| **dsh-session-ui** | 页头活任务、回复可点击路径、阻塞原因提示与会话 ID 一键复制 | [说明](dsh-session-ui/README.md) |
+| **dsh-compaction-bound** | 有界压缩：保留固定最近原话尾部与限长用户指令索引 | [说明](archive/dsh-compaction-bound/README.md) |
+| **dsh-guard** | 拦截复读、空白、超长参数与假完成输出流，配合空转刹车规则 | [说明](archive/dsh-guard/README.md) |
+| **dsh-message-tidy** | 为系统提醒标明来源，后台任务按用途命名，配置变更只推差异 | [说明](archive/dsh-message-tidy/README.md) |
+| **dsh-image-cap** | 发给模型前自动缩放超大图并限制单次附图数量 | [说明](archive/dsh-image-cap/README.md) |
+| **dsh-history-cap** | 界面分页加载超长会话历史，避免切换会话卡顿 | [说明](archive/dsh-history-cap/README.md) |
+| **dsh-grep-scope** | 为文件搜索增加含隐藏/忽略目录的 `all` 范围并暴露不可读边界 | [说明](archive/dsh-grep-scope/README.md) |
+| **dsh-prompt-prefix** | 固定规范、技能与记忆画像顺序以提升前缀缓存命中 | [说明](archive/dsh-prompt-prefix/README.md) |
+| **dsh-runtime** | 补齐桌面端登录 shell 环境变量，写入配置时保留软链接 | [说明](archive/dsh-runtime/README.md) |
+| **dsh-doctor** | 重启前离线检查 profile 依赖、构建清单与隔离试启动 | [说明](archive/dsh-doctor/README.md) |
+| **dsh-settings** | 合并模式偏好、技能分级与快捷回复到统一草稿/保存页 | [说明](archive/dsh-settings/README.md) |
+| **dsh-session-tidy** | 批量归档当前工作区已结束的一次性会话并保留恢复入口 | [说明](archive/dsh-session-tidy/README.md) |
+| **dsh-session-ui** | 页头活任务、回复可点击路径、阻塞原因提示与会话 ID 一键复制 | [说明](archive/dsh-session-ui/README.md) |
 
 ### 4. 设备与媒体操作技能
 
@@ -169,4 +172,4 @@ pnpm --dir dsh-python-repl run check
 
 Python 内核和可信技能以当前系统用户权限直接执行代码，能够访问本地文件、网络与进程，**不是系统沙箱**；浏览器、桌面与 SSH 工具沿用真实账号和密钥权限，且宿主工具审批只约束通过工具桥接发起的调用。安全边界与漏洞私密上报见 [SECURITY.md](SECURITY.md)。
 
-本项目基于 [MIT 许可证](LICENSE)开源。Python 执行与状态快照核心来自 [Prime Agent](dsh-python-repl/vendor/PROVENANCE.md)，完整保留其原始[许可证](dsh-python-repl/vendor/prime/LICENSE)。
+本项目基于 [MIT 许可证](LICENSE)开源。Python 执行与状态快照核心来自 [Prime Agent](python-repl-core/vendor/PROVENANCE.md)，完整保留其原始[许可证](python-repl-core/vendor/prime/LICENSE)。

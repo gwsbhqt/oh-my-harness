@@ -4,7 +4,7 @@
 
 Long conversations fail in two opposing ways. Keep too much history and the prompt explodes—an unbounded verbatim appendix hits **3,619,298 UTF-16 code units** at 10,000 user messages. Summarize aggressively and the model silently drops or rewrites an earlier user correction (“never touch production DNS”). Worse, stuffing mixed assistant/user turns into a single synthetic user message corrupts authorship provenance.
 
-This project went through three compaction architectures before retiring the first two and converging on [`dsh-compaction-bound`](../../dsh-compaction-bound/README.en.md): two surgical extensions to DSH's built-in compactor that hold a 10,000-message user appendix flat at **10,645 UTF-16 units (~2,662 estimated tokens)** while keeping every older turn deterministically retrievable.
+This project went through three compaction architectures before retiring the first two and converging on [`dsh-compaction-bound`](../../archive/dsh-compaction-bound/README.en.md): two surgical extensions to DSH's built-in compactor that hold a 10,000-message user appendix flat at **10,645 UTF-16 units (~2,662 estimated tokens)** while keeping every older turn deterministically retrievable.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/compaction-curve-dark.en.svg">
@@ -31,14 +31,14 @@ The rule across all three generations is to name the exact boundary: inspect out
 
 ### 1. Inject a Default Retention Floor (`retain.ts`)
 
-[`retain.ts`](../../dsh-compaction-bound/src/retain.ts) sets `retainTokens = 12000` (~48,000 chars under DSH's 4-char heuristic) only when a preset row has not explicitly configured `retainTokens` or `retainRatio`. All other fields stay intact and follow the host registry lifecycle.
+[`retain.ts`](../../archive/dsh-compaction-bound/src/retain.ts) sets `retainTokens = 12000` (~48,000 chars under DSH's 4-char heuristic) only when a preset row has not explicitly configured `retainTokens` or `retainRatio`. All other fields stay intact and follow the host registry lifecycle.
 
 ### 2. Bounded Structured Summary + Provenance-Verified Appendix (`summary.ts`)
 
 Using `llm/stream`, the plugin rewrites recognized compaction requests (leaving unrecognized contracts untouched, and trimming oversized prompts via `fit.ts` up to twice when needed) in two halves:
 
 - **Structured summary with safe shortening**: Instructs the model to update a sectioned summary (`summaryChars = 12000`). If the draft runs long, the plugin runs one summary-only shortening pass and accepts it **only** if it fits, keeps required headings in order, and leaves the active-user-requirements section byte-for-byte identical. Otherwise it keeps the original (`over-kept`) rather than chopping off trailing constraints.
-- **Deterministic user-wording appendix**: User messages are never selected or paraphrased by the model. [`summary.ts`](../../dsh-compaction-bound/src/summary.ts) collects only host-provenance user turns and validated checkpoint appendices into escaped JSON lines under two separate budgets:
+- **Deterministic user-wording appendix**: User messages are never selected or paraphrased by the model. [`summary.ts`](../../archive/dsh-compaction-bound/src/summary.ts) collects only host-provenance user turns and validated checkpoint appendices into escaped JSON lines under two separate budgets:
   1. **Verbatim tail (`userMessageChars = 8000`)**: Keeps the newest contiguous messages in full. A single message exceeding 8,000 chars becomes an index entry instead of a mid-sentence clip.
   2. **Index & range collapse (`userIndexChars = 2000`)**: Older turns become `{turn, time, length, prefix}` index lines; when that budget fills, the oldest entries collapse into a single turn range and count.
 
@@ -65,6 +65,6 @@ At 10,000 messages (`extended`), 22 recent turns stay verbatim, 22 stay indexed,
 
 ## Sources & Tests
 
-- Plugin docs: [dsh-compaction-bound](../../dsh-compaction-bound/README.en.md)
-- Implementation: [config & entry](../../dsh-compaction-bound/src/index.ts) · [retention hook](../../dsh-compaction-bound/src/retain.ts) · [bounding & validation](../../dsh-compaction-bound/src/summary.ts) · [window fitting](../../dsh-compaction-bound/src/fit.ts)
-- Tests & benchmarks: [real-host chain](../../dsh-compaction-bound/test/host-chain.test.ts) · [format & provenance](../../dsh-compaction-bound/test/compaction-bound.test.ts) · [offline benchmark](../../benchmarks/README.en.md)
+- Plugin docs: [dsh-compaction-bound](../../archive/dsh-compaction-bound/README.en.md)
+- Implementation: [config & entry](../../archive/dsh-compaction-bound/src/index.ts) · [retention hook](../../archive/dsh-compaction-bound/src/retain.ts) · [bounding & validation](../../archive/dsh-compaction-bound/src/summary.ts) · [window fitting](../../archive/dsh-compaction-bound/src/fit.ts)
+- Tests & benchmarks: [real-host chain](../../archive/dsh-compaction-bound/test/host-chain.test.ts) · [format & provenance](../../archive/dsh-compaction-bound/test/compaction-bound.test.ts) · [offline benchmark](../../benchmarks/README.en.md)

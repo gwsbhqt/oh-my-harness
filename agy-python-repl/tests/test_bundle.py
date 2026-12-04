@@ -40,7 +40,7 @@ class StandaloneBundleTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue((bundle / "_bundled/vendor/prime/LICENSE").is_file())
             self.assertEqual(
                 (bundle / "_bundled/vendor/PROVENANCE.md").read_bytes(),
-                (ROOT.parent / "dsh-python-repl/vendor/PROVENANCE.md").read_bytes(),
+                (ROOT.parent / "python-repl-core/vendor/PROVENANCE.md").read_bytes(),
             )
             sidecar = bundle / "sidecars" / "app-bridge"
             manifest = json.loads((sidecar / "sidecar.json").read_text(encoding="utf-8"))

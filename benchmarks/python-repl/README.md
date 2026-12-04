@@ -19,7 +19,7 @@
 | **DSH** | DeepSeek V4.1 Flash | 原生工具 + 统一交卷格式检查 | `dsh-python-repl` + 统一交卷格式检查 | [`round-002`](results/round-002/README.md)（42/48 → **48/48**） |
 | **AGY** | Gemini 4 Hydrogen High | 关闭 REPL 插件的原生工具通道 | 冻结提交 `714e9ff` 冷启动 `agy-python-repl` | [`round-001`](results/round-001/README.md)（同为 48/48，工具调用 **-49.1%**） |
 
-- **DSH 配置入口**：通过 [`benchmarkPatch`](../../dsh-python-repl/scripts/benchmark.ts) 为两种模式生成一致的 SDK 配置，并加载 [`benchmark-final-format.mjs`](../../dsh-python-repl/scripts/benchmark-final-format.mjs) 检查回合末 JSON 格式。纠正格式产生的额外请求、时间与 token 全部计入原回合。
+- **DSH 配置入口**：通过 [`benchmarkPatch`](../../archive/dsh-python-repl/scripts/benchmark.ts) 为两种模式生成一致的 SDK 配置，并加载 [`benchmark-final-format.mjs`](../../archive/dsh-python-repl/scripts/benchmark-final-format.mjs) 检查回合末 JSON 格式。纠正格式产生的额外请求、时间与 token 全部计入原回合。
 - **首轮格式冲突说明**：`round-001` 中 DSH 同时下发了“附简短解释”与“只交 JSON”导致 94/96 轮格式违规；[`dsh-format-repair`](results/dsh-format-repair/README.md) 验证修复后，[`round-002`](results/round-002/README.md) 建立干净的 DSH 基线。
 
 ## 本地投放、评分与复现
