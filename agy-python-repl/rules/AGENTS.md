@@ -8,6 +8,13 @@ Route Python, path resolution, multi-file search/read, data analysis, git, tests
 - **Stdlib**: `Path`, `json`, `os`, `re`, `sys`, `time`, `Counter`, `defaultdict`, `timedelta`, `timezone`.
 - **Helpers**: `await repl.outline(target)`, `await repl.read_many(paths, limit=200)` `(.files{path: read_result}, .errors)`, `repl.profile(value)`, `repl.vars(query='')`, `repl.helpers(query='')`, `repl.preview(v)`, `repl.size(v, details=False)`, `repl.prune(*names, keep=None, prefix=None)`, `repl.help(topic='')`.
 
+## Python Skills
+
+- Every skill that provides `PYSKILL.md` (discoverable via `await skills.list()`) is a first-class Python skill inside `mcp_repl_py_run`.
+- Always inspect skill docs via `await skills.describe("<name>")` or `PYSKILL.md`—never read the CLI `SKILL.md` (host `read_file` automatically redirects `SKILL.md` to sibling `PYSKILL.md`, and REPL `read()` blocks it unless `allow_cli_doc=True`).
+- Always invoke the Python module directly as `skills.<underscore_name>` (e.g. `await skills.agy_use.health()`)—never `import skills.<name>` and never shell out to the skill's CLI via `run_command` or `await bash("<skill-cli> ...")` (only pass `allow_skill_cli=True` / `AGY_HOST_SHELL=1` when explicitly testing the CLI executable itself).
+- After editing a skill's Python source during a session, call `await skills.reload("<name>")` instead of falling back to the CLI (`skills.list()` also marks edited loaded skills with `stale: True`).
+
 ## Output & State Hygiene
 
 - Keep parsed datasets, lookup tables, and parameterized helper functions in persistent kernel variables across turns (Rule of Two: the second time you repeat a print/slice/check/parse snippet, extract a named kernel helper and reuse it; use `await read(path, offset, limit)` for numbered slices)—never re-read unchanged files from disk, rewrite data-loading functions, or prune reusable inputs on later turns; never write standalone temp `.py` scripts just to execute them via `bash("python3 ...")`.

@@ -27,9 +27,30 @@ def _data_dir() -> Path:
     return Path.home() / ".gemini" / "antigravity" / "plugin_data" / "repl"
 
 
-def _claim_guidance(data: Path, conversation: str) -> bool:
+def _skills_guidance(work_dir: str | None) -> str:
+    try:
+        from agy_python_repl.skill_guards import discover_pyskill_commands
+
+        commands = discover_pyskill_commands(work_dir)
+    except Exception:
+        return ""
+    if not commands:
+        return ""
+    names = ", ".join(sorted(set(commands.values())))
+    return (
+        "Python skills available (prefer PYSKILL.md / await skills.describe(name); "
+        f"call skills.<name> directly, never shell out to CLI): {names}."
+    )
+
+
+def _guidance_key(conversation: str, skills_msg: str = "") -> str:
+    body = START_GUIDANCE if not skills_msg else f"{START_GUIDANCE}\0{skills_msg}"
+    return hashlib.sha256((conversation + "\0" + body).encode()).hexdigest()
+
+
+def _claim_guidance(data: Path, conversation: str, skills_msg: str = "") -> bool:
     # A changed instruction must also reach conversations opened before the update.
-    key = hashlib.sha256((conversation + "\0" + START_GUIDANCE).encode()).hexdigest()
+    key = _guidance_key(conversation, skills_msg)
     directory = data / "routing-guidance"
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
@@ -80,13 +101,9 @@ def _fast_workspace(payload: dict) -> str | None:
     return cwd if isinstance(cwd, str) and cwd else None
 
 
-def _guidance_key(conversation: str) -> str:
-    return hashlib.sha256((conversation + "\0" + START_GUIDANCE).encode()).hexdigest()
-
-
-def _pre_invocation_noop(data: Path, conversation: str, work_dir: str | None) -> bool:
+def _pre_invocation_noop(data: Path, conversation: str, work_dir: str | None, skills_msg: str = "") -> bool:
     try:
-        if not (data / "routing-guidance" / _guidance_key(conversation)).is_file():
+        if not (data / "routing-guidance" / _guidance_key(conversation, skills_msg)).is_file():
             return False
         if not work_dir:
             return True
@@ -123,7 +140,9 @@ def main() -> None:
     except OSError:
         inbox_entries = []
 
-    if not starting and not inbox_entries and _pre_invocation_noop(data, conv_id, _fast_workspace(payload)):
+    fast_ws = _fast_workspace(payload)
+    skills_msg = _skills_guidance(fast_ws)
+    if not starting and not inbox_entries and _pre_invocation_noop(data, conv_id, fast_ws, skills_msg):
         print("{}")
         return
 
@@ -134,7 +153,7 @@ def main() -> None:
     except OSError:
         pass
     try:
-        first = _claim_guidance(data, conv_id)
+        first = _claim_guidance(data, conv_id, skills_msg)
     except OSError:
         # Without a receipt only SessionStart is known to run once.
         first = starting
@@ -143,6 +162,8 @@ def main() -> None:
     inject_steps: list[dict] = []
     if msg:
         inject_steps.append({"systemMessage": {"systemMessage": msg}})
+    if first and skills_msg:
+        inject_steps.append({"systemMessage": {"systemMessage": skills_msg}})
     for entry in inbox_entries:
         if isinstance(entry, dict):
             text = entry.get("text")

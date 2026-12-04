@@ -216,5 +216,50 @@ class SkillsImportGuardTests(unittest.TestCase):
         self.assertNotIn("await skills.list()", str(error.exception))
 
 
+    def test_reload_picks_up_source_edits_and_list_marks_stale(self) -> None:
+        import os
+        pkg_dir = self.root / "reloadable-reader"
+        pkg = pkg_dir / "src" / "reloadable_reader"
+        pkg.mkdir(parents=True, exist_ok=True)
+        (pkg_dir / "PYSKILL.md").write_text("# reloadable-reader\n", encoding="utf-8")
+        init_file = pkg / "__init__.py"
+        sub_file = pkg / "_helper.py"
+        sub_file.write_text("VALUE = 1\n", encoding="utf-8")
+        init_file.write_text("from ._helper import VALUE\ndef greet(): return f'v{VALUE}'\n", encoding="utf-8")
+        entry = {
+            "name": "reloadable-reader",
+            "import_name": "reloadable_reader",
+            "description": "Reloadable",
+            "directory": str(pkg_dir),
+            "source_root": str(pkg_dir / "src"),
+            "doc_path": str(pkg_dir / "PYSKILL.md"),
+            "is_project": False,
+        }
+        first_ns = _SkillsNamespace()
+        report = preload(first_ns, [entry])
+        self.assertEqual(report["loaded"], ["reloadable_reader"])
+        self.assertEqual(first_ns.reloadable_reader.greet(), "v1")
+        initial_rows = asyncio.run(first_ns.list())
+        self.assertNotIn("stale", initial_rows[0])
+        old_mtime = sub_file.stat().st_mtime
+        sub_file.write_text("VALUE = 2\n", encoding="utf-8")
+        os.utime(sub_file, (old_mtime + 5.0, old_mtime + 5.0))
+        init_file.write_text("from ._helper import VALUE\ndef greet(): return f'v{VALUE}'\ndef added(): return 'ok'\n", encoding="utf-8")
+        os.utime(init_file, (old_mtime + 5.0, old_mtime + 5.0))
+        stale_rows = asyncio.run(first_ns.list())
+        self.assertTrue(stale_rows[0].get("stale"))
+        reloaded = asyncio.run(first_ns.reload("reloadable-reader"))
+        self.assertEqual(reloaded["status"], "reloaded")
+        self.assertIn("reloadable_reader", reloaded["reloaded_modules"])
+        self.assertIn("added", reloaded["exports"])
+        self.assertEqual(first_ns.reloadable_reader.greet(), "v2")
+        self.assertEqual(first_ns.reloadable_reader.added(), "ok")
+        fresh_rows = asyncio.run(first_ns.list())
+        self.assertNotIn("stale", fresh_rows[0])
+        missing = asyncio.run(first_ns.reload("missing-skill"))
+        self.assertEqual(missing["status"], "failed")
+        self.assertIn("Unknown skill", missing["reason"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -12,6 +12,15 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 
+_SRC_DIR = str(Path(__file__).resolve().parents[1] / "src")
+if _SRC_DIR not in sys.path:
+    sys.path.insert(0, _SRC_DIR)
+
+from agy_python_repl.skill_guards import (  # noqa: E402
+    detect_pyskill_cli_invocation,
+    discover_pyskill_commands,
+)
+
 SERVER_NAME = "repl_py"
 RUN_CODE_TOOL = f"mcp_{SERVER_NAME}_run"
 
@@ -262,6 +271,14 @@ def _classify_command(command_line: str) -> str:
     return "shell"
 
 
+def _workspace_from_payload(payload: dict) -> str | None:
+    paths = payload.get("workspacePaths")
+    if isinstance(paths, list) and paths and isinstance(paths[0], str) and paths[0]:
+        return paths[0]
+    cwd = payload.get("cwd")
+    return cwd if isinstance(cwd, str) and cwd else None
+
+
 def handle(payload: dict) -> dict:
     """Decide whether to allow run_command or redirect to agy-python-repl."""
     if os.environ.get(_ENV_OPT_OUT) == "1":
@@ -284,6 +301,21 @@ def handle(payload: dict) -> dict:
         return {"decision": "deny", "reason": _REASONS["remote_ssh"]}
     if _HOST_ENV_ALLOW_RE.search(command_line):
         return {"decision": "allow"}
+    pyskill_hit = detect_pyskill_cli_invocation(
+        command_line,
+        discover_pyskill_commands(_workspace_from_payload(payload)),
+    )
+    if pyskill_hit is not None:
+        cli_name, import_name = pyskill_hit
+        return {
+            "decision": "deny",
+            "reason": (
+                f"Blocked by repl: '{cli_name}' is available as Python skill skills.{import_name} in {RUN_CODE_TOOL}. "
+                f"Call skills.{import_name} directly (use await skills.describe({cli_name!r}) for PYSKILL docs, "
+                f"or await skills.reload({cli_name!r}) after editing source). "
+                "Set AGY_HOST_SHELL=1 only when testing the CLI binary itself or running a >150s host-shell task."
+            ),
+        }
     if _HOST_SHELL_MARKER_RE.search(command_line):
         if _classify_command(command_line) == "remote_ssh":
             return {"decision": "deny", "reason": _REASONS["remote_ssh"]}

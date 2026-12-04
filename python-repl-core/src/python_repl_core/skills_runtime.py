@@ -29,11 +29,33 @@ class _SkillsNamespace:
         prepare_dependencies: Callable[[Path], Awaitable[dict[str, Any]]] | None = None,
     ) -> None:
         self._loaded: dict[str, Any] = {}
+        self._loaded_mtimes: dict[str, float] = {}
         self._entries: dict[str, dict[str, Any]] = {}
         self._failed: dict[str, str] = {}
         self._conflicts: dict[str, list[dict[str, Any]]] = {}
         self._on_retry = on_retry
         self._prepare_dependencies = prepare_dependencies or partial(prepare_skill_dependencies, environment=None)
+
+    @staticmethod
+    def _source_tree_mtime(source_root: str, import_name: str) -> float:
+        root = Path(source_root)
+        pkg_dir = root / import_name
+        mod_file = root / f"{import_name}.py"
+        latest = 0.0
+        try:
+            if pkg_dir.is_dir():
+                for py_file in pkg_dir.rglob("*.py"):
+                    if "__pycache__" in py_file.parts:
+                        continue
+                    try:
+                        latest = max(latest, py_file.stat().st_mtime)
+                    except OSError:
+                        pass
+            elif mod_file.is_file():
+                latest = mod_file.stat().st_mtime
+        except OSError:
+            return 0.0
+        return latest
 
     @staticmethod
     def _check_source(entry: dict[str, Any]) -> None:
@@ -57,6 +79,7 @@ class _SkillsNamespace:
             sys.path.remove(source)
         sys.path.insert(0, source)
         self._loaded[key] = importlib.import_module(key)
+        self._loaded_mtimes[key] = self._source_tree_mtime(source, key)
 
     async def _prepare_entry(
         self, entry: dict[str, Any], *, bind: bool = False, raise_on_error: bool = False,
@@ -138,7 +161,7 @@ class _SkillsNamespace:
                 f"Check its requirements and import with `await skills.ensure({display_name!r})`.")
 
     def __dir__(self) -> list[str]:
-        return sorted((self._loaded.keys() - self._failed.keys()) | {"list", "describe", "ensure", "retry"})
+        return sorted((self._loaded.keys() - self._failed.keys()) | {"list", "describe", "ensure", "retry", "reload"})
 
     def __repr__(self) -> str:
         loaded = sorted(self._loaded)
@@ -148,22 +171,28 @@ class _SkillsNamespace:
         parts = [f"{len(loaded)} loaded" + (f" ({shown})" if shown else "")]
         if self._failed:
             parts.append(f"{len(self._failed)} failed")
-        return f"<skills: {', '.join(parts)}; await skills.list() / skills.describe(name) / skills.ensure(name)>"
+        return f"<skills: {', '.join(parts)}; await skills.list() / skills.describe(name) / skills.ensure(name) / skills.reload(name)>"
 
     async def list(self) -> list[dict[str, Any]]:
         records = list(self._entries.items())
         for name, candidates in self._conflicts.items():
             records.extend((name, entry) for entry in candidates)
-        return SkillList(
-            {
+        rows: list[dict[str, Any]] = []
+        for name, entry in sorted(records, key=lambda item: item[0]):
+            row: dict[str, Any] = {
                 "import_name": name,
                 "name": entry["name"],
                 "description": entry["description"],
                 "directory": entry["directory"],
                 **({"status": "failed", "error": self._failed[name]} if name in self._failed else {"status": "loaded"}),
             }
-            for name, entry in sorted(records, key=lambda item: item[0])
-        )
+            if name in self._loaded and name not in self._failed:
+                loaded_mtime = self._loaded_mtimes.get(name, 0.0)
+                current_mtime = self._source_tree_mtime(entry["source_root"], name)
+                if loaded_mtime > 0.0 and current_mtime > loaded_mtime:
+                    row["stale"] = True
+            rows.append(row)
+        return SkillList(rows)
 
     def _lookup(self, import_name: str) -> dict[str, Any]:
         key = import_name.replace("-", "_")
@@ -198,6 +227,42 @@ class _SkillsNamespace:
         importlib.invalidate_caches()
         await self._prepare_entry(entry, bind=True, raise_on_error=True)
         return {"import_name": key, "status": "loaded"}
+
+    async def reload(self, import_name: str) -> dict[str, Any]:
+        """Evict cached modules for one skill and re-import its latest source files."""
+        try:
+            entry = self._lookup(import_name)
+        except KeyError as exc:
+            return {"import_name": import_name, "status": "failed", "reason": exc.args[0]}
+        key = entry["import_name"]
+        if entry.get("document_error"):
+            return {"import_name": key, "name": entry["name"], "status": "failed", "reason": self._failed.get(key, entry["document_error"])}
+        evicted = sorted(name for name in list(sys.modules) if name == key or name.startswith(f"{key}."))
+        for mod_name in evicted:
+            sys.modules.pop(mod_name, None)
+        self._loaded.pop(key, None)
+        self._loaded_mtimes.pop(key, None)
+        self._failed.pop(key, None)
+        importlib.invalidate_caches()
+        try:
+            self._import_entry(entry)
+        except Exception as exc:
+            reason = str(exc) or type(exc).__name__
+            self._failed[key] = reason
+            if self._on_retry is not None:
+                self._on_retry(key, reason)
+            return {"import_name": key, "name": entry["name"], "status": "failed", "reason": reason}
+        if self._on_retry is not None:
+            self._on_retry(key, None)
+        mod = self._loaded[key]
+        exports = [name for name in dir(mod) if not name.startswith("_")]
+        return {
+            "import_name": key,
+            "name": entry["name"],
+            "status": "reloaded",
+            "reloaded_modules": evicted,
+            "exports": exports[:40],
+        }
 
     async def describe(self, import_name: str) -> dict[str, Any]:
         entry = self._lookup(import_name)

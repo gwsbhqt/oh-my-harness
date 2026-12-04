@@ -345,6 +345,7 @@ _HELP_TOPICS: dict[str, str] = {
         "  await skills.list() -> discovered skills and status\n"
         "  await skills.describe('name') -> skill documentation\n"
         "  await skills.ensure('name') / await skills.retry('name') -> recheck dependencies and bind\n"
+        "  await skills.reload('name') -> reload edited skill source without restarting the kernel\n"
         "  If ensure reports restart_required, call kernel_state(action='restart')."
     ),
     "install": (
@@ -669,7 +670,10 @@ def install_antigravity_surface(
     selected = skills_ns._register_all(skill_entries)
     install_skills_import_guard(ns, skills_ns)
 
-    tools_surface = create_builtin_tools(capture_dir=Path(capture_dir) if capture_dir else None)
+    tools_surface = create_builtin_tools(
+        capture_dir=Path(capture_dir) if capture_dir else None,
+        skills_ns=skills_ns,
+    )
     bindings: dict[str, Any] = {
         "skills": skills_ns,
         "repl": _ReplHelper(kernel=kernel, copy_session=copy_session),
