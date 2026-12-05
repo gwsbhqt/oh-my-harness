@@ -11,7 +11,7 @@ description: 通过 Antigravity App 的官方 Sidecar 列出和管理本机或�
 
 ## 检查桌面 Sidecar 与定位会话
 
-先确认桌面 App 正在运行且 `repl/app-bridge` Sidecar 已启用，再列出或按关键词筛选桌面会话。`sessions` 默认隐藏已归档会话；全量扫描传 `limit=0`（命令行 `--limit 0`）。目标可传完整编号或至少 4 位的唯一前缀，歧义或不存在时直接报错，不猜替代会话。
+先确认桌面 App 正在运行且 `repl/app-bridge` Sidecar 已启用，再列出或按关键词筛选桌面会话。`sessions` 默认隐藏已归档会话；全量扫描传 `limit=0`（命令行 `--limit 0`），返回 `{"sessions": [{"id", "title", "run_state", "update_time", ...}], "meta": ...}`；`get` 返回详情嵌套在 `detail["conversation"]` 下。目标可传完整编号或至少 4 位的唯一前缀，歧义或不存在时直接报错，不猜替代会话。
 
 ```python
 state = await skills.agy_use.health()
