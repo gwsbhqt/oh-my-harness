@@ -190,6 +190,21 @@ class ManagerLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(snap_active.exists())
         self.assertTrue(man_active.exists())
 
+    async def test_re_resolves_stale_default_vendor_dir_and_surfaces_explicit_startup_stderr(self) -> None:
+        from python_repl_core.kernel_client import KernelProtocolError
+
+        manager = self.new_manager()
+        manager.vendor_dir = self.root / "removed-vendor"
+        res = await manager.run_code("1 + 1", cwd=self.root)
+        self.assertEqual(res["status"], "ok", res)
+        self.assertEqual(res["result"], "2")
+        self.assertTrue((manager.vendor_dir / "rlm" / "repl.py").is_file())
+
+        broken = self.new_manager(vendor_dir=self.root / "missing-explicit-vendor")
+        with self.assertRaises(KernelProtocolError) as ctx:
+            await broken.run_code("1 + 1", kernel="broken", cwd=self.root)
+        self.assertIn("No module named", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

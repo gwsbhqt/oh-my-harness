@@ -103,14 +103,33 @@ class KernelClient:
         try:
             ready = await asyncio.wait_for(self._ready_future, timeout=self.startup_timeout_s)
         except Exception as exc:
+            stderr_tail = await self._drain_startup_stderr()
             await self.shutdown()
-            raise KernelProtocolError(f"Kernel failed to start: {exc}") from exc
+            detail = f"{exc} ({stderr_tail})" if stderr_tail else str(exc)
+            raise KernelProtocolError(f"Kernel failed to start: {detail}") from exc
 
         if ready.get("protocol") != PROTOCOL_VERSION:
             await self.shutdown()
             raise KernelProtocolError(f"Unsupported kernel protocol: {ready.get('protocol')}")
         self.python_version = str(ready.get("python", ""))
         self.alive = True
+
+    async def _drain_startup_stderr(self) -> str:
+        """Capture trailing stderr from a crashed kernel before shutdown closes pipes."""
+        proc = self._proc
+        if proc is None or proc.stderr is None:
+            return ""
+        if proc.returncode is None:
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=0.2)
+            except asyncio.TimeoutError:
+                return ""
+        try:
+            raw = await asyncio.wait_for(proc.stderr.read(1024), timeout=0.2)
+        except (asyncio.TimeoutError, OSError):
+            return ""
+        lines = [line.strip() for line in raw.decode("utf-8", errors="replace").splitlines() if line.strip()]
+        return " | ".join(lines[-3:])[:400]
 
     async def _read_loop(self) -> None:
         assert self._proc is not None and self._proc.stdout is not None

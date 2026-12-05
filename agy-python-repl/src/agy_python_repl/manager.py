@@ -411,6 +411,8 @@ class KernelManager:
         max_overflow_disk_bytes: int = 64 * 1024 * 1024,
     ) -> None:
         self.data_dir = (data_dir or _default_data_dir()).absolute()
+        self._explicit_vendor_dir = vendor_dir is not None
+        self._explicit_compat_dir = compat_dir is not None
         self.vendor_dir = vendor_dir or _default_vendor_dir()
         self.compat_dir = compat_dir or _default_compat_dir()
         self.python_exe = python_exe or sys.executable
@@ -552,6 +554,11 @@ class KernelManager:
             f"capture_dir={str(self.data_dir / 'overflow' / storage)!r})"
             "})"
         )
+        # A long-lived MCP server can outlive repo layout refactors that relocate vendor/prime.
+        if not self._explicit_vendor_dir and not (self.vendor_dir / "rlm" / "repl.py").is_file():
+            self.vendor_dir = _default_vendor_dir()
+        if not self._explicit_compat_dir and not self.compat_dir.is_dir():
+            self.compat_dir = _default_compat_dir()
         client = KernelClient(
             python_exe=self.python_exe,
             vendor_dir=self.vendor_dir,

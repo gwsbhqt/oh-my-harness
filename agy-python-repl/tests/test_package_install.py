@@ -56,11 +56,18 @@ def make_wheel(directory: Path, name: str, version: str, requires: str = "", *, 
     return wheel
 
 
+def _real_uv() -> Path:
+    uv = Path(shutil.which("uv") or "uv").resolve()
+    if uv.name == "mise":
+        return Path(subprocess.check_output([uv, "which", "uv"], text=True).strip()).resolve()
+    return uv
+
+
 def launcher(root: Path, workspace: Path) -> tuple[StdioServerParameters, Path]:
     bundle, data = root / "bundle", root / "plugin data"
     subprocess.run(["sh", ROOT / "scripts/bundle.sh", bundle], check=True, capture_output=True)
     server, = json.loads((bundle / "mcp_config.json").read_text())["mcpServers"].values()
-    uv = Path(shutil.which("uv")).resolve()
+    uv = _real_uv()
     local_uv = root / ".local/bin/uv"
     local_uv.parent.mkdir(parents=True)
     local_uv.symlink_to(uv)
@@ -224,7 +231,7 @@ class PackageInstallTests(unittest.IsolatedAsyncioTestCase):
         params, data = launcher(root, root)
         plugin = Path(params.env["PLUGIN_ROOT"])
         prefix = project / ".venv"
-        subprocess.run([shutil.which("uv"), "sync", "--python", "3.14"], cwd=project, check=True, capture_output=True,
+        subprocess.run([_real_uv(), "sync", "--python", "3.14"], cwd=project, check=True, capture_output=True,
                        env={**params.env, "UV_PROJECT_ENVIRONMENT": str(prefix)})
         probe = ("import agy_python_repl, importlib.util, json, os, sys; "
                  "print(json.dumps([agy_python_repl.__file__, sys.prefix, os.getcwd(), os.getenv('PYTHONPATH'), "

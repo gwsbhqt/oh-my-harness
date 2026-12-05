@@ -17,6 +17,13 @@ from mcp.client.stdio import stdio_client
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _real_uv() -> Path:
+    uv = Path(shutil.which("uv") or "uv").resolve()
+    if uv.name == "mise":
+        return Path(subprocess.check_output([uv, "which", "uv"], text=True).strip()).resolve()
+    return uv
+
+
 class StandaloneBundleTests(unittest.IsolatedAsyncioTestCase):
     def test_bundle_preserves_existing_output(self) -> None:
         with tempfile.TemporaryDirectory() as dirname:
@@ -49,16 +56,17 @@ class StandaloneBundleTests(unittest.IsolatedAsyncioTestCase):
             config = json.loads((bundle / "mcp_config.json").read_text(encoding="utf-8"))
             server_name, = config["mcpServers"]
             server = config["mcpServers"][server_name]
+            uv = _real_uv()
             local_uv = root / ".local" / "bin" / "uv"
             local_uv.parent.mkdir(parents=True)
-            local_uv.symlink_to(Path(shutil.which("uv")).resolve())
+            local_uv.symlink_to(uv)
             variables = {"PLUGIN_ROOT": str(bundle), "PLUGIN_DATA": str(root / "plugin data")}
             env = {
                 **variables,
                 "HOME": str(root),
                 "PATH": os.defpath,
-                "UV_CACHE_DIR": subprocess.check_output(["uv", "cache", "dir"], text=True).strip(),
-                "UV_PYTHON_INSTALL_DIR": subprocess.check_output(["uv", "python", "dir"], text=True).strip(),
+                "UV_CACHE_DIR": subprocess.check_output([uv, "cache", "dir"], text=True).strip(),
+                "UV_PYTHON_INSTALL_DIR": subprocess.check_output([uv, "python", "dir"], text=True).strip(),
             }
             params = StdioServerParameters(command=server["command"], cwd=workspace, env=env,
                                           args=[Template(arg).substitute(variables) for arg in server["args"]])
