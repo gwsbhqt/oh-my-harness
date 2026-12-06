@@ -292,6 +292,18 @@ def _default_compat_dir() -> Path:
     return Path(python_repl_core.__file__).resolve().parent / "compat"
 
 
+def _max_source_mtime() -> float:
+    latest = 0.0
+    for root in (Path(__file__).resolve().parent, Path(python_repl_core.__file__).resolve().parent):
+        for path in root.glob("*.py"):
+            with suppress(OSError):
+                latest = max(latest, path.stat().st_mtime)
+    return latest
+
+
+_STARTUP_SOURCE_MTIME = _max_source_mtime()
+
+
 def _default_data_dir() -> Path:
     env_dir = os.environ.get("PLUGIN_DATA") or os.environ.get("AGY_PYTHON_REPL_DATA")
     if env_dir:
@@ -600,6 +612,18 @@ class KernelManager:
                             initial_bytes = source.payload.stat().st_size
                         except OSError:
                             pass
+        except KernelProtocolError as exc:
+            if replacing is None:
+                await client.shutdown()
+            else:
+                await self._close_for_restart(client)
+            if _max_source_mtime() > _STARTUP_SOURCE_MTIME:
+                raise KernelProtocolError(
+                    f"{exc} (repl server code changed on disk since startup; "
+                    "reload via 'agy plugin disable repl && agy plugin enable repl' for new sessions, "
+                    "or use AGY_HOST_SHELL=1)"
+                ) from exc
+            raise
         except BaseException:
             if replacing is None:
                 await client.shutdown()

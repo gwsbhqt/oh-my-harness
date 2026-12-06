@@ -223,8 +223,8 @@ def handle(payload: dict) -> dict:
                 "reason": (
                     f"Blocked by repl: do not use # host-shell to run inline Python heredocs (python3 - <<). "
                     f"Run Python directly in {RUN_CODE_TOOL}. If you reloaded the repl plugin via "
-                    f"'agy plugin disable repl && agy plugin enable repl', {RUN_CODE_TOOL} reconnects automatically—"
-                    "probe it directly instead of falling back to # host-shell."
+                    f"'agy plugin disable repl && agy plugin enable repl', open a fresh conversation to connect, "
+                    f"or set AGY_HOST_SHELL=1 if {RUN_CODE_TOOL} is broken in this session."
                 ),
             }
         if _classify_command(command_line) == "python":

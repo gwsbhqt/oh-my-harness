@@ -668,7 +668,8 @@ class _GrepResult(_SearchResult):
         if len(matches) > _GREP_SHOW:
             out.append(f"… {len(matches) - _GREP_SHOW} more in r.matches[{_GREP_SHOW}:]")
         if not matches:
-            out.append("(no matches returned from the readable part of the selected scope)")
+            hint = "; hidden/ignored files skipped—use scope='all' to include .* dirs" if self.get("scope") == "normal" else ""
+            out.append(f"(no matches returned from the readable part of the selected scope{hint})")
         return "\n".join(out)
 
 
@@ -1785,8 +1786,8 @@ def create_builtin_tools(*, capture_dir: Path | None = None, skills_ns: Any = No
         "glob": BuiltinTool("glob", "await glob(pattern, path=None, *, scope='normal', limit=1000) -> files, newest first; patterns with / "
                                     "start at path (default: cwd), other patterns match basenames; scope='all' includes ignored files"),
         "grep": BuiltinTool("grep", "await grep(pattern, path=None, *, include=None, scope='normal', case_sensitive=True, "
-                                    "fixed_strings=False, limit=250) -> matches and search completeness; include filters eligible "
-                                    "files by basename or, with /, relative to the search directory; .paths lists files "
-                                    "from the retained matches in first-match order"),
+                                    "fixed_strings=False, limit=250) -> matches and search completeness; scope='normal' skips hidden/ignored "
+                                    "files (pass scope='all' for .* dirs like .agents); include filters eligible files by basename or, with /, "
+                                    "relative to the search directory; .paths lists files from the retained matches in first-match order"),
         "ToolCallError": ToolCallError,
     }

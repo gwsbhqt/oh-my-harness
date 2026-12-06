@@ -205,6 +205,18 @@ class ManagerLifecycleTests(unittest.IsolatedAsyncioTestCase):
             await broken.run_code("1 + 1", kernel="broken", cwd=self.root)
         self.assertIn("No module named", str(ctx.exception))
 
+    async def test_stale_server_code_hint_surfaces_on_kernel_protocol_error(self) -> None:
+        from unittest.mock import patch
+        from agy_python_repl import manager as mgr_mod
+        from python_repl_core.kernel_client import KernelProtocolError
+
+        broken = self.new_manager(vendor_dir=self.root / "missing-explicit-vendor")
+        with patch.object(mgr_mod, "_max_source_mtime", return_value=mgr_mod._STARTUP_SOURCE_MTIME + 5.0):
+            with self.assertRaises(KernelProtocolError) as ctx:
+                await broken.run_code("1 + 1", kernel="stale", cwd=self.root)
+        self.assertIn("server code changed on disk", str(ctx.exception))
+        self.assertIn("AGY_HOST_SHELL=1", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

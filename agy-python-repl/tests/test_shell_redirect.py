@@ -121,7 +121,7 @@ class ShellRedirectHookTests(unittest.TestCase):
         res = REDIRECT.handle(_payload("# host-shell\npython3 - <<'PY'\nprint(1)\nPY"))
         self.assertEqual(res["decision"], "deny")
         self.assertIn("mcp_repl_py_run", res["reason"])
-        self.assertIn("reconnects automatically", res["reason"])
+        self.assertIn("AGY_HOST_SHELL=1", res["reason"])
         # Casual # host-shell Python bypasses (-c, -m py_compile, scripts, uv run python) are also denied.
         for cmd in (
             "# host-shell\npython3 -c 'print(1)'",

@@ -598,6 +598,9 @@ await bash("[[ -n $BASH_VERSION ]] || exit 3; pwd; cat; printf err >&2; exit 7",
             self.assertIn("visible.txt:1: needle", preview)
             self.assertNotIn(".hidden.txt", preview)
             self.assertNotIn("ignored.txt", preview)
+        miss = await self.cell(manager, "await grep('only_in_hidden')")
+        self.assertIn("0 matches", miss)
+        self.assertIn("scope='all'", miss)
 
     async def test_search_errors_show_partial_coverage_and_keep_the_matches(self) -> None:
         manager = self.new_manager()
