@@ -159,6 +159,11 @@
       "clear": {
         "type": "boolean"
       },
+      "id": {
+        "maximum": 1000000000,
+        "minimum": 1,
+        "type": "integer"
+      },
       "level": {
         "enum": [
           "all",
@@ -224,6 +229,29 @@
       "humanize": {
         "type": "boolean"
       },
+      "path": {
+        "items": {
+          "properties": {
+            "x": {
+              "minimum": 0,
+              "type": "number"
+            },
+            "y": {
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "x",
+            "y"
+          ],
+          "type": "object",
+          "additionalProperties": false
+        },
+        "maxItems": 200,
+        "minItems": 2,
+        "type": "array"
+      },
       "ref": {
         "maxLength": 100,
         "type": "string"
@@ -241,8 +269,7 @@
       }
     },
     "required": [
-      "tabId",
-      "targetSelector"
+      "tabId"
     ],
     "additionalProperties": false
   },
@@ -430,6 +457,10 @@
         "minimum": 0,
         "type": "integer"
       },
+      "ref": {
+        "maxLength": 100,
+        "type": "string"
+      },
       "tabId": {
         "type": "string"
       }
@@ -442,6 +473,24 @@
   "page_screenshot": {
     "type": "object",
     "properties": {
+      "format": {
+        "enum": [
+          "jpeg",
+          "png"
+        ],
+        "type": "string"
+      },
+      "fullPage": {
+        "type": "boolean"
+      },
+      "ref": {
+        "maxLength": 100,
+        "type": "string"
+      },
+      "selector": {
+        "maxLength": 2048,
+        "type": "string"
+      },
       "tabId": {
         "type": "string"
       }
@@ -729,6 +778,11 @@
       "space": {
         "type": "string"
       },
+      "splitWith": {
+        "format": "uuid",
+        "maxLength": 36,
+        "type": "string"
+      },
       "url": {
         "type": "string"
       },
@@ -781,6 +835,33 @@
     "type": "object",
     "properties": {},
     "required": [],
+    "additionalProperties": false
+  },
+  "tabs_search": {
+    "type": "object",
+    "properties": {
+      "folder": {
+        "type": "string"
+      },
+      "limit": {
+        "maximum": 200,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "query": {
+        "maxLength": 256,
+        "type": "string"
+      },
+      "section": {
+        "type": "string"
+      },
+      "space": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "query"
+    ],
     "additionalProperties": false
   }
 }

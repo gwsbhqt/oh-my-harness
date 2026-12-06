@@ -34,6 +34,8 @@ class InputContract(unittest.IsolatedAsyncioTestCase):
             ("page_press", {"key": "a", "modifiers": "Shift+Shift"}),
             ("page_press", {"key": "Control+a"}),
             ("page_select", {"ref": "e-a", "value": "a", "label": "b"}),
+            ("page_drag", {"path": [{"x": 10, "y": 20}, {"x": 30, "y": 40}]}),
+            ("page_drag", {"ref": "e-a"}),
             ("page_scroll", {"dy": 50}),
         ]
         for name, args in cases:

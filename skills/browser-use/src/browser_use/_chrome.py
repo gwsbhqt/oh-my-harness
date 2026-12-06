@@ -342,8 +342,8 @@ class ChromeControl:
         url = args["url"]
         if not _http_url(url):
             raise BrowserError("invalid_arguments", "Only HTTP(S) URLs can be opened.")
-        if "space" in args or args.get("windowless"):
-            raise _unsupported("Chrome DevTools MCP cannot open Cra spaces or windowless tabs.")
+        if "space" in args or "splitWith" in args or args.get("windowless"):
+            raise _unsupported("Chrome DevTools MCP cannot open Cra spaces, split views, or windowless tabs.")
         selected = args.get("select", False)
         if selected != args.get("activate", False):
             raise _unsupported("Chrome can open a background or foreground tab. It cannot separate select and activate.")
@@ -507,7 +507,10 @@ class ChromeControl:
                 raise BrowserError("no_history_entry", "Chrome did not move to another history entry.", outcome="unknown")
         return {"status": "navigation_requested"}
 
-    async def _take_screenshot(self, page_id):
+    async def _take_screenshot(self, page_id, args=None):
+        args = args or {}
+        if args.get("fullPage") or "ref" in args or "selector" in args or args.get("format", "jpeg") != "jpeg":
+            raise _unsupported("Chrome page_screenshot only supports inline viewport JPEG; use debug_full_page_screenshot or debug_element_screenshot.")
         tab = self._tab(page_id)
         tab.screenshot = None
         before = await self.evaluate(page_id, _VIEWPORT)
@@ -580,6 +583,8 @@ class ChromeControl:
         return result
 
     async def _console(self, page_id, args):
+        if "id" in args:
+            raise _unsupported("Chrome page_console does not support id detail lookup; use debug_console and debug_console_message.")
         tab = self._tab(page_id)
         rows = await self._log_rows("list_console_messages", "consoleMessages",
                                     {"pageId": page_id, "includePreservedMessages": True}, "<no console messages found>")
@@ -633,13 +638,15 @@ class ChromeControl:
             if name == "page_snapshot":
                 return await self.snapshot(page_id, **{k: v for k, v in arguments.items() if k != "tabId"})
             if name == "page_read":
+                if "ref" in arguments:
+                    raise _unsupported("Chrome DevTools MCP does not provide Cra's touched-field page_read(ref) readback.")
                 return await self.evaluate(page_id, _js_call(_READ, arguments.get("offset", 0)))
             if name == "page_wait":
                 return await self._wait(page_id, arguments)
             if name in {"page_navigate", "page_history"}:
                 return await self._navigate(page_id, arguments)
             if name == "page_screenshot":
-                return await self._take_screenshot(page_id)
+                return await self._take_screenshot(page_id, arguments)
             if name == "page_network":
                 return await self._network(page_id, arguments)
             if name == "page_console":

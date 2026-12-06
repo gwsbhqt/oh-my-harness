@@ -4,15 +4,15 @@
 
 ## 网页控制
 
-控制接口对应 [Cra 0.1.53 的 33 个工具](https://github.com/VictorKildahl/cra/blob/v0.1.53/docs/mcp.md)。Cra 直接返回原生结果。Python 和普通 CLI 会解开仅含一个 JSON 文本块的回执。截图等多块结果保留原始 MCP `content`。MCP 服务向客户端提供标准 `tools/call` 回执。
+控制接口对应 [Cra 0.1.65 的 34 个工具](https://github.com/VictorKildahl/cra/blob/v0.1.65/docs/mcp.md)。Cra 直接返回原生结果。Python 和普通 CLI 会解开仅含一个 JSON 文本块的回执。截图等多块结果保留原始 MCP `content`。MCP 服务向客户端提供标准 `tools/call` 回执。
 
 | 使用目的 | 工具 | 使用约定 |
 |---|---|---|
-| 选页、开页、显示和关闭 | `tabs_list`、`tab_open`、`tab_show`、`tab_close` | 用返回的编号指向同一页。`tab_open` 默认后台打开。Chrome 的已有页可从列表选用。关闭操作限于本会话新开的页。 |
-| 定位、读取和等待 | `page_snapshot`、`page_read`、`page_wait` | 从快照选 `ref`。Google 控件标识在当前会话内转换为页面引用。分页使用返回的 `nextOffset`。等待的条件必须同时成立。 |
-| 交互 | `page_click`、`page_fill`、`page_type`、`page_press`、`page_hover`、`page_select`、`page_drag`、`page_scroll` | Chrome 使用 Google 官方输入工具。原生鼠标滚轮和其他未提供的选项会明确拒绝。`page_fill` 表示替换，`page_type` 表示输入。 |
+| 选页、开页、显示和关闭 | `tabs_list`、`tabs_search`、`tab_open`、`tab_show`、`tab_close` | 用返回的编号指向同一页。`tab_open` 默认后台打开，可传 `splitWith` 创建分栏。Chrome 的已有页可从列表选用；分栏与搜标签仅 Cra 可用。关闭操作限于本会话新开的页。 |
+| 定位、读取和等待 | `page_snapshot`、`page_read`、`page_wait` | 从快照选 `ref`。Google 控件标识在当前会话内转换为页面引用。分页使用返回的 `nextOffset`；Cra 下 `page_read(ref)` 可回读本次触碰输入框后的新增文字。等待的条件必须同时成立。 |
+| 交互 | `page_click`、`page_fill`、`page_type`、`page_press`、`page_hover`、`page_select`、`page_drag`、`page_scroll` | Chrome 使用 Google 官方输入工具。原生鼠标滚轮、`page_drag(path)` 和其他未提供的选项会明确拒绝。`page_fill` 表示替换，`page_type` 表示输入。 |
 | 导航与弹框 | `page_navigate`、`page_history`、`page_dialog` | 正在等待用户答复的原生网页弹框使用 `page_dialog`。Chrome 导航遇到离页确认时尽量保留原页并报告。 |
-| 页面证据 | `page_screenshot`、`page_console`、`page_network`、`page_evaluate` | 截图随图像块返回。摘要采用各端确实可观察的数据。详细请求和完整调试回执见下方 `debug_*`。 |
+| 页面证据 | `page_screenshot`、`page_console`、`page_network`、`page_evaluate` | 截图随图像块返回；Cra 0.1.65 原生支持 `fullPage`、`ref`/`selector` 和 `png` 内联截图（最长边 ≤1280px），且 `page_console` 带 1 层对象预览，传 `id` 可在日常登录态 Cra 上零 JS 展开 3 层嵌套对象与完整调用栈（无需开调试端口）。样式级联、原生分辨率整页落盘 PNG、请求头/响应体、视口模拟与接口故障模拟见下方 `debug_*`。 |
 | 文件 | `page_upload`、`page_pdf`、`page_download`、`download_status`、`download_cancel` | Chrome 的同机上传有文件系统前提。Cra 的无窗口下载、导出 PDF 及下载管理仅在 Cra 侧可用。 |
 | 侧栏和空间 | `tab_move`、`tab_update`、`folder_create`、`history_search`、`site_notes` | Cra 根据其设置、权限和用户的空间执行。Chrome 对这些浏览器专用语义返回 `unsupported`。 |
 | 同一页的连续动作 | `page_batch` | 最多 50 个 `page_` 动作，所有步骤绑定外层 `tabId`，不允许嵌套批处理。一步失败后，保留已经完成的步骤并标记余项。 |

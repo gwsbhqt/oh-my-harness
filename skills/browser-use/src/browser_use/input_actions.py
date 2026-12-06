@@ -27,6 +27,11 @@ def _arguments(name, a):
         raise BrowserError("unsupported", f"Unknown input tool {name}")
     if a.get("humanize") or name == "page_scroll":
         raise BrowserError("unsupported", "Chrome DevTools MCP has no paced input or wheel tool.")
+    if name == "page_drag":
+        if "path" in a:
+            raise BrowserError("unsupported", "Chrome DevTools MCP does not support multi-point page_drag paths.")
+        if "targetSelector" not in a:
+            raise BrowserError("invalid_arguments", "page_drag requires targetSelector.")
     point = "x" in a or "y" in a
     if point and ("x" not in a or "y" not in a or min(a["x"], a["y"]) < 0):
         raise BrowserError("invalid_arguments", "Supply both nonnegative screenshot coordinates.")

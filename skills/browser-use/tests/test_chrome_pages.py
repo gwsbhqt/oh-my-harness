@@ -358,10 +358,31 @@ class PageTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(a["handleBeforeUnload"] == "dismiss" for a in self.google.sent("navigate_page")))
 
     async def test_unsupported_operations_and_explicit_dialog(self):
-        for name in ("page_pdf", "folder_create", "page_scroll"):
+        for name in ("page_pdf", "folder_create", "page_scroll", "tabs_search"):
             self.assertNotIn(name, CHROME_TOOLS)
+            if name == "tabs_search":
+                with self.assertRaises(BrowserError) as error:
+                    await self.control.call(name, {"query": "example"})
+            else:
+                with self.assertRaises(BrowserError) as error:
+                    await self.page_call(name)
+            self.assertEqual(error.exception.code, "unsupported")
+        for method, kwargs in (
+            ("tab_open", {"url": URL, "splitWith": "00000000-0000-0000-0000-000000000001"}),
+        ):
             with self.assertRaises(BrowserError) as error:
-                await self.page_call(name)
+                await self.control.call(method, kwargs)
+            self.assertEqual(error.exception.code, "unsupported")
+        for method, kwargs in (
+            ("page_read", {"ref": "e-1"}),
+            ("page_screenshot", {"fullPage": True}),
+            ("page_screenshot", {"ref": "e-1"}),
+            ("page_screenshot", {"selector": "#btn"}),
+            ("page_screenshot", {"format": "png"}),
+            ("page_console", {"id": 1}),
+        ):
+            with self.assertRaises(BrowserError) as error:
+                await self.page_call(method, **kwargs)
             self.assertEqual(error.exception.code, "unsupported")
         with self.assertRaises(BrowserError):
             await self.page_call("page_dialog", action="dismiss", promptText="demo")

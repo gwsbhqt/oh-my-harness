@@ -7,7 +7,7 @@ import pytest
 
 import browser_use
 from browser_use import Browser, BrowserError
-from browser_use.protocol import CONTROL_SCHEMAS, checked_reply, mcp_result, native_value
+from browser_use.protocol import CONTROL_SCHEMAS, checked_reply, mcp_result, native_value, validate
 
 
 class _SlottedBrowserError(BrowserError):
@@ -83,13 +83,28 @@ def test_viewport_refuses_an_existing_tab_before_connecting():
 def test_two_browsers_offer_identical_control_and_debug_schemas():
     cra, chrome = Browser("cra"), Browser("chrome")
     assert cra.tools() == chrome.tools()
-    assert len(CONTROL_SCHEMAS) == 33
+    assert len(CONTROL_SCHEMAS) == 34
     assert set(CONTROL_SCHEMAS) <= set(dir(cra))
     assert {"debug_trace_start", "debug_heap_snapshot"} <= set(dir(chrome))
-    assert "folder_create" in chrome.capabilities()["unsupported"]
-    assert "folder_create" in cra.capabilities()["control"]
+    assert {"folder_create", "tabs_search"} <= set(chrome.capabilities()["unsupported"])
+    assert {"folder_create", "tabs_search"} <= set(cra.capabilities()["control"])
     schema = next(tool for tool in cra.tools() if tool["name"] == "page_fill")
     assert set(schema["inputSchema"]["required"]) == {"tabId", "text"}
+
+
+def test_cra_v0165_control_schemas_accept_new_options_and_reject_export():
+    validate({"query": "docs", "limit": 20, "section": "pinned"}, CONTROL_SCHEMAS["tabs_search"], "tabs_search")
+    validate({"url": "https://example.com/", "splitWith": "00000000-0000-0000-0000-000000000001"}, CONTROL_SCHEMAS["tab_open"], "tab_open")
+    validate({"tabId": "a", "ref": "e-1"}, CONTROL_SCHEMAS["page_read"], "page_read")
+    validate({"tabId": "a", "path": [{"x": 10, "y": 20}, {"x": 30, "y": 40}]}, CONTROL_SCHEMAS["page_drag"], "page_drag")
+    validate({"tabId": "a", "fullPage": True, "format": "png"}, CONTROL_SCHEMAS["page_screenshot"], "page_screenshot")
+    validate({"tabId": "a", "ref": "e-1", "format": "jpeg"}, CONTROL_SCHEMAS["page_screenshot"], "page_screenshot")
+    validate({"tabId": "a", "selector": "#btn"}, CONTROL_SCHEMAS["page_screenshot"], "page_screenshot")
+    validate({"tabId": "a", "id": 1}, CONTROL_SCHEMAS["page_console"], "page_console")
+    with pytest.raises(BrowserError, match="Unknown option page_screenshot.export"):
+        validate({"tabId": "a", "export": True}, CONTROL_SCHEMAS["page_screenshot"], "page_screenshot")
+    with pytest.raises(BrowserError, match="outside the permitted range"):
+        validate({"tabId": "a", "id": 0}, CONTROL_SCHEMAS["page_console"], "page_console")
 
 
 @pytest.mark.parametrize("target", ["chrome", "cra"])
