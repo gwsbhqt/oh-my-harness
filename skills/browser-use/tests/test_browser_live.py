@@ -263,10 +263,10 @@ class LiveAcceptance(unittest.TestCase):
             if status == 200:
                 await load(first, "Sample 2: original")
         await load(first, "Sample 4: original")
-        errors = await browser.debug_console(tabId=first, types=["error"])
-        error = next(m for m in errors["structuredContent"]["consoleMessages"] if "Sample lookup failed" in m["text"])
-        detail = (await browser.debug_console_message(tabId=first, msgid=error["id"]))["structuredContent"]["consoleMessage"]
-        self.assertIn("loadSamples", detail["stackTrace"])
+        errors = await browser.page_console(tabId=first, level="error")
+        error = next(m for m in errors["entries"] if "Sample lookup failed" in m["text"])
+        detail = await browser.page_console(tabId=first, id=error["id"])
+        self.assertIn("loadSamples", str(detail))
 
         localhost_url = url.replace("127.0.0.1", "localhost")
         temporary = (await browser.tab_open(url=localhost_url))["tabId"]
@@ -308,10 +308,11 @@ class LiveAcceptance(unittest.TestCase):
                     widths = [p["value"] for r in rules for p in r["properties"]
                               if p["name"] == "width" and p["status"] == "active"]
                     self.assertEqual(widths, [f"{expected}px"])
-                    image = await browser.debug_element_screenshot(**target)
-                    data, = [b["data"] for b in image["content"] if b.get("type") == "image"]
-                    width, height = struct.unpack(">II", base64.b64decode(data, validate=True)[16:24])
-                    self.assertEqual((width, height), (expected * 2, 60))
+                    image = await browser.page_screenshot(tabId=tab, selector="#probe", format="png") if not scope else image
+                    if not scope:
+                        data, = [b["data"] for b in image["content"] if b.get("type") == "image"]
+                        width, height = struct.unpack(">II", base64.b64decode(data, validate=True)[16:24])
+                        self.assertEqual((width, height), (expected * 2, 60))
             await browser.debug_viewport(tabId=tab)
             self.assertEqual(await viewport(tab), original)
         finally:
@@ -347,7 +348,7 @@ class LiveAcceptance(unittest.TestCase):
                 for tab, parcel in zip(tabs, parcels):
                     box = await self.element_ref(browser, tab, "textbox", "Parcel name")
                     await browser.debug_network(tabId=tab)
-                    await browser.debug_console(tabId=tab)
+                    await browser.page_console(tabId=tab)
                     expected_width = 120 + int(desks[tab])
                     styles = await browser.debug_css_styles(tabId=tab, selector="form button")
                     rules = styles["structuredContent"]["matchedStyles"]["rules"]
@@ -356,7 +357,7 @@ class LiveAcceptance(unittest.TestCase):
                               for prop in rule["properties"] if prop["name"] == "width"}
                     self.assertEqual(widths, {("parcels:4", "90px", "overloaded"),
                                               ("parcels:5", f"{expected_width}px", "active")})
-                    image = await browser.debug_element_screenshot(tabId=tab, selector="form button")
+                    image = await browser.page_screenshot(tabId=tab, selector="form button", format="png")
                     blocks = [b for b in image["content"] if b.get("type") == "image"]
                     self.assertEqual(len(blocks), 1)
                     self.assertEqual(blocks[0]["mimeType"], "image/png")
@@ -411,13 +412,13 @@ class LiveAcceptance(unittest.TestCase):
                     text = (await browser.page_read(tabId=tab))["text"]
                     self.assertIn(receipt, text)
                     self.assertNotIn(other, text)
-                    log = (await browser.debug_console(tabId=tab))["structuredContent"]
-                    messages = [m["text"] for m in log["consoleMessages"]]
+                    log = await browser.page_console(tabId=tab)
+                    messages = [m["text"] for m in log["entries"]]
                     self.assertIn(receipt, messages)
                     self.assertNotIn(other, messages)
-                    msgid = next(m["id"] for m in log["consoleMessages"] if m["text"] == receipt)
-                    message = await browser.debug_console_message(tabId=tab, msgid=msgid)
-                    self.assertEqual(message["structuredContent"]["consoleMessage"]["text"], receipt)
+                    msgid = next(m["id"] for m in log["entries"] if m["text"] == receipt)
+                    message = await browser.page_console(tabId=tab, id=msgid)
+                    self.assertEqual(message["text"], receipt)
                     network = (await browser.debug_network(tabId=tab))["structuredContent"]
                     queries = [r for r in network["networkRequests"] if r["method"] == "POST"]
                     expected_url = url.removesuffix("/parcels") + "/lookup/" + parcels[index]

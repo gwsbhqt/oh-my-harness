@@ -373,17 +373,9 @@ class PageTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(BrowserError) as error:
                 await self.control.call(method, kwargs)
             self.assertEqual(error.exception.code, "unsupported")
-        for method, kwargs in (
-            ("page_read", {"ref": "e-1"}),
-            ("page_screenshot", {"fullPage": True}),
-            ("page_screenshot", {"ref": "e-1"}),
-            ("page_screenshot", {"selector": "#btn"}),
-            ("page_screenshot", {"format": "png"}),
-            ("page_console", {"id": 1}),
-        ):
-            with self.assertRaises(BrowserError) as error:
-                await self.page_call(method, **kwargs)
-            self.assertEqual(error.exception.code, "unsupported")
+        with self.assertRaises(BrowserError) as error:
+            await self.page_call("page_read", ref="e-1")
+        self.assertEqual(error.exception.code, "unsupported")
         with self.assertRaises(BrowserError):
             await self.page_call("page_dialog", action="dismiss", promptText="demo")
         self.google.replies["handle_dialog"].append(native(message="Successfully accepted the dialog"))
@@ -414,6 +406,52 @@ class PageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(error.exception.code, "image_unavailable")
         self.assertEqual(len(self.google.sent("take_screenshot")), 1)
 
+    async def test_extended_screenshot_modes_preserve_viewport_coordinates(self):
+        png_1x1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPwCmv6DwAEMgIidIM20AAAAABJRU5ErkJggg=="
+        viewport = {"width": 4, "height": 2, "url": URL, "document": 17, "scale": 1, "left": 0, "top": 0}
+        self.google.replies["take_screenshot"].extend([
+            {"content": [{"type": "image", "mimeType": "image/jpeg", "data": JPEG}], "isError": False},
+            {"content": [{"type": "image", "mimeType": "image/png", "data": png_1x1}], "isError": False},
+            {"content": [{"type": "image", "mimeType": "image/png", "data": png_1x1}], "isError": False},
+            {"content": [{"type": "image", "mimeType": "image/png", "data": png_1x1}], "isError": False},
+        ])
+        self.google.replies["evaluate_script"].extend([
+            evaluation(viewport), evaluation(viewport), evaluation(viewport),
+            evaluation(1), evaluation(0),
+        ])
+        self.google.replies["take_snapshot"].extend([
+            native(snapshot={"id": "3_0", "role": "RootWebArea", "name": "Desk",
+                             "children": [{"id": "3_6", "role": "button", "name": "Go"}]}),
+            native(snapshot={"id": "3_0", "role": "RootWebArea", "name": "Desk",
+                             "children": [{"id": "3_6", "role": "button", "name": "Go"}]}),
+        ])
+        await self.page_call("page_screenshot")
+        self.assertEqual(await self.control.screenshot_point(11, 6, 2), (3, 1))
+
+        full = await self.page_call("page_screenshot", fullPage=True, format="png")
+        self.assertEqual(json.loads(full["content"][-1]["text"]),
+                         {"width": 1, "height": 1, "coordinates": "Not for x/y input."})
+
+        snap = await self.page_call("page_snapshot", interactive=True)
+        ref_shot = await self.page_call("page_screenshot", ref=snap["elements"][0]["ref"], format="png")
+        self.assertEqual(json.loads(ref_shot["content"][-1]["text"])["width"], 1)
+
+        sel_shot = await self.page_call("page_screenshot", selector="#go", format="png")
+        self.assertEqual(json.loads(sel_shot["content"][-1]["text"])["height"], 1)
+        # Non-viewport captures must not overwrite the saved viewport coordinate mapping.
+        self.google.replies["evaluate_script"].append(evaluation(viewport))
+        self.assertEqual(await self.control.screenshot_point(11, 6, 2), (3, 1))
+
+        sent = self.google.sent("take_screenshot")
+        self.assertEqual(sent[1], {"pageId": 11, "format": "png", "fullPage": True})
+        self.assertEqual(sent[2], {"pageId": 11, "format": "png", "uid": "3_6"})
+        self.assertEqual(sent[3], {"pageId": 11, "format": "png", "uid": "3_6"})
+
+        for bad in ({"fullPage": True, "ref": "e-1"}, {"ref": "e-1", "selector": "#go"}):
+            with self.assertRaises(BrowserError) as error:
+                await self.page_call("page_screenshot", **bad)
+            self.assertEqual(error.exception.code, "invalid_arguments")
+
     async def test_network_capture_clears_all_requests_after_filtering_and_redacts_urls(self):
         previous = {"requestId": 1, "url": URL, "method": "GET", "status": "200"}
         get = {**previous, "requestId": 2}
@@ -442,9 +480,21 @@ class PageTests(unittest.IsolatedAsyncioTestCase):
         first = await self.page_call("page_console", level="error", clear=True)
         self.assertEqual(first["count"], 0)
         latest = await self.page_call("page_console", level="warning")
-        self.assertEqual(latest["entries"], [{"level": "warning", "text": "Check"}, {"level": "error", "text": "Example"}])
+        self.assertEqual(latest["entries"], [{"id": 2, "level": "warning", "text": "Check"},
+                                             {"id": 6, "level": "error", "text": "Example"}])
         self.assertEqual((await self.page_call("page_console", level="error"))["count"], 1)
         self.assertEqual((await self.page_call("page_console"))["entries"], [])
+        self.google.replies["get_console_message"].append(native(consoleMessage={
+            "id": 6, "type": "error", "text": "Example", "stackTrace": "at load (app.js:12)",
+        }))
+        detail = await self.page_call("page_console", id=6)
+        self.assertEqual(detail, {"id": 6, "level": "error", "text": "Example",
+                                  "contentTrust": "untrusted", "stackTrace": "at load (app.js:12)"})
+        self.assertEqual(self.google.sent("get_console_message"), [{"pageId": 11, "msgid": 6}])
+        for bad in ({"id": 6, "level": "error"}, {"id": 6, "clear": True}):
+            with self.assertRaises(BrowserError) as error:
+                await self.page_call("page_console", **bad)
+            self.assertEqual(error.exception.code, "invalid_arguments")
 
     async def test_input_call_holds_the_page_until_its_observations_finish(self):
         seen, release = asyncio.Event(), asyncio.Event()

@@ -31,10 +31,6 @@ _PAGING = {
     "pageSize": {"type": "integer", "minimum": 1},
     "pageIdx": {"type": "integer", "minimum": 0, "description": "Zero-based index. Requires pageSize."},
 }
-_CONSOLE_TYPES = (
-    "log debug info error warn dir dirxml table trace clear startGroup startGroupCollapsed "
-    "endGroup assert profile profileEnd count timeEnd verbose issue"
-).split()
 _RESOURCE_TYPES = (
     "document stylesheet image media font script texttrack xhr fetch prefetch eventsource "
     "manifest signedexchange ping cspviolationreport preflight fedcm other"
@@ -50,13 +46,6 @@ def _schema(description, properties, *required):
 
 
 DEBUG_SCHEMAS = {
-    "debug_console": _schema("List console messages collected for this tab.", {
-        **_PAGING, "types": {"type": "array", "items": {"type": "string", "enum": _CONSOLE_TYPES}},
-        "includePreservedMessages": _BOOL, "includeStackTraces": _BOOL,
-    }),
-    "debug_console_message": _schema("Expand one console message from this tab.", {
-        "msgid": {"type": "integer", "minimum": 1, "description": "ID from debug_console on this tab."},
-    }, "msgid"),
     "debug_full_page_screenshot": _schema("Save a full-page, native-resolution PNG.", {
         "filePath": {**_PATH, "description": "Absolute new .png file in an existing local directory."},
     }, "filePath"),
@@ -72,7 +61,6 @@ DEBUG_SCHEMAS = {
         "selector": _SELECTOR, "scope": _SCOPE, "pageSize": {**_PAGING["pageSize"], "default": 10},
         "pageIdx": {"type": "integer", "minimum": 0, "default": 0, "description": "从 0 开始的页码。"},
     }, "selector"),
-    "debug_element_screenshot": _schema("获取普通网页元素的 PNG 截图。", {"selector": _SELECTOR, "scope": _SCOPE}, "selector"),
     "debug_mock_json": _schema("为本次新开的本机开发页设置一条 JSON 测试响应。仅适合 GET/HEAD 接口。", {
         "url": {"type": "string", "minLength": 1, "description": "与开发页同源的确切 HTTP(S) 接口地址。主机须为回环 IP 或 localhost。"},
         "json": {"description": "返回给本机开发页面的 JSON 值。"},
@@ -97,11 +85,10 @@ DEBUG_SCHEMAS = {
 }
 DEBUG_TOOLS = frozenset(DEBUG_SCHEMAS)
 _GOOGLE = {
-    "debug_console_message": "get_console_message", "debug_viewport": "emulate",
-    "debug_console": "list_console_messages", "debug_network": "list_network_requests",
-    "debug_css_styles": "get_css_styles", "debug_element_screenshot": "take_screenshot",
-    "debug_request": "get_network_request", "debug_trace_start": "performance_start_trace",
-    "debug_trace_stop": "performance_stop_trace", "debug_heap_snapshot": "take_heapsnapshot",
+    "debug_viewport": "emulate", "debug_network": "list_network_requests",
+    "debug_css_styles": "get_css_styles", "debug_request": "get_network_request",
+    "debug_trace_start": "performance_start_trace", "debug_trace_stop": "performance_stop_trace",
+    "debug_heap_snapshot": "take_heapsnapshot",
 }
 
 
@@ -383,7 +370,7 @@ class Debugger:
                         if not self._mocks.has(page_id):
                             self._mock_pages.pop(tab_id, None)
                 return {**mcp_result(value), "structuredContent": value}
-        if name in {"debug_console", "debug_network"} and "pageIdx" in options and "pageSize" not in options:
+        if name == "debug_network" and "pageIdx" in options and "pageSize" not in options:
             raise BrowserError("invalid_arguments", "pageIdx requires pageSize.")
         if name == "debug_trace_start":
             options.setdefault("reload", False)
@@ -411,8 +398,6 @@ class Debugger:
             return {**mcp_result(image), "structuredContent": image}
         if "selector" in options:
             options["uid"] = await snapshot_selector_uid(self._inspect, page_id, options.pop("selector"), options.pop("scope", None))
-        if name == "debug_element_screenshot":
-            options["format"] = "png"
         result = await self._google(_GOOGLE[name], {"pageId": page_id, **options})
         _check_connection(result)
         if name in {"debug_trace_start", "debug_trace_stop"}:

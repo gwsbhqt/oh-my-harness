@@ -7,7 +7,7 @@ description: "用同一套 API 操作 Cra 和 Chrome，查样式和报错、截�
 
 ## 选择浏览器
 
-日常 Cra 任务选择 `cra`。它调用 Cra 原生 MCP，沿用对应空间的登录状态。Cra 设置中需要允许本地代理控制；新客户端初次授权由本技能经 computer-use 自动确认（识别 Cra 授权弹窗并点击 Allow，不抢前台焦点），`--no-auto-approve` 或 `BROWSER_USE_AUTO_APPROVE=0` 可关闭，关闭或没有 computer-use 时由用户在浏览器里确认。DSH 内核复用当前会话已授权的 Cra 工具，普通命令使用 Cra 自带的 MCP 程序。
+日常 Cra 任务选择 `cra`。它调用 Cra 原生 MCP，沿用对应空间的登录状态。在 Cra「Settings ▸ Agents」中开启允许本地代理控制；日常本地工具接入建议同时打开「Approve local agents without asking」，否则新客户端首次连接由用户在浏览器弹窗确认。DSH 内核复用当前会话已授权的 Cra 工具，普通命令使用 Cra 自带的 MCP 程序。
 
 Chrome 任务选择 `chrome`，并通过 `endpoint` 或 `BROWSER_USE_CHROME_ENDPOINT` 显式指定已经开放调试接口的浏览器。Cra 深度调试使用 `BROWSER_USE_CRA_ENDPOINT` 或当前对象的 `endpoint`。两个变量分别对应两份浏览器实例。连接所需程序和参数见[使用条件](references/common.md)。
 
@@ -31,7 +31,7 @@ browser-use --browser cra session
 
 ## 调试同一张网页
 
-在日常已登录的 Cra（未开调试端口）上，原生 `page_console(id=...)` 已支持零 JS 展开 3 层嵌套对象与完整调用栈，`page_screenshot` 已支持 `fullPage`、`ref`/`selector` 与 `format="png"`（内联 ≤1280px 预览/控件图）。需要更高权限或完整 DevTools 能力时，在带调试端口的实例上使用同一张标签的 `tabId`：`debug_css_styles` 查样式来源，`debug_element_screenshot` 截取跨层控件。`debug_full_page_screenshot` 把整页原图保存为 PNG，`compare_screenshots` 在本机比较两张图。`debug_console` 配合 `debug_console_message` 展开一条报错，`debug_network` 配合 `debug_request` 展开请求。性能记录和内存快照也使用 Google 官方调试器。Cra 还需允许在当前页运行 JavaScript，以核对目标。 新开测试页可用 `debug_viewport` 切换手机尺寸。查看嵌套控件时，把 `scope` 传给元素截图或 CSS 调试。[用法示例](references/interfaces.md#调试)
+在 Cra 与 Chrome 上，`page_console(id=...)` 与 `page_screenshot(fullPage/ref/selector/format)` 均已统一：日常已登录 Cra 无需开启调试端口即可直接按 `id` 展开 3 层嵌套对象与完整调用栈，或截取整页/元素内联 PNG（最长边 ≤1280px）。需要更深的 DevTools 能力时，在带调试端口的实例上使用同一张标签的 `tabId`：`debug_css_styles` 查样式来源，`debug_full_page_screenshot` 把整页原图保存为 PNG，`compare_screenshots` 在本机比较两张图，`debug_network` 配合 `debug_request` 展开请求。性能记录和内存快照也使用 Google 官方调试器。Cra 还需允许在当前页运行 JavaScript，以核对目标。新开测试页可用 `debug_viewport` 切换手机尺寸。查看嵌套控件时，把 `scope` 传给 `debug_css_styles`。[用法示例](references/interfaces.md#调试)
 
 测试本机开发页面的空态和错误态时，在同一个 `Browser` 会话内新开测试标签，使用 `debug_mock_json`、`debug_mock_status` 和 `debug_mock_clear`。可用接口和实际命中条件见[测试响应与画面对比](references/interfaces.md#本机开发页的接口测试)。
 

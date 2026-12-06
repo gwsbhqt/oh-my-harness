@@ -12,7 +12,7 @@
 | 定位、读取和等待 | `page_snapshot`、`page_read`、`page_wait` | 从快照选 `ref`。Google 控件标识在当前会话内转换为页面引用。分页使用返回的 `nextOffset`；Cra 下 `page_read(ref)` 可回读本次触碰输入框后的新增文字。等待的条件必须同时成立。 |
 | 交互 | `page_click`、`page_fill`、`page_type`、`page_press`、`page_hover`、`page_select`、`page_drag`、`page_scroll` | Chrome 使用 Google 官方输入工具。原生鼠标滚轮、`page_drag(path)` 和其他未提供的选项会明确拒绝。`page_fill` 表示替换，`page_type` 表示输入。 |
 | 导航与弹框 | `page_navigate`、`page_history`、`page_dialog` | 正在等待用户答复的原生网页弹框使用 `page_dialog`。Chrome 导航遇到离页确认时尽量保留原页并报告。 |
-| 页面证据 | `page_screenshot`、`page_console`、`page_network`、`page_evaluate` | 截图随图像块返回；Cra 0.1.65 原生支持 `fullPage`、`ref`/`selector` 和 `png` 内联截图（最长边 ≤1280px），且 `page_console` 带 1 层对象预览，传 `id` 可在日常登录态 Cra 上零 JS 展开 3 层嵌套对象与完整调用栈（无需开调试端口）。样式级联、原生分辨率整页落盘 PNG、请求头/响应体、视口模拟与接口故障模拟见下方 `debug_*`。 |
+| 页面证据 | `page_screenshot`、`page_console`、`page_network`、`page_evaluate` | 两端统一：`page_screenshot` 支持视口、`fullPage`、`ref`/`selector` 与 `jpeg`/`png`（内联 ≤1280px）；`page_console` 带消息 `id` 与预览，传 `id` 展开完整堆栈和嵌套对象（日常 Cra 无需开调试端口即可零 JS 执行）。样式级联、原生分辨率整页落盘 PNG、请求详情、视口模拟与故障模拟见下方 `debug_*`。 |
 | 文件 | `page_upload`、`page_pdf`、`page_download`、`download_status`、`download_cancel` | Chrome 的同机上传有文件系统前提。Cra 的无窗口下载、导出 PDF 及下载管理仅在 Cra 侧可用。 |
 | 侧栏和空间 | `tab_move`、`tab_update`、`folder_create`、`history_search`、`site_notes` | Cra 根据其设置、权限和用户的空间执行。Chrome 对这些浏览器专用语义返回 `unsupported`。 |
 | 同一页的连续动作 | `page_batch` | 最多 50 个 `page_` 动作，所有步骤绑定外层 `tabId`，不允许嵌套批处理。一步失败后，保留已经完成的步骤并标记余项。 |
@@ -54,11 +54,8 @@ Chrome 的 `humanize`、带修饰键的点击、右击、中击、三击、坐�
 
 | 动作 | 主要参数 | 结果 |
 |---|---|---|
-| `debug_console` | `tabId`，可选 `types`、`pageSize`、`pageIdx` | 当前页的控制台记录 |
-| `debug_console_message` | `tabId`、`msgid` | 用本页 `debug_console` 返回的 `id` 查看参数、源位置和可用调用栈 |
 | `debug_viewport` | `tabId`，可选 `viewport` | 在本次新开的测试标签应用指定视口，省略 `viewport` 时恢复默认尺寸 |
 | `debug_css_styles` | `tabId`、`selector`，可选 `scope`、`pageSize` 和 `pageIdx` | Google 检查器列出的匹配规则、优先级和可得的来源行号 |
-| `debug_element_screenshot` | `tabId`、`selector`，可选 `scope` | 指定元素的 PNG 截图 |
 | `debug_full_page_screenshot` | `tabId`、`filePath` | 保存整页原始 PNG，返回路径和实际像素尺寸 |
 | `debug_mock_json` | `tabId`、`url`、`json`，可选 `status`、`resourceType` | 为本次新开的回环开发页设置专用测试响应 |
 | `debug_mock_status`、`debug_mock_clear` | `tabId` | 核对命中及实际送达次数，或撤销规则 |
@@ -74,7 +71,6 @@ Chrome 的 `humanize`、带修饰键的点击、右击、中击、三击、坐�
 scope = [{"kind": "frame", "selector": "iframe#editor"},
          {"kind": "shadow", "selector": "format-toolbar"}]
 styles = await browser.debug_css_styles(tabId=tab, scope=scope, selector="button.save")
-image = await browser.debug_element_screenshot(tabId=tab, scope=scope, selector="button.save")
 ```
 
 在本次会话用 `tab_open` 新开测试页后，可调用 `await browser.debug_viewport(tabId=tab, viewport="390x844x2,mobile,touch")` 模拟手机尺寸。宽、高以 CSS 像素计，`2` 为设备像素比。需要保留该标签时，在会话结束前用 `await browser.debug_viewport(tabId=tab)` 撤销。Google 切换时可能刷新该页，也会重置该页已有的弱网等其他模拟条件。网页自身的 viewport 声明会影响最终布局。

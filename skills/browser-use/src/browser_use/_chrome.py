@@ -225,6 +225,19 @@ def _http_url(value):
         return False
 
 
+def _png_size(encoded):
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except (TypeError, ValueError, binascii.Error) as exc:
+        raise _bad_reply("take_screenshot", "Invalid image encoding.") from exc
+    if len(data) >= 24 and data[:16] == b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR":
+        width = int.from_bytes(data[16:20], "big")
+        height = int.from_bytes(data[20:24], "big")
+        if width and height:
+            return width, height
+    raise _bad_reply("take_screenshot", "PNG dimensions unavailable.")
+
+
 def _jpeg_size(encoded):
     try:
         data = base64.b64decode(encoded, validate=True)
@@ -509,26 +522,45 @@ class ChromeControl:
 
     async def _take_screenshot(self, page_id, args=None):
         args = args or {}
-        if args.get("fullPage") or "ref" in args or "selector" in args or args.get("format", "jpeg") != "jpeg":
-            raise _unsupported("Chrome page_screenshot only supports inline viewport JPEG; use debug_full_page_screenshot or debug_element_screenshot.")
+        if args.get("fullPage") and ("ref" in args or "selector" in args):
+            raise BrowserError("invalid_arguments", "fullPage cannot be combined with ref or selector.")
+        if "ref" in args and "selector" in args:
+            raise BrowserError("invalid_arguments", "Give one target: ref or selector.")
+        fmt = args.get("format", "jpeg")
+        mime = "image/png" if fmt == "png" else "image/jpeg"
+        is_viewport = not args.get("fullPage") and "ref" not in args and "selector" not in args
+        params = {"pageId": page_id, "format": fmt}
+        if fmt == "jpeg":
+            params["quality"] = 75
+        if args.get("fullPage"):
+            params["fullPage"] = True
+        elif "ref" in args:
+            params["uid"] = await self.uid_for(page_id, args["ref"])
+        elif "selector" in args:
+            params["uid"] = await snapshot_selector_uid(self.google, page_id, args["selector"])
         tab = self._tab(page_id)
-        tab.screenshot = None
-        before = await self.evaluate(page_id, _VIEWPORT)
-        reply = await self.google("take_screenshot", {"pageId": page_id, "format": "jpeg", "quality": 75})
-        images = [b for b in reply["content"] if b.get("type") == "image" and b.get("mimeType") == "image/jpeg"]
+        before = None
+        if is_viewport:
+            tab.screenshot = None
+            before = await self.evaluate(page_id, _VIEWPORT)
+        reply = await self.google("take_screenshot", params)
+        images = [b for b in reply["content"] if b.get("type") == "image" and b.get("mimeType") == mime]
         if len(images) != 1:
             # The server saves large screenshots to its own filesystem rather than attaching an image.
-            raise BrowserError("image_unavailable", "Chrome did not attach an inline JPEG.", data={"message": _text(reply)})
-        width, height = _jpeg_size(images[0].get("data"))
-        after = await self.evaluate(page_id, _VIEWPORT)
+            raise BrowserError("image_unavailable", f"Chrome did not attach an inline {fmt.upper()}.", data={"message": _text(reply)})
+        width, height = (_png_size if fmt == "png" else _jpeg_size)(images[0].get("data"))
         info = {"width": width, "height": height}
-        if (isinstance(before, dict) and before == after and before.get("width", 0) > 0
-                and before.get("height", 0) > 0 and before.get("scale") == 1
-                and before.get("left") == 0 and before.get("top") == 0):
-            tab.screenshot = (width, height, before)
-            info["coordinates"] = "Use pixels of this image for x/y."
+        if is_viewport:
+            after = await self.evaluate(page_id, _VIEWPORT)
+            if (isinstance(before, dict) and before == after and before.get("width", 0) > 0
+                    and before.get("height", 0) > 0 and before.get("scale") == 1
+                    and before.get("left") == 0 and before.get("top") == 0):
+                tab.screenshot = (width, height, before)
+                info["coordinates"] = "Use pixels of this image for x/y."
+            else:
+                info["coordinates"] = "Unavailable: the viewport changed or is zoomed."
         else:
-            info["coordinates"] = "Unavailable: the viewport changed or is zoomed."
+            info["coordinates"] = "Not for x/y input."
         return {**reply, "content": [*reply["content"], {"type": "text", "text": json.dumps(info)}]}
 
     async def screenshot_point(self, page_id, x, y):
@@ -584,7 +616,22 @@ class ChromeControl:
 
     async def _console(self, page_id, args):
         if "id" in args:
-            raise _unsupported("Chrome page_console does not support id detail lookup; use debug_console and debug_console_message.")
+            if "level" in args or "clear" in args:
+                raise BrowserError("invalid_arguments", "id doesn't go with level or clear.")
+            reply = await self.google("get_console_message", {"pageId": page_id, "msgid": args["id"]})
+            data = _structured("get_console_message", reply)
+            msg = data.get("consoleMessage") if isinstance(data.get("consoleMessage"), dict) else data
+            kind = msg.get("type") or msg.get("level") or "log"
+            out = {
+                "id": msg.get("id", args["id"]),
+                "level": "warning" if kind == "warn" else kind,
+                "text": msg.get("text") or msg.get("message") or _text(reply),
+                "contentTrust": "untrusted",
+            }
+            for key in ("args", "stack", "stackTrace", "url", "line"):
+                if key in msg and msg[key] is not None:
+                    out[key] = msg[key]
+            return out
         tab = self._tab(page_id)
         rows = await self._log_rows("list_console_messages", "consoleMessages",
                                     {"pageId": page_id, "includePreservedMessages": True}, "<no console messages found>")
@@ -602,7 +649,7 @@ class ChromeControl:
             kind = "warning" if kind == "warn" else kind
             if additional <= 0 or (level != "all" and kind not in wanted):
                 continue
-            item = {"level": kind, "text": (row.get("text") or row.get("title") or "")[:2000]}
+            item = {"id": msgid, "level": kind, "text": (row.get("text") or row.get("title") or "")[:2000]}
             if additional > 1:
                 item["count"] = additional
             entries.append(item)
