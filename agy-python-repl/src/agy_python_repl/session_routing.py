@@ -29,14 +29,50 @@ SCOPED_TOOLS = (
     "monitor_control",
     "monitor_config",
 )
-MONITOR_TOOLS = frozenset({
-    "monitor",
-    "monitor_output",
-    "monitor_kill",
-    "monitor_list",
-    "monitor_control",
-    "monitor_config",
-})
+_MONITOR_KEY_FIELDS: dict[str, frozenset[str]] = {
+    "monitor": frozenset({
+        "command",
+        "description",
+        "persistent",
+        "timeout_ms",
+        "restart",
+        "delivery",
+        "ignore_stdout_lines",
+        "ignore_stdout_patterns",
+        "match_stdout_patterns",
+        "coalesce_ms",
+        "notify_on_exit",
+        "quiet",
+        "host",
+        "allow_duplicate",
+        "conversation_id",
+    }),
+    "monitor_output": frozenset({
+        "monitor_id",
+        "tail",
+        "since_seq",
+        "include_stderr",
+        "stderr_tail",
+        "filter_pattern",
+        "conversation_id",
+    }),
+    "monitor_kill": frozenset({"monitor_id", "reason", "conversation_id"}),
+    "monitor_list": frozenset({"include_finished", "conversation_id"}),
+    "monitor_control": frozenset({
+        "monitor_id",
+        "action",
+        "delivery",
+        "quiet",
+        "restart",
+        "ignore_stdout_lines",
+        "ignore_stdout_patterns",
+        "match_stdout_patterns",
+        "coalesce_ms",
+        "conversation_id",
+    }),
+    "monitor_config": frozenset({"action", "settings", "conversation_id"}),
+}
+MONITOR_TOOLS = frozenset(_MONITOR_KEY_FIELDS)
 LEGACY_SCOPED_TOOLS = ("run", "run_code", "kernel_state")
 ROUTE_PREFIX = "agy-repl-call:"
 RELOAD_MESSAGE = (
@@ -135,7 +171,8 @@ def call_key(tool: str, args: dict[str, Any]) -> str:
     elif tool in MONITOR_TOOLS:
         carrier = _route_carrier_key(tool)
         carrier_val = (args.get("workdir") or args.get("cwd") or None) if tool == "monitor" else (args.get("cwd") or None)
-        normalized = {k: v for k, v in args.items() if v is not None and k not in ("workdir", "cwd")}
+        allowed = _MONITOR_KEY_FIELDS[tool]
+        normalized = {k: v for k, v in args.items() if v is not None and k in allowed}
         fields = (tool, carrier, carrier_val, normalized)
     else:
         raise ValueError("Unknown Python REPL tool.")

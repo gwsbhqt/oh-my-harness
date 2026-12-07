@@ -237,7 +237,23 @@ class _SkillsNamespace:
         key = entry["import_name"]
         if entry.get("document_error"):
             return {"import_name": key, "name": entry["name"], "status": "failed", "reason": self._failed.get(key, entry["document_error"])}
-        evicted = sorted(name for name in list(sys.modules) if name == key or name.startswith(f"{key}."))
+        skills_root = Path(entry["directory"]).resolve().parent
+
+        def _is_private_helper(mod: Any) -> bool:
+            mod_file = getattr(mod, "__file__", None)
+            if not isinstance(mod_file, str) or not mod_file:
+                return False
+            try:
+                rel = Path(mod_file).resolve().relative_to(skills_root)
+            except ValueError:
+                return False
+            return bool(rel.parts) and rel.parts[0].startswith("_")
+
+        evicted = sorted(
+            name
+            for name, mod in list(sys.modules.items())
+            if name == key or name.startswith(f"{key}.") or _is_private_helper(mod)
+        )
         for mod_name in evicted:
             sys.modules.pop(mod_name, None)
         self._loaded.pop(key, None)

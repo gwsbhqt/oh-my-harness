@@ -260,6 +260,39 @@ class SkillsImportGuardTests(unittest.TestCase):
         self.assertEqual(missing["status"], "failed")
         self.assertIn("Unknown skill", missing["reason"])
 
+    def test_reload_evicts_private_sibling_helper_modules(self) -> None:
+        helper_pkg = self.root / "_shared_core" / "src" / "shared_core"
+        helper_pkg.mkdir(parents=True, exist_ok=True)
+        (helper_pkg / "__init__.py").write_text("TAG = 'h1'\n", encoding="utf-8")
+        pkg_dir = self.root / "shared-reader"
+        pkg = pkg_dir / "src" / "shared_reader"
+        pkg.mkdir(parents=True, exist_ok=True)
+        (pkg_dir / "PYSKILL.md").write_text("# shared-reader\n", encoding="utf-8")
+        (pkg / "__init__.py").write_text(
+            "import sys\nfrom pathlib import Path\n"
+            "sys.path.insert(0, str(Path(__file__).resolve().parents[3] / '_shared_core' / 'src'))\n"
+            "from shared_core import TAG\n"
+            "def tag(): return TAG\n",
+            encoding="utf-8",
+        )
+        entry = {
+            "name": "shared-reader",
+            "import_name": "shared_reader",
+            "description": "Shared",
+            "directory": str(pkg_dir),
+            "source_root": str(pkg_dir / "src"),
+            "doc_path": str(pkg_dir / "PYSKILL.md"),
+            "is_project": False,
+        }
+        ns = _SkillsNamespace()
+        preload(ns, [entry])
+        self.assertEqual(ns.shared_reader.tag(), "h1")
+        (helper_pkg / "__init__.py").write_text("TAG = 'h2'\n", encoding="utf-8")
+        reloaded = asyncio.run(ns.reload("shared-reader"))
+        self.assertEqual(reloaded["status"], "reloaded")
+        self.assertIn("shared_core", reloaded["reloaded_modules"])
+        self.assertEqual(ns.shared_reader.tag(), "h2")
+
 
 if __name__ == "__main__":
     unittest.main()

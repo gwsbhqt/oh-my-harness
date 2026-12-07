@@ -298,3 +298,30 @@ class SessionRoutingTests(unittest.IsolatedAsyncioTestCase):
             overview = await client.call_tool("app_kernel_overview", {})
             self.assertEqual(overview.structuredContent["kernels"], [])
         self.assertFalse((self.data / "snapshots").exists())
+
+    def test_monitor_call_key_ignores_host_metadata_like_tool_summary(self):
+        from agy_python_repl.session_routing import finish_call, register_call, resolve_monitor_context
+
+        hook_args = {
+            "command": "echo hi",
+            "description": "echo",
+            "workdir": str(self.ws_a),
+            "persistent": False,
+            "timeout_ms": 420000,
+            "delivery": "steer",
+            "notify_on_exit": "always",
+            "toolSummary": "Run echo monitor",
+        }
+        overwrite = register_call(self.data, "monitor", hook_args, CONV_A, "call-mon-1", workspace=str(self.ws_a))
+        self.assertEqual(overwrite, {})
+        server_args = {k: v for k, v in hook_args.items() if k != "toolSummary"}
+        conv_id, work_dir = resolve_monitor_context(self.data, "monitor", server_args, managed=True)
+        self.assertEqual(conv_id, CONV_A)
+        self.assertEqual(work_dir, self.ws_a)
+        finish_call(self.data, "monitor", hook_args, CONV_A, "call-mon-1")
+
+        list_hook_args = {"include_finished": True, "toolSummary": "List monitors"}
+        register_call(self.data, "monitor_list", list_hook_args, CONV_A, "call-mon-2", workspace=str(self.ws_a))
+        conv_id2, _ = resolve_monitor_context(self.data, "monitor_list", {"include_finished": True}, managed=True)
+        self.assertEqual(conv_id2, CONV_A)
+        finish_call(self.data, "monitor_list", list_hook_args, CONV_A, "call-mon-2")
