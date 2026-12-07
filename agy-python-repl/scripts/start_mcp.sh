@@ -26,4 +26,4 @@ AGY_PYTHON_REPL_CONSTRAINTS="$("$UV" export --quiet --frozen --offline --project
 export AGY_PYTHON_REPL_CONSTRAINTS
 # A leading separator records that PYTHONPATH was set, including when its value was empty.
 export _AGY_CALLER_PYTHONPATH="${PYTHONPATH+:$PYTHONPATH}"
-PLUGIN_DATA="$DATA" PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$ROOT/src" exec "$VENV/bin/python" -m agy_python_repl.server "$@"
+PLUGIN_DATA="$DATA" PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$ROOT/src" exec "$VENV/bin/python" -m agy_python_repl.proxy "$@"

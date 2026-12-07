@@ -22,7 +22,7 @@
 
 ### 1. 有状态内核与自动会话路由
 
-- **MCP 服务（`mcp_config.json` 中的 `mcpServers.py`，工具 `run` / `kernel_state` / `monitor` / `monitor_output` / `monitor_kill` / `monitor_list` / `monitor_control` / `monitor_config` / `open_kernel_panel`，服务端模块 `src/agy_python_repl/server.py`）**：通过 `scripts/start_mcp.sh --conversation` 启动，`uv` 自动配置 Python `3.14` 专用虚拟环境到 `PLUGIN_DATA/venv`（默认 `~/.gemini/antigravity/plugin_data/repl`）。
+- **MCP 服务（`mcp_config.json` 中的 `mcpServers.py`，工具 `run` / `kernel_state` / `monitor` / `monitor_output` / `monitor_kill` / `monitor_list` / `monitor_control` / `monitor_config` / `open_kernel_panel`，服务端模块 `src/agy_python_repl/server.py`）**：通过 `scripts/start_mcp.sh --conversation` 启动，`uv` 自动配置 Python `3.14` 专用虚拟环境到 `PLUGIN_DATA/venv`（默认 `~/.gemini/antigravity/plugin_data/repl`），并由薄 stdio 代理 `agy_python_repl.proxy` 托管子进程，在源码变更后于空闲边界自动热重启 worker（借助快照保留内核状态）。
 - **桌面钩子防串台（`hooks.json`）**：`agy-python-repl-session` 注入当前会话 ID 与工作区路径，缺失或冲突路由直接拦截，确保一会话一内核。
 - **Shell 重定向与命令护栏（`agy-python-repl-shell-redirect` + `command_guards.py`）**：默认拦截非 daemon 的 `run_command`（如 shell 搜索、Python 脚本、测试构建），引导改走 `mcp_repl_py_run`；同时在 hook 与 REPL `bash()` 中双层拦截三类高风险操作：
   - 裸 `ssh` / `scp` 绕过：强制改用 `skills.remote_host`（受控传输与主机路由）。

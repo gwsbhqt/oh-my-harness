@@ -22,7 +22,7 @@ In Antigravity's 48-turn long-horizon benchmark (latest [`round-005`](../benchma
 
 ### 1. Stateful kernels & conversation routing
 
-- **MCP server (`mcpServers.py` in `mcp_config.json`, tools `run` / `kernel_state` / `monitor` / `monitor_output` / `monitor_kill` / `monitor_list` / `monitor_control` / `monitor_config` / `open_kernel_panel`, server module `src/agy_python_repl/server.py`)**: launched via `scripts/start_mcp.sh --conversation`, provisioning a dedicated Python `3.14` environment in `PLUGIN_DATA/venv` (defaults to `~/.gemini/antigravity/plugin_data/repl`) via `uv`.
+- **MCP server (`mcpServers.py` in `mcp_config.json`, tools `run` / `kernel_state` / `monitor` / `monitor_output` / `monitor_kill` / `monitor_list` / `monitor_control` / `monitor_config` / `open_kernel_panel`, server module `src/agy_python_repl/server.py`)**: launched via `scripts/start_mcp.sh --conversation`, provisioning a dedicated Python `3.14` environment in `PLUGIN_DATA/venv` (defaults to `~/.gemini/antigravity/plugin_data/repl`) via `uv`, and hosting the worker under a thin stdio proxy (`agy_python_repl.proxy`) that transparently hot-restarts on idle boundaries when source files change (preserving kernel state via snapshots).
 - **Session binding (`hooks.json`)**: `agy-python-repl-session` supplies conversation identity and workspace root; missing or conflicting registrations are rejected before touching any kernel.
 - **Shell redirection & command guards (`agy-python-repl-shell-redirect` + `command_guards.py`)**: intercepts ordinary non-daemon `run_command` calls and routes them to `mcp_repl_py_run`, while enforcing three hard guards across both the hook and REPL `bash()`:
   - Raw `ssh` / `scp` bypasses are blocked and redirected to `skills.remote_host`.
