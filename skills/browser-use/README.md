@@ -52,7 +52,7 @@ async with skills.browser_use.cra as browser:
 ```sh
 uv tool install ./skills/browser-use
 browser-use --browser cra tabs_list
-browser-use --browser chrome tools          # 离线查看完整工具参数 schema
+browser-use --browser chrome tools          # 离线查看内置基线工具参数 schema（Cra 会话连接后动态发现实时 tools/list）
 browser-use --browser cra session           # 通过 JSON 行保持连续会话
 browser-use --browser chrome --endpoint http://127.0.0.1:9222 mcp
 ```

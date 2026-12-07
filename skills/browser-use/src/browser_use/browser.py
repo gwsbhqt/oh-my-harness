@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 import os
 from contextlib import AsyncExitStack
 from copy import deepcopy
@@ -30,6 +31,15 @@ FILE_TOOLS = {
 SCHEMAS = {**CONTROL_SCHEMAS, **DEBUG_SCHEMAS, **FILE_TOOLS}
 
 
+class _ToolsAccessor:
+    """Return static baseline schemas on Browser.tools() and live schemas on connected Cra sessions."""
+
+    def __get__(self, instance, owner=None):
+        if instance is None:
+            return owner._static_tools
+        return instance._instance_tools
+
+
 class Browser:
     """Bind a task to one browser. Hold the object while using its tab IDs and refs."""
 
@@ -48,6 +58,9 @@ class Browser:
         self._cra_executable = cra_executable
         self._cra_socket = cra_socket
         self._cra_client = None
+        self._cra_tools = None
+        self._cra_tools_epoch = None
+        self._cra_tools_lock = asyncio.Lock()
         self._google_client = None
         self._capture_client = None
         self._closed = False
@@ -60,47 +73,150 @@ class Browser:
         self._capture = Debugger(self._google_capture, cra=self._chrome.call if self._chrome else self._cra,
                                  opened_tabs=self._opened_tabs)
 
+    def _dsh_tools_registry(self):
+        if self._cra_client is not None or self._cra_argv is not None or (self._cra_socket or self._cra_executable):
+            return None
+        try:
+            from dsh_kernel import tools
+        except ModuleNotFoundError as error:
+            if error.name != "dsh_kernel":
+                raise
+            return None
+        return tools
+
+    def _dsh_tool_names(self):
+        tools = self._dsh_tools_registry()
+        if tools is None:
+            return None
+        if isinstance(tools, Mapping):
+            names = [key for key in tools.keys() if isinstance(key, str)]
+        else:
+            members = getattr(tools, "_members", None)
+            names = list(members) if isinstance(members, Mapping) else dir(tools)
+        prefix = "mcp__cra__"
+        return {name.removeprefix(prefix) for name in names if isinstance(name, str) and name.startswith(prefix)}
+
+    def _known_tool_names(self):
+        if self._chrome is None:
+            if self._cra_tools is not None:
+                return set(self._cra_tools) | set(DEBUG_SCHEMAS) | set(FILE_TOOLS)
+            dsh_names = self._dsh_tool_names()
+            if dsh_names is not None:
+                return dsh_names | set(SCHEMAS)
+        return set(SCHEMAS)
+
     def __getattr__(self, name):
-        if name in SCHEMAS:
+        if name in self._known_tool_names():
             return partial(self.call, name)
         raise AttributeError(name)
 
     def __dir__(self):
-        return sorted(set(super().__dir__()) | set(SCHEMAS))
+        return sorted(set(super().__dir__()) | self._known_tool_names())
 
     @staticmethod
-    def tools():
-        """Return the same input schemas for either target, without connecting."""
+    def _static_tools():
+        """Return the static baseline input schemas without connecting."""
         return [{"name": name, "description": TOOL_DESCRIPTIONS[name], "inputSchema": deepcopy(schema)}
                 for name, schema in SCHEMAS.items()]
 
+    @staticmethod
+    def _merged_tools(control_tools):
+        items = [
+            {"name": name, "description": entry["description"], "inputSchema": deepcopy(entry["inputSchema"])}
+            for name, entry in control_tools.items()
+            if name not in DEBUG_SCHEMAS and name not in FILE_TOOLS
+        ]
+        for name, schema in {**DEBUG_SCHEMAS, **FILE_TOOLS}.items():
+            items.append({"name": name, "description": TOOL_DESCRIPTIONS[name], "inputSchema": deepcopy(schema)})
+        return items
+
+    def _instance_tools(self):
+        """Return discovered live Cra tools once connected, or the static baseline offline."""
+        if self._chrome is None:
+            if self._cra_tools is not None:
+                return self._merged_tools(self._cra_tools)
+            dsh_names = self._dsh_tool_names()
+            if dsh_names is not None:
+                dsh_tools = {
+                    name: {
+                        "description": TOOL_DESCRIPTIONS.get(name, ""),
+                        "inputSchema": deepcopy(CONTROL_SCHEMAS.get(name, {"type": "object"})),
+                    }
+                    for name in sorted(dsh_names)
+                }
+                return self._merged_tools(dsh_tools)
+        return self._static_tools()
+
+    tools = _ToolsAccessor()
+
     def capabilities(self):
         """Report implemented tools. The selected browser and its permissions are checked on use."""
-        supported = set(CHROME_TOOLS) | {"page_batch"} if self._chrome else set(CONTROL_SCHEMAS)
+        if self._chrome is not None:
+            supported = set(CHROME_TOOLS) | {"page_batch"}
+        elif self._cra_tools is not None:
+            supported = set(self._cra_tools) - set(DEBUG_SCHEMAS) - set(FILE_TOOLS)
+        else:
+            dsh_names = self._dsh_tool_names()
+            supported = (dsh_names - set(DEBUG_SCHEMAS) - set(FILE_TOOLS)) if dsh_names is not None else set(CONTROL_SCHEMAS)
         return {"browser": self.browser, "control": sorted(supported),
                 "unsupported": sorted(set(CONTROL_SCHEMAS) - supported),
                 "debug": sorted(DEBUG_SCHEMAS), "files": sorted(FILE_TOOLS),
                 "debugConfigured": bool(self.endpoint or self._google_argv)}
 
+    async def _ensure_cra_tools(self):
+        async with self._cra_tools_lock:
+            if self._closed:
+                raise BrowserError("session_closed", "This browser session is closed")
+            if self._cra_client is None:
+                argv = self._cra_argv or make_cra_command(socket=self._cra_socket, executable=self._cra_executable)
+                self._cra_client = StdioMcp(argv)
+            epoch = getattr(self._cra_client, "tools_epoch", 0)
+            if self._cra_tools is not None and self._cra_tools_epoch == epoch:
+                return self._cra_tools
+            raw_tools = await self._cra_client.list_tools()
+            discovered = {}
+            for item in raw_tools:
+                name = item["name"]
+                schema = item.get("inputSchema")
+                if schema is None:
+                    schema = {"type": "object"}
+                elif not isinstance(schema, dict):
+                    raise BrowserError("protocol_error", f"Cra tool {name} has an invalid inputSchema")
+                description = item.get("description")
+                if not isinstance(description, str):
+                    description = TOOL_DESCRIPTIONS.get(name, "")
+                discovered[name] = {"description": description, "inputSchema": deepcopy(schema)}
+            self._cra_tools = discovered
+            self._cra_tools_epoch = epoch
+            return self._cra_tools
+
+    def _dsh_callable(self, name):
+        dsh_tools = self._dsh_tools_registry()
+        if dsh_tools is None:
+            return None
+        tool = f"mcp__cra__{name}"
+        if tool not in dsh_tools:
+            raise BrowserError("connection_failed", f"This DSH session has no Cra tool {name}")
+        return dsh_tools[tool]
+
+    async def _prepare_cra(self, name, arguments):
+        if self._dsh_callable(name) is not None:
+            return
+        cra_tools = await self._ensure_cra_tools()
+        if name not in cra_tools:
+            raise BrowserError("unknown_tool", f"Unknown browser tool {name}")
+        validate(arguments, cra_tools[name]["inputSchema"], name)
+
     async def _cra(self, name, arguments):
-        if self._cra_client is None and self._cra_argv is None and not (self._cra_socket or self._cra_executable):
+        dsh_call = self._dsh_callable(name)
+        if dsh_call is not None:
             try:
-                from dsh_kernel import tools
-            except ModuleNotFoundError as error:
-                if error.name != "dsh_kernel":
-                    raise
-            else:
-                tool = f"mcp__cra__{name}"
-                if tool not in tools:
-                    raise BrowserError("connection_failed", f"This DSH session has no Cra tool {name}")
-                try:
-                    reply = await tools[tool](arguments)
-                except Exception as error:
-                    raise BrowserError("tool_error", str(error), outcome="unknown") from error
-                return native_value(name, reply)
-        if self._cra_client is None:
-            argv = self._cra_argv or make_cra_command(socket=self._cra_socket, executable=self._cra_executable)
-            self._cra_client = StdioMcp(argv)
+                reply = await dsh_call(arguments)
+            except Exception as error:
+                raise BrowserError("tool_error", str(error), outcome="unknown") from error
+            return native_value(name, reply)
+        if self._cra_client is None or self._cra_tools is None:
+            await self._ensure_cra_tools()
         reply = await self._cra_client.call(name, arguments)
         return native_value(name, reply)
 
@@ -125,11 +241,12 @@ class Browser:
         """Run one tool against this browser. Submitted operations are never replayed."""
         if self._closed:
             raise BrowserError("session_closed", "This browser session is closed")
-        if name not in SCHEMAS:
-            raise BrowserError("unknown_tool", f"Unknown browser tool {name}")
-        validate(arguments, SCHEMAS[name], name)
+        if self._chrome is not None or name in DEBUG_SCHEMAS or name in FILE_TOOLS:
+            if name not in SCHEMAS:
+                raise BrowserError("unknown_tool", f"Unknown browser tool {name}")
+            validate(arguments, SCHEMAS[name], name)
         tab = arguments.get("tabId")
-        if tab is None:
+        if not isinstance(tab, str):
             return await self._dispatch(name, arguments)
         lock = self._locks.setdefault(tab, asyncio.Lock())
         async with lock:
@@ -145,18 +262,21 @@ class Browser:
             return await self._capture.call(name, arguments)
         if name in DEBUG_SCHEMAS:
             return await self._debug.call(name, arguments)
-        await self._debug.before_control(name, arguments)
         if self._chrome is None:
+            await self._prepare_cra(name, arguments)
+            await self._debug.before_control(name, arguments)
             result = await self._cra(name, arguments)
-        elif name == "page_batch":
-            result = await self._chrome_batch(arguments["tabId"], arguments["steps"])
         else:
-            result = await self._chrome.call(name, arguments)
+            await self._debug.before_control(name, arguments)
+            if name == "page_batch":
+                result = await self._chrome_batch(arguments["tabId"], arguments["steps"])
+            else:
+                result = await self._chrome.call(name, arguments)
         if name == "tab_open" and isinstance(result, dict) and isinstance(result.get("tabId"), str):
             from .mock_responses import local_origin
-            self._opened_tabs[result["tabId"]] = local_origin(arguments["url"])
+            self._opened_tabs[result["tabId"]] = local_origin(arguments.get("url", ""))
         elif name == "tab_close":
-            self._opened_tabs.pop(arguments["tabId"], None)
+            self._opened_tabs.pop(arguments.get("tabId"), None)
         return result
 
     async def _chrome_batch(self, tab, steps):

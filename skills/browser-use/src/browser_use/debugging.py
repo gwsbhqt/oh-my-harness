@@ -306,9 +306,12 @@ class Debugger:
         from .mock_responses import local_origin
 
         _, origin = self._mock_pages[tab]
-        steps = arguments["steps"] if name == "page_batch" else [{"tool": name, "arguments": arguments}]
+        steps = (arguments.get("steps") if name == "page_batch" and isinstance(arguments.get("steps"), list)
+                 else [{"tool": name, "arguments": arguments}])
         for step in steps:
-            tool, args = step["tool"], step.get("arguments", {})
+            if not isinstance(step, dict):
+                continue
+            tool, args = step.get("tool"), step.get("arguments") or {}
             if (tool == "tab_close" or (tool == "page_history" and args.get("action") != "reload")
                     or (tool == "page_navigate" and local_origin(args.get("url", "")) != origin)):
                 await self._clear_mock(tab)

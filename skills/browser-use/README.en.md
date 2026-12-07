@@ -52,7 +52,7 @@ Requires Python 3.12 or newer (stdlib only at runtime), the target browser, and 
 ```sh
 uv tool install ./skills/browser-use
 browser-use --browser cra tabs_list
-browser-use --browser chrome tools          # print shared input schemas offline
+browser-use --browser chrome tools          # print baseline input schemas offline (Cra discovers live tools/list on connect)
 browser-use --browser cra session           # JSON-lines persistent session
 browser-use --browser chrome --endpoint http://127.0.0.1:9222 mcp
 ```

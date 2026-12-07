@@ -57,6 +57,16 @@ for line in sys.stdin:
         send({'id': request_id, 'result': {'serverInfo': identity, 'protocolVersion': version, 'capabilities': {'tools': {}}}})
     elif method == 'notifications/initialized':
         ready = True
+    elif method == 'tools/list':
+        assert ready
+        if mode == 'bad_tools':
+            send({'id': request_id, 'result': {'tools': [{'name': ''}]}})
+        elif mode == 'bad_cursor':
+            send({'id': request_id, 'result': {'tools': [{'name': 'one'}], 'nextCursor': 'loop'}})
+        elif params.get('cursor') == 'page-2':
+            send({'id': request_id, 'result': {'tools': [{'name': 'second', 'inputSchema': {'type': 'object'}}]}})
+        else:
+            send({'id': request_id, 'result': {'tools': [{'name': 'first', 'inputSchema': {'type': 'object'}}], 'nextCursor': 'page-2'}})
     elif method == 'tools/call':
         assert ready
         args = params['arguments']
@@ -333,3 +343,17 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
                     except BlockingIOError:
                         await asyncio.sleep(0.01)
         self.assertEqual((await sibling.call('echo', {'alive': True}))['structuredContent'], {'alive': True})
+
+    async def test_list_tools_paginates_tracks_epoch_and_rejects_malformed_replies(self):
+        client = self.client()
+        tools = await client.list_tools()
+        self.assertEqual([t['name'] for t in tools], ['first', 'second'])
+        self.assertEqual(client.tools_epoch, 0)
+        await asyncio.gather(client.call('pair', {'label': 'a'}), client.call('pair', {'label': 'b'}))
+        self.assertEqual(client.tools_epoch, 1)
+
+        for mode in ('bad_tools', 'bad_cursor'):
+            bad = self.client(mode)
+            with self.subTest(mode=mode), self.assertRaises(BrowserError) as failure:
+                await bad.list_tools()
+            self.assertEqual((failure.exception.code, failure.exception.outcome), ('protocol_error', 'not_sent'))

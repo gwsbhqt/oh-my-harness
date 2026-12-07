@@ -82,7 +82,7 @@ def test_viewport_refuses_an_existing_tab_before_connecting():
 
 def test_two_browsers_offer_identical_control_and_debug_schemas():
     cra, chrome = Browser("cra"), Browser("chrome")
-    assert cra.tools() == chrome.tools()
+    assert Browser.tools() == cra.tools() == chrome.tools()
     assert len(CONTROL_SCHEMAS) == 35
     assert set(CONTROL_SCHEMAS) <= set(dir(cra))
     assert {"debug_trace_start", "debug_heap_snapshot"} <= set(dir(chrome))
@@ -107,15 +107,172 @@ def test_cra_v0165_control_schemas_accept_new_options_and_reject_export():
         validate({"tabId": "a", "id": 0}, CONTROL_SCHEMAS["page_console"], "page_console")
 
 
-@pytest.mark.parametrize("target", ["chrome", "cra"])
-def test_reject_invalid_arguments_before_opening_browser(target):
-    browser = Browser(target)
-    browser._dispatch = AsyncMock()
-    for args in [{"tabId":3}, {"tabId":"a", "extra":True}, {"tabId":"a", "clickCount":4}]:
+def test_reject_invalid_arguments_before_opening_browser():
+    chrome = Browser("chrome")
+    chrome._dispatch = AsyncMock()
+    for args in [{"tabId": 3}, {"tabId": "a", "extra": True}, {"tabId": "a", "clickCount": 4}]:
         with pytest.raises(BrowserError, match="page_click") as failure:
-            asyncio.run(browser.page_click(**args))
+            asyncio.run(chrome.page_click(**args))
         assert failure.value.outcome == "not_sent"
-    browser._dispatch.assert_not_awaited()
+    chrome._dispatch.assert_not_awaited()
+
+    for target in ("chrome", "cra"):
+        browser = Browser(target)
+        browser._dispatch = AsyncMock()
+        with pytest.raises(BrowserError, match="ignoreCache") as failure:
+            asyncio.run(browser.debug_trace_start(tabId="a", ignoreCache="yes"))
+        assert failure.value.outcome == "not_sent"
+        with pytest.raises(BrowserError, match="compare_screenshots") as failure:
+            asyncio.run(browser.compare_screenshots(baseline="", current="b.png"))
+        assert failure.value.outcome == "not_sent"
+        browser._dispatch.assert_not_awaited()
+
+
+def test_cra_discovers_live_tools_list_caches_and_validates(tmp_path):
+    import sys
+
+    journal = tmp_path / "cra.jsonl"
+    server = """
+import json, sys
+from pathlib import Path
+
+journal = Path(sys.argv[1])
+tools = [
+    {"name": "tabs_list", "description": "Live tabs", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+    {
+        "name": "page_click",
+        "description": "Live click",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "tabId": {"type": "string"},
+                "ref": {"type": "string"},
+                "delayMs": {"type": "integer", "minimum": 0},
+            },
+            "required": ["tabId"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "brand_new_cra_tool",
+        "description": "Added in a newer Cra release",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "tag": {"type": ["string", "null"]},
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    },
+]
+changed = False
+for line in sys.stdin:
+    pkt = json.loads(line)
+    method = pkt.get("method")
+    rid = pkt.get("id")
+    params = pkt.get("params", {})
+    with journal.open("a") as fh:
+        print(json.dumps({"method": method, "name": params.get("name"), "arguments": params.get("arguments")}), file=fh)
+    if method == "initialize":
+        print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": {"serverInfo": {"name": "cra", "version": "9.9.9"}, "protocolVersion": params["protocolVersion"], "capabilities": {"tools": {}}}}), flush=True)
+    elif method == "tools/list":
+        print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": {"tools": tools}}), flush=True)
+    elif method == "tools/call":
+        name = params["name"]
+        args = params["arguments"]
+        if name == "brand_new_cra_tool" and not changed and args["query"] == "refresh":
+            changed = True
+            tools.append({"name": "second_new_tool", "description": "Hot added", "inputSchema": {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x"], "additionalProperties": False}})
+            print(json.dumps({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}), flush=True)
+        print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": json.dumps({"ok": True, "tool": name, "args": args})}]}}), flush=True)
+"""
+
+    async def exercise():
+        async with Browser("cra", cra_command=[sys.executable, "-u", "-c", server, str(journal)]) as browser:
+            assert browser.tools() == Browser.tools()
+            assert browser.capabilities()["control"] == sorted(CONTROL_SCHEMAS)
+            assert not hasattr(browser, "brand_new_cra_tool")
+
+            first = await browser.call("brand_new_cra_tool", query="hello", tag=None)
+            assert first == {"ok": True, "tool": "brand_new_cra_tool", "args": {"query": "hello", "tag": None}}
+            clicked = await browser.page_click(tabId="t1", ref="e1", delayMs=25)
+            assert clicked == {"ok": True, "tool": "page_click", "args": {"tabId": "t1", "ref": "e1", "delayMs": 25}}
+            via_attr = await browser.brand_new_cra_tool(query="attr")
+            assert via_attr["args"] == {"query": "attr"}
+
+            assert hasattr(browser, "brand_new_cra_tool")
+            assert "brand_new_cra_tool" in dir(browser)
+            assert not hasattr(browser, "page_pdf")
+            caps = browser.capabilities()
+            assert caps["control"] == ["brand_new_cra_tool", "page_click", "tabs_list"]
+            assert "page_pdf" in caps["unsupported"]
+            live_names = [t["name"] for t in browser.tools()]
+            assert "brand_new_cra_tool" in live_names
+            assert "page_pdf" not in live_names
+            assert "debug_viewport" in live_names and "compare_screenshots" in live_names
+            assert len(Browser.tools()) == len(CONTROL_SCHEMAS) + 9
+
+            for call_coro in (
+                browser.page_click(tabId="t1", delayMs=-1),
+                browser.brand_new_cra_tool(query="bad", bogus=True),
+                browser.call("page_pdf", tabId="t1"),
+            ):
+                with pytest.raises(BrowserError) as failure:
+                    await call_coro
+                assert failure.value.outcome == "not_sent"
+
+            await browser.brand_new_cra_tool(query="refresh")
+            second = await browser.call("second_new_tool", x=7)
+            assert second == {"ok": True, "tool": "second_new_tool", "args": {"x": 7}}
+            assert hasattr(browser, "second_new_tool")
+
+    asyncio.run(exercise())
+    entries = [json.loads(line) for line in journal.read_text().splitlines()]
+    assert [e["method"] for e in entries].count("tools/list") == 2
+    assert [e["name"] for e in entries if e["method"] == "tools/call"] == [
+        "brand_new_cra_tool", "page_click", "brand_new_cra_tool", "brand_new_cra_tool", "second_new_tool",
+    ]
+
+
+def test_validate_supports_nullable_and_composite_live_schemas():
+    nullable = {"type": ["string", "null"], "minLength": 2}
+    validate(None, nullable, "field")
+    validate("ok", nullable, "field")
+    with pytest.raises(BrowserError, match="expects string or null"):
+        validate(123, nullable, "field")
+
+    composite = {
+        "type": "object",
+        "oneOf": [{"required": ["ref"]}, {"required": ["selector"]}],
+        "additionalProperties": False,
+    }
+    validate({"ref": "e1"}, composite, "composite")
+    validate({"x": [1, "a"]}, {"type": "object", "properties": {"x": {"type": "array", "items": True}}}, "loose")
+
+
+def test_entrypoint_tools_and_server_version(monkeypatch, capsys):
+    from browser_use import entrypoint
+
+    assert entrypoint.main(["--browser", "cra", "tools"]) == 0
+    listed = json.loads(capsys.readouterr().out)
+    assert len(listed) == len(Browser.tools())
+
+    async def check_mcp():
+        async with Browser("cra") as browser:
+            lines = iter([
+                json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}}).encode() + b"\n",
+                json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}).encode() + b"\n",
+                b"",
+            ])
+            monkeypatch.setattr(entrypoint.sys.stdin.buffer, "readline", lambda: next(lines, b""))
+            await entrypoint.serve(browser, mcp=True)
+        out = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+        assert out[0]["result"]["serverInfo"]["version"] == entrypoint._server_version()
+        assert len(out[1]["result"]["tools"]) == len(Browser.tools())
+
+    asyncio.run(check_mcp())
 
 
 def test_batch_binds_to_outer_tab_stops_and_preserves_first_result():
@@ -181,3 +338,21 @@ def test_dsh_uses_one_native_cra_call_and_retains_its_receipt(monkeypatch):
     with pytest.raises(BrowserError) as failure:
         asyncio.run(browser.page_read(tabId="example-tab"))
     assert failure.value.outcome == "not_sent"
+
+
+def test_dsh_discovers_new_tools_and_forwards_optional_params(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    click = AsyncMock(return_value=mcp_result({"status": "completed"}))
+    custom = AsyncMock(return_value=mcp_result({"items": ["a"]}))
+    native_tools = {"mcp__cra__page_click": click, "mcp__cra__custom_dsh_tool": custom}
+    monkeypatch.setitem(sys.modules, "dsh_kernel", SimpleNamespace(tools=native_tools))
+    browser = Browser("cra")
+    assert browser.capabilities()["control"] == ["custom_dsh_tool", "page_click"]
+    assert "custom_dsh_tool" in dir(browser)
+    assert "custom_dsh_tool" in {t["name"] for t in browser.tools()}
+    assert asyncio.run(browser.page_click(tabId="t1", ref="e1", futureOpt="yes")) == {"status": "completed"}
+    click.assert_awaited_once_with({"tabId": "t1", "ref": "e1", "futureOpt": "yes"})
+    assert asyncio.run(browser.custom_dsh_tool(foo=123)) == {"items": ["a"]}
+    custom.assert_awaited_once_with({"foo": 123})

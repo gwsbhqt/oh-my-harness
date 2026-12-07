@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from importlib.metadata import PackageNotFoundError, version as package_version
 import json
 import sys
 
@@ -11,6 +12,13 @@ from .protocol import BrowserError, mcp_result
 
 
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+
+
+def _server_version():
+    try:
+        return package_version("browser-use")
+    except PackageNotFoundError:
+        return "3.6.0"
 
 
 def emit(value):
@@ -88,7 +96,7 @@ async def serve(browser, *, mcp):
                 version = params.get("protocolVersion")
                 initialized = True
                 reply["result"] = {"protocolVersion": version if version in PROTOCOLS else PROTOCOLS[0],
-                                   "capabilities": {"tools": {}}, "serverInfo": {"name": "browser-use", "version": "3.4.0"}}
+                                   "capabilities": {"tools": {}}, "serverInfo": {"name": "browser-use", "version": _server_version()}}
             elif method == "ping":
                 reply["result"] = {}
             elif not initialized:

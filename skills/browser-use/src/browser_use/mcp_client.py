@@ -229,6 +229,7 @@ class StdioMcp:
         self._stderr = b""
         self._initialized = False
         self._terminal = self._closing = self._exit_hook = None
+        self.tools_epoch = 0
 
     async def call(self, name: str, arguments: dict) -> dict:
         """Return the native CallToolResult, including any isError or image blocks."""
@@ -238,6 +239,16 @@ class StdioMcp:
             raise BrowserError("invalid_arguments", "Expected a tool name and an arguments object")
         try:
             return await _submit(self._call(name, arguments))
+        except asyncio.CancelledError:
+            await self.aclose()
+            raise
+
+    async def list_tools(self) -> list[dict]:
+        """Return the server's live tool definitions from tools/list."""
+        if os.getpid() != self._owner:
+            raise BrowserError("connection_lost", "MCP connection belongs to another process")
+        try:
+            return await _submit(self._list_tools())
         except asyncio.CancelledError:
             await self.aclose()
             raise
@@ -266,8 +277,7 @@ class StdioMcp:
         data = {"stderr": self._stderr.decode("utf-8", "replace")} if self._stderr else None
         return BrowserError(*self._terminal, outcome=outcome, data=data)
 
-    async def _call(self, name, arguments):
-        deadline = asyncio.get_running_loop().time() + self._timeout
+    async def _ensure_started(self, deadline):
         try:
             async with asyncio.timeout_at(deadline):
                 async with self._starting:
@@ -287,11 +297,47 @@ class StdioMcp:
         except BrowserError as exc:
             await asyncio.shield(self._end(exc.code, str(exc)))
             raise
+
+    async def _call(self, name, arguments):
+        deadline = asyncio.get_running_loop().time() + self._timeout
+        await self._ensure_started(deadline)
         result = await self._request("tools/call", {"name": name, "arguments": arguments}, deadline)
         if not isinstance(result.get("content"), list):
             await asyncio.shield(self._end("protocol_error", "MCP tool result has no content array"))
             raise self._closed_error("unknown")
         return result
+
+    async def _list_tools(self):
+        deadline = asyncio.get_running_loop().time() + self._timeout
+        await self._ensure_started(deadline)
+        tools = []
+        cursor = None
+        seen_cursors = set()
+        while True:
+            params = {"cursor": cursor} if cursor is not None else {}
+            result = await self._request("tools/list", params, deadline)
+            page = result.get("tools")
+            if not isinstance(page, list):
+                await asyncio.shield(self._end("protocol_error", "MCP tools/list result has no tools array"))
+                raise self._closed_error()
+            for item in page:
+                if (not isinstance(item, dict) or not isinstance(item.get("name"), str) or not item["name"]
+                        or ("inputSchema" in item and item["inputSchema"] is not None
+                            and not isinstance(item["inputSchema"], dict))):
+                    await asyncio.shield(self._end("protocol_error", "MCP tools/list returned an invalid tool definition"))
+                    raise self._closed_error()
+                tools.append(item)
+            next_cursor = result.get("nextCursor")
+            if next_cursor is None:
+                break
+            if not isinstance(next_cursor, str) or next_cursor in seen_cursors:
+                await asyncio.shield(self._end("protocol_error", "MCP tools/list returned an invalid pagination cursor"))
+                raise self._closed_error()
+            if not next_cursor:
+                break
+            seen_cursors.add(next_cursor)
+            cursor = next_cursor
+        return tools
 
     async def _initialize(self, deadline):
         loop = asyncio.get_running_loop()
@@ -382,6 +428,8 @@ class StdioMcp:
                 if self._pipes.stdin.get_write_buffer_size() > _MAX_FRAME:
                     raise ValueError("MCP peer is not reading client responses")
                 self._pipes.stdin.write(_frame({"jsonrpc": "2.0", "id": message["id"], **response}))
+            elif message["method"] == "notifications/tools/list_changed":
+                self.tools_epoch += 1
             return
         request_id = message.get("id")
         if type(request_id) is not int or request_id not in self._pending:
