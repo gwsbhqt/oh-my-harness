@@ -83,7 +83,7 @@ def test_viewport_refuses_an_existing_tab_before_connecting():
 def test_two_browsers_offer_identical_control_and_debug_schemas():
     cra, chrome = Browser("cra"), Browser("chrome")
     assert cra.tools() == chrome.tools()
-    assert len(CONTROL_SCHEMAS) == 34
+    assert len(CONTROL_SCHEMAS) == 35
     assert set(CONTROL_SCHEMAS) <= set(dir(cra))
     assert {"debug_trace_start", "debug_heap_snapshot"} <= set(dir(chrome))
     assert {"folder_create", "tabs_search"} <= set(chrome.capabilities()["unsupported"])

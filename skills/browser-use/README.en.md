@@ -27,15 +27,16 @@ async with skills.browser_use.cra as browser:
         await browser.tab_close(tabId=tab_id)
 ```
 
-Debug network requests in the same tab (using a running Chrome instance with `--remote-debugging-port=9222`; for Cra debugging, pass `"cra"` and that instance's debugging `endpoint`, and allow page JavaScript tools in Cra so the debugger can verify tab identity):
+Inspect styles and network requests in the same tab (using Cra; for Chrome, pass `"chrome"` and its `--remote-debugging-port=9222` endpoint):
 
 ```python
-async with skills.browser_use.Browser("chrome", endpoint="http://127.0.0.1:9222") as browser:
+async with skills.browser_use.cra as browser:
     opened = await browser.tab_open(url="https://example.com/")
     tab_id = opened["tabId"]
     try:
         snapshot = await browser.page_snapshot(tabId=tab_id)
-        requests = await browser.debug_network(tabId=tab_id)
+        styles = await browser.page_styles(tabId=tab_id, selector="main")
+        requests = await browser.page_network(tabId=tab_id)
     finally:
         await browser.tab_close(tabId=tab_id)
 ```

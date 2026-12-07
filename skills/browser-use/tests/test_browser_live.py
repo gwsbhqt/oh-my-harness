@@ -302,11 +302,10 @@ class LiveAcceptance(unittest.TestCase):
             await browser.page_wait(tabId=tab, text="Panel ready")
             for scope, expected in [([frame], 90), ([shadow], 120), ([frame, shadow], 150)]:
                 with self.subTest(scope=scope):
-                    target = {"tabId": tab, "scope": scope, "selector": "#probe"}
-                    styles = await browser.debug_css_styles(**target)
-                    rules = styles["structuredContent"]["matchedStyles"]["rules"]
-                    widths = [p["value"] for r in rules for p in r["properties"]
-                              if p["name"] == "width" and p["status"] == "active"]
+                    styles = await browser.page_styles(tabId=tab, selector="#probe")
+                    rules = styles["rules"]
+                    widths = [d["value"] for r in rules for d in r["declarations"]
+                              if d["name"] == "width" and not d.get("overridden")]
                     self.assertEqual(widths, [f"{expected}px"])
                     image = await browser.page_screenshot(tabId=tab, selector="#probe", format="png") if not scope else image
                     if not scope:
@@ -347,16 +346,16 @@ class LiveAcceptance(unittest.TestCase):
 
                 for tab, parcel in zip(tabs, parcels):
                     box = await self.element_ref(browser, tab, "textbox", "Parcel name")
-                    await browser.debug_network(tabId=tab)
+                    await browser.page_network(tabId=tab)
                     await browser.page_console(tabId=tab)
                     expected_width = 120 + int(desks[tab])
-                    styles = await browser.debug_css_styles(tabId=tab, selector="form button")
-                    rules = styles["structuredContent"]["matchedStyles"]["rules"]
-                    widths = {(rule["source"], prop["value"], prop["status"])
-                              for rule in rules if rule.get("source", "").startswith("parcels:")
-                              for prop in rule["properties"] if prop["name"] == "width"}
-                    self.assertEqual(widths, {("parcels:4", "90px", "overloaded"),
-                                              ("parcels:5", f"{expected_width}px", "active")})
+                    styles = await browser.page_styles(tabId=tab, selector="form button")
+                    rules = styles["rules"]
+                    widths = {(rule.get("line"), decl["value"], bool(decl.get("overridden")))
+                              for rule in rules if rule.get("source") == "inline <style>"
+                              for decl in rule["declarations"] if decl["name"] == "width"}
+                    self.assertEqual(widths, {(4, "90px", True),
+                                              (5, f"{expected_width}px", False)})
                     image = await browser.page_screenshot(tabId=tab, selector="form button", format="png")
                     blocks = [b for b in image["content"] if b.get("type") == "image"]
                     self.assertEqual(len(blocks), 1)
@@ -419,13 +418,12 @@ class LiveAcceptance(unittest.TestCase):
                     msgid = next(m["id"] for m in log["entries"] if m["text"] == receipt)
                     message = await browser.page_console(tabId=tab, id=msgid)
                     self.assertEqual(message["text"], receipt)
-                    network = (await browser.debug_network(tabId=tab))["structuredContent"]
-                    queries = [r for r in network["networkRequests"] if r["method"] == "POST"]
+                    network = await browser.page_network(tabId=tab)
+                    queries = [r for r in network["requests"] if r["method"] == "POST"]
                     expected_url = url.removesuffix("/parcels") + "/lookup/" + parcels[index]
                     self.assertEqual([r["url"] for r in queries], [expected_url])
                     self.assertEqual(queries[0]["status"], "200")
-                    result = await browser.debug_request(tabId=tab, reqid=queries[0]["requestId"])
-                    detail = result["structuredContent"]["networkRequest"]
+                    detail = await browser.page_network(tabId=tab, id=queries[0]["id"], body=True)
                     self.assertEqual(detail["url"], expected_url)
                     self.assertEqual(detail["requestBody"], desks[tab])
                     self.assertEqual(detail["responseBody"], receipt)

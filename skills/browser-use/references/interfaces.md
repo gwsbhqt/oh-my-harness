@@ -12,7 +12,7 @@
 | 定位、读取和等待 | `page_snapshot`、`page_read`、`page_wait` | 从快照选 `ref`。Google 控件标识在当前会话内转换为页面引用。分页使用返回的 `nextOffset`；Cra 下 `page_read(ref)` 可回读本次触碰输入框后的新增文字。等待的条件必须同时成立。 |
 | 交互 | `page_click`、`page_fill`、`page_type`、`page_press`、`page_hover`、`page_select`、`page_drag`、`page_scroll` | Chrome 使用 Google 官方输入工具。原生鼠标滚轮、`page_drag(path)` 和其他未提供的选项会明确拒绝。`page_fill` 表示替换，`page_type` 表示输入。 |
 | 导航与弹框 | `page_navigate`、`page_history`、`page_dialog` | 正在等待用户答复的原生网页弹框使用 `page_dialog`。Chrome 导航遇到离页确认时尽量保留原页并报告。 |
-| 页面证据 | `page_screenshot`、`page_console`、`page_network`、`page_evaluate` | 两端统一：`page_screenshot` 支持视口、`fullPage`、`ref`/`selector` 与 `jpeg`/`png`（内联 ≤1280px）；`page_console` 带消息 `id` 与预览，传 `id` 展开完整堆栈和嵌套对象（日常 Cra 无需开调试端口即可零 JS 执行）。样式级联、原生分辨率整页落盘 PNG、请求详情、视口模拟与故障模拟见下方 `debug_*`。 |
+| 页面证据 | `page_screenshot`、`page_console`、`page_network`、`page_styles`、`page_evaluate` | 两端统一：`page_screenshot` 支持视口、`fullPage`、`ref`/`selector` 与 `jpeg`/`png`（内联 ≤1280px）；`page_console(id)` 展开完整堆栈与嵌套对象；`page_styles(ref/selector)` 零 JS 返回计算样式与匹配的 CSS 级联规则；`page_network(id)` 返回脱敏头、重定向链、耗时与发起方（Cra 上 `body=true` 需开启「允许代理在页面运行 JavaScript」）。原生分辨率整页落盘 PNG、视口模拟、性能/堆快照与故障模拟见下方 `debug_*`。 |
 | 文件 | `page_upload`、`page_pdf`、`page_download`、`download_status`、`download_cancel` | Chrome 的同机上传有文件系统前提。Cra 的无窗口下载、导出 PDF 及下载管理仅在 Cra 侧可用。 |
 | 侧栏和空间 | `tab_move`、`tab_update`、`folder_create`、`history_search`、`site_notes` | Cra 根据其设置、权限和用户的空间执行。Chrome 对这些浏览器专用语义返回 `unsupported`。 |
 | 同一页的连续动作 | `page_batch` | 最多 50 个 `page_` 动作，所有步骤绑定外层 `tabId`，不允许嵌套批处理。一步失败后，保留已经完成的步骤并标记余项。 |
@@ -36,7 +36,7 @@ Cra 设置中打开「允许代理在页面运行 JavaScript」后，`page_evalu
 
 把表达式交给 `page_evaluate(tabId=tab, expression=...)`。成功时从 `result.value` 读取这个对象。复杂的异步状态可以用有超时的 `Promise` 观察并返回，普通文字或元素状态可直接用 `page_wait`。点击、填写和键盘输入使用 `page_click`、`page_fill` 和 `page_press`。
 
-网页刷新或导航到新文档会清除旧文档上的观察器。跨来源的 iframe 和样式表受浏览器同源规则限制。`getComputedStyle` 能读到生效的颜色，定位覆盖它的规则和来源行号可用 `debug_css_styles`。页面脚本运行时，载入当前文档的请求已经发出。脚本可以给随后由它发起的请求加测试标记。
+网页刷新或导航到新文档会清除旧文档上的观察器。跨来源的 iframe 和样式表受浏览器同源规则限制，而 `page_styles` 可在无需页面 JS 的情况下直接读取计算样式、级联覆写标记、来源行号与跨域样式表规则（`ref` 支持开放 Shadow DOM 与同源 iframe）。页面脚本运行时，载入当前文档的请求已经发出。脚本可以给随后由它发起的请求加测试标记。
 
 在隔离测试页上，Google 调试器给已绑定标签预设的请求头，可以随下一次导航的首个文档请求发出。另一来源的图片和后续导航也收到该标记，显式清除后才消失。这个验证使用无敏感信息的标记。设置请求头仅在独立的 Google 调试连接上验证，尚未作为 browser-use 接口发布。 官方的域名白名单会连其他来源的子资源一起拦截。目前缺少只给目标来源加标记、同时允许其他来源资源照常加载的上游选项。
 
@@ -55,27 +55,16 @@ Chrome 的 `humanize`、带修饰键的点击、右击、中击、三击、坐�
 | 动作 | 主要参数 | 结果 |
 |---|---|---|
 | `debug_viewport` | `tabId`，可选 `viewport` | 在本次新开的测试标签应用指定视口，省略 `viewport` 时恢复默认尺寸 |
-| `debug_css_styles` | `tabId`、`selector`，可选 `scope`、`pageSize` 和 `pageIdx` | Google 检查器列出的匹配规则、优先级和可得的来源行号 |
 | `debug_full_page_screenshot` | `tabId`、`filePath` | 保存整页原始 PNG，返回路径和实际像素尺寸 |
 | `debug_mock_json` | `tabId`、`url`、`json`，可选 `status`、`resourceType` | 为本次新开的回环开发页设置专用测试响应 |
 | `debug_mock_status`、`debug_mock_clear` | `tabId` | 核对命中及实际送达次数，或撤销规则 |
-| `debug_network` | `tabId`，可选 `resourceTypes`、`pageSize`、`pageIdx` | 当前页的请求与请求编号 |
-| `debug_request` | `tabId`、`reqid` | 同一页里该请求的详情。可选保存请求、响应文件 |
 | `debug_trace_start` | `tabId`，可选 `reload`、`autoStop` | 启动性能记录。自动停止时可同时传入 `filePath` |
 | `debug_trace_stop` | `tabId`，可选 `filePath` | 停止记录，返回摘要，可写文件 |
 | `debug_heap_snapshot` | `tabId`、`filePath` | 从目标页采集并保存内存快照 |
 
-元素调试默认从主文档查找。可选的 `scope` 从外到内逐层进入同源 iframe 或开放的 Shadow DOM。每一步的选择器和最终元素都须在各自范围内唯一匹配。目标还须能对应到 Google 无障碍快照的节点。控件名称相同也按实际 DOM 节点定位。
-
-```python
-scope = [{"kind": "frame", "selector": "iframe#editor"},
-         {"kind": "shadow", "selector": "format-toolbar"}]
-styles = await browser.debug_css_styles(tabId=tab, scope=scope, selector="button.save")
-```
-
 在本次会话用 `tab_open` 新开测试页后，可调用 `await browser.debug_viewport(tabId=tab, viewport="390x844x2,mobile,touch")` 模拟手机尺寸。宽、高以 CSS 像素计，`2` 为设备像素比。需要保留该标签时，在会话结束前用 `await browser.debug_viewport(tabId=tab)` 撤销。Google 切换时可能刷新该页，也会重置该页已有的弱网等其他模拟条件。网页自身的 viewport 声明会影响最终布局。
 
-Cra 模式用两端都能观察的随机文档标记验证同一页。完成或出错时清理标记，页面关闭或导航期间无法确认时停止调用。Chrome 模式复用当前连接的确切页号。不要把另一个标签的请求编号交给 `debug_request`，两个标签的请求编号可以都是 1。性能录制按浏览器实例独占，记录范围可包含该实例中的其他页面。网络详情、快照和性能文件可能包含所访问页面的实际数据，请选择合适的目标页与输出位置。
+Cra 模式用两端都能观察的随机文档标记验证同一页。完成或出错时清理标记，页面关闭或导航期间无法确认时停止调用。Chrome 模式复用当前连接的确切页号。性能录制按浏览器实例独占，记录范围可包含该实例中的其他页面。快照和性能文件可能包含所访问页面的实际数据，请选择合适的目标页与输出位置。
 
 ### 本机开发页的接口测试
 

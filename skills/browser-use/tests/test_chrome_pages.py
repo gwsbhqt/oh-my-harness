@@ -464,10 +464,50 @@ class PageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(changes["count"], 1)
         for fragment in ("reader", "fixture-value", "#secret"):
             self.assertNotIn(fragment, changes["requests"][0]["url"])
+        self.assertEqual(changes["requests"][0]["id"], 3)
+        self.assertTrue(changes["requests"][0]["hasMore"])
         self.assertEqual((await self.page_call("page_network"))["requests"], [])
+        self.google.replies["get_network_request"].append(native(networkRequest={
+            "requestId": 3, "method": "POST", "url": post["url"], "status": "200",
+            "requestHeaders": {"content-type": "application/json"},
+            "requestBody": "{\"k\":1}", "responseBody": "{\"ok\":true}",
+        }))
+        detail_no_body = await self.page_call("page_network", id=3)
+        self.assertEqual(detail_no_body["id"], 3)
+        self.assertEqual(detail_no_body["requestHeaders"], {"content-type": "application/json"})
+        self.assertNotIn("requestBody", detail_no_body)
+        self.google.replies["get_network_request"].append(native(networkRequest={
+            "requestId": 3, "method": "POST", "url": post["url"], "status": "200",
+            "requestBody": "{\"k\":1}", "responseBody": "{\"ok\":true}",
+        }))
+        detail_body = await self.page_call("page_network", id=3, body=True)
+        self.assertEqual(detail_body["responseBody"], "{\"ok\":true}")
+        for bad in ({"id": 3, "writesOnly": True}, {"id": 3, "clear": True}, {"id": 3, "resourceTypes": ["Fetch"]}, {"body": True}):
+            with self.assertRaises(BrowserError) as error:
+                await self.page_call("page_network", **bad)
+            self.assertEqual(error.exception.code, "invalid_arguments")
         requests.append(native(networkRequests=[post], pagination={"hasNextPage": True}))
         with self.assertRaises(BrowserError):
             await self.page_call("page_network", clear=True)
+
+    async def test_page_styles_supports_ref_and_rejects_ambiguous_target(self):
+        self.google.replies["take_snapshot"].append(native(snapshot={
+            "id": "1_1", "role": "button", "name": "Save",
+        }))
+        self.google.replies["get_css_styles"].append(native(matchedStyles={
+            "computed": {"color": "rgb(0, 0, 0)"},
+            "rules": [{"selector": ".save"}],
+        }))
+        snap = await self.page_call("page_snapshot")
+        ref = snap["elements"][0]["ref"]
+        res = await self.page_call("page_styles", ref=ref, limit=10)
+        self.assertEqual(res["computed"], {"color": "rgb(0, 0, 0)"})
+        self.assertEqual(res["rules"], [{"selector": ".save"}])
+        self.assertEqual(res["contentTrust"], "untrusted")
+        for bad in ({}, {"ref": ref, "selector": ".save"}):
+            with self.assertRaises(BrowserError) as error:
+                await self.page_call("page_styles", **bad)
+            self.assertEqual(error.exception.code, "invalid_arguments")
 
     async def test_console_clear_counts_new_repetitions_and_filters_warning_and_error(self):
         info = {"id": 1, "type": "log", "text": "Ready"}

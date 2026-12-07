@@ -389,8 +389,25 @@
   "page_network": {
     "type": "object",
     "properties": {
+      "body": {
+        "type": "boolean"
+      },
       "clear": {
         "type": "boolean"
+      },
+      "id": {
+        "maximum": 1000000000,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "resourceTypes": {
+        "items": {
+          "maxLength": 32,
+          "type": "string"
+        },
+        "maxItems": 20,
+        "minItems": 1,
+        "type": "array"
       },
       "tabId": {
         "type": "string"
@@ -563,6 +580,51 @@
         "type": "string"
       },
       "value": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "tabId"
+    ],
+    "additionalProperties": false
+  },
+  "page_styles": {
+    "type": "object",
+    "properties": {
+      "includeInherited": {
+        "type": "boolean"
+      },
+      "includeUserAgent": {
+        "type": "boolean"
+      },
+      "limit": {
+        "maximum": 100,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "offset": {
+        "maximum": 10000000,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "properties": {
+        "items": {
+          "maxLength": 128,
+          "type": "string"
+        },
+        "maxItems": 50,
+        "minItems": 1,
+        "type": "array"
+      },
+      "ref": {
+        "maxLength": 100,
+        "type": "string"
+      },
+      "selector": {
+        "maxLength": 2048,
+        "type": "string"
+      },
+      "tabId": {
         "type": "string"
       }
     },

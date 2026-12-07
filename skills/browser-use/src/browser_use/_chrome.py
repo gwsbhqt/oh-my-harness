@@ -18,7 +18,7 @@ from .protocol import BrowserError
 CHROME_TOOLS = (frozenset(INPUT_TOOLS) - {"page_scroll"}) | {
     "tabs_list", "tab_open", "tab_close", "tab_show", "page_read", "page_snapshot",
     "page_wait", "page_navigate", "page_history", "page_dialog", "page_screenshot",
-    "page_network", "page_console", "page_evaluate",
+    "page_network", "page_console", "page_styles", "page_evaluate",
 }
 _INTERACTIVE = {
     "button", "link", "textbox", "searchbox", "combobox", "checkbox", "radio", "switch",
@@ -588,9 +588,35 @@ class ChromeControl:
         return rows
 
     async def _network(self, page_id, args):
+        if "id" in args:
+            if any(key in args for key in ("writesOnly", "clear", "resourceTypes")):
+                raise BrowserError("invalid_arguments", "id doesn't go with writesOnly, clear or resourceTypes.")
+            reply = await self.google("get_network_request", {"pageId": page_id, "reqid": args["id"]})
+            data = _structured("get_network_request", reply)
+            req = data.get("networkRequest") if isinstance(data.get("networkRequest"), dict) else data
+            out = {
+                "id": req.get("requestId", args["id"]),
+                "method": req.get("method", ""),
+                "url": redacted_url(req.get("url", "")),
+                "contentTrust": "untrusted",
+            }
+            if req.get("status") is not None:
+                out["status"] = str(req["status"])
+            for key in ("requestHeaders", "responseHeaders"):
+                if isinstance(req.get(key), dict):
+                    out[key] = req[key]
+            if args.get("body"):
+                for key in ("requestBody", "responseBody"):
+                    if req.get(key) is not None:
+                        out[key] = req[key]
+            return out
+        if "body" in args:
+            raise BrowserError("invalid_arguments", "body needs id.")
         tab = self._tab(page_id)
-        rows = await self._log_rows("list_network_requests", "networkRequests",
-                                    {"pageId": page_id, "includePreservedRequests": True}, "No requests found.")
+        params = {"pageId": page_id, "includePreservedRequests": True}
+        if args.get("resourceTypes"):
+            params["resourceTypes"] = [t.lower() for t in args["resourceTypes"]]
+        rows = await self._log_rows("list_network_requests", "networkRequests", params, "No requests found.")
         if any(type(row.get("requestId")) is not int or not all(isinstance(row.get(key), str)
                for key in ("url", "method", "status")) for row in rows):
             raise _bad_reply("list_network_requests", "Invalid request identity or summary.")
@@ -601,7 +627,7 @@ class ChromeControl:
             for row in rows:
                 if row["requestId"] <= start or (args.get("writesOnly") and row["method"] not in {"POST", "PUT", "PATCH", "DELETE"}):
                     continue
-                requests.append({"method": row["method"], "url": redacted_url(row["url"]), "status": row["status"]})
+                requests.append({"id": row["requestId"], "method": row["method"], "url": redacted_url(row["url"]), "status": row["status"], "hasMore": True})
         result = {"requests": requests[-100:], "count": len(requests), "contentTrust": "untrusted",
                   "captureScope": "Retained Chrome DevTools requests since the first call. The summary omits resource type."}
         if start is None:
@@ -613,6 +639,24 @@ class ChromeControl:
         if start is None or args.get("clear"):
             tab.network_cursor = max(start if start is not None else -1, latest)
         return result
+
+    async def _styles(self, page_id, args):
+        if ("ref" in args) == ("selector" in args):
+            raise BrowserError("invalid_arguments", "Give one target: ref or selector.")
+        uid = await self.uid_for(page_id, args["ref"]) if "ref" in args else await snapshot_selector_uid(self.google, page_id, args["selector"])
+        params = {"pageId": page_id, "uid": uid}
+        if "limit" in args:
+            params["pageSize"] = args["limit"]
+        if "offset" in args:
+            params["pageIdx"] = args["offset"] // max(1, args.get("limit", 30))
+        reply = await self.google("get_css_styles", params)
+        data = _structured("get_css_styles", reply)
+        matched = data.get("matchedStyles") if isinstance(data.get("matchedStyles"), dict) else data
+        rules = matched.get("rules") if isinstance(matched.get("rules"), list) else []
+        out = {"rules": rules, "ruleCount": len(rules), "contentTrust": "untrusted"}
+        if isinstance(matched.get("computed"), dict):
+            out["computed"] = matched["computed"]
+        return out
 
     async def _console(self, page_id, args):
         if "id" in args:
@@ -698,6 +742,8 @@ class ChromeControl:
                 return await self._network(page_id, arguments)
             if name == "page_console":
                 return await self._console(page_id, arguments)
+            if name == "page_styles":
+                return await self._styles(page_id, arguments)
             if name == "page_dialog":
                 params = {k: v for k, v in arguments.items() if k != "tabId"}
                 if params["action"] == "dismiss" and "promptText" in params:

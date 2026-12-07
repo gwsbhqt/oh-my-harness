@@ -14,27 +14,13 @@ import sys
 from urllib.parse import urlsplit
 
 from .capture import save_full_page
-from ._chrome import _evaluate, snapshot_selector_uid
+from ._chrome import _evaluate
 from .protocol import BrowserError, mcp_result, validate
 
 
 _PAGE = {"type": "string", "minLength": 1, "description": "The tabId returned by the control backend."}
 _PATH = {"type": "string", "minLength": 1}
 _BOOL = {"type": "boolean"}
-_SELECTOR = {"type": "string", "minLength": 1,
-             "description": "在选定范围中唯一匹配、且 Google 无障碍快照可定位的元素。"}
-_SCOPE = {"type": "array", "description": "从主文档开始依次进入同源 iframe 或开放的 Shadow DOM。",
-          "items": {"type": "object", "required": ["kind", "selector"], "additionalProperties": False,
-                    "properties": {"kind": {"type": "string", "enum": ["frame", "shadow"]},
-                                   "selector": {"type": "string", "minLength": 1}}}}
-_PAGING = {
-    "pageSize": {"type": "integer", "minimum": 1},
-    "pageIdx": {"type": "integer", "minimum": 0, "description": "Zero-based index. Requires pageSize."},
-}
-_RESOURCE_TYPES = (
-    "document stylesheet image media font script texttrack xhr fetch prefetch eventsource "
-    "manifest signedexchange ping cspviolationreport preflight fedcm other"
-).split()
 
 
 def _schema(description, properties, *required):
@@ -49,18 +35,10 @@ DEBUG_SCHEMAS = {
     "debug_full_page_screenshot": _schema("Save a full-page, native-resolution PNG.", {
         "filePath": {**_PATH, "description": "Absolute new .png file in an existing local directory."},
     }, "filePath"),
-    "debug_network": _schema("List network requests collected for this tab.", {
-        **_PAGING, "resourceTypes": {"type": "array", "items": {"type": "string", "enum": _RESOURCE_TYPES}},
-        "includePreservedRequests": _BOOL,
-    }),
     "debug_viewport": _schema("设置本次新开测试页的视口，省略 viewport 时恢复默认尺寸。", {
         "viewport": {"type": "string", "minLength": 1,
                      "description": "Google 视口格式，例如 390x844x2,mobile,touch。可能刷新页面并重置该页其他模拟条件。"},
     }),
-    "debug_css_styles": _schema("读取普通网页元素匹配的 CSS 规则和样式。", {
-        "selector": _SELECTOR, "scope": _SCOPE, "pageSize": {**_PAGING["pageSize"], "default": 10},
-        "pageIdx": {"type": "integer", "minimum": 0, "default": 0, "description": "从 0 开始的页码。"},
-    }, "selector"),
     "debug_mock_json": _schema("为本次新开的本机开发页设置一条 JSON 测试响应。仅适合 GET/HEAD 接口。", {
         "url": {"type": "string", "minLength": 1, "description": "与开发页同源的确切 HTTP(S) 接口地址。主机须为回环 IP 或 localhost。"},
         "json": {"description": "返回给本机开发页面的 JSON 值。"},
@@ -70,10 +48,6 @@ DEBUG_SCHEMAS = {
     }, "url", "json"),
     "debug_mock_status": _schema("核对此测试响应在页面上的命中、错误和送达次数。", {}),
     "debug_mock_clear": _schema("只撤销本次会话为该开发页设置的测试响应。", {}),
-    "debug_request": _schema("Inspect a request listed for this tab.", {
-        "reqid": {"type": "integer", "minimum": 1, "description": "requestId from debug_network for the same tab."},
-        "requestFilePath": _PATH, "responseFilePath": _PATH,
-    }, "reqid"),
     "debug_trace_start": _schema("Start the browser-wide performance recorder from this tab. Only one recording can run.", {
         "reload": {"type": "boolean", "default": False},
         "autoStop": {"type": "boolean", "default": False, "description": "Stop after about five seconds and return the trace summary."},
@@ -85,8 +59,7 @@ DEBUG_SCHEMAS = {
 }
 DEBUG_TOOLS = frozenset(DEBUG_SCHEMAS)
 _GOOGLE = {
-    "debug_viewport": "emulate", "debug_network": "list_network_requests",
-    "debug_css_styles": "get_css_styles", "debug_request": "get_network_request",
+    "debug_viewport": "emulate",
     "debug_trace_start": "performance_start_trace", "debug_trace_stop": "performance_stop_trace",
     "debug_heap_snapshot": "take_heapsnapshot",
 }
@@ -370,8 +343,6 @@ class Debugger:
                         if not self._mocks.has(page_id):
                             self._mock_pages.pop(tab_id, None)
                 return {**mcp_result(value), "structuredContent": value}
-        if name == "debug_network" and "pageIdx" in options and "pageSize" not in options:
-            raise BrowserError("invalid_arguments", "pageIdx requires pageSize.")
         if name == "debug_trace_start":
             options.setdefault("reload", False)
             options.setdefault("autoStop", False)
@@ -396,8 +367,6 @@ class Debugger:
         if name == "debug_full_page_screenshot":
             image = await save_full_page(self._inspect, page_id, options["filePath"])
             return {**mcp_result(image), "structuredContent": image}
-        if "selector" in options:
-            options["uid"] = await snapshot_selector_uid(self._inspect, page_id, options.pop("selector"), options.pop("scope", None))
         result = await self._google(_GOOGLE[name], {"pageId": page_id, **options})
         _check_connection(result)
         if name in {"debug_trace_start", "debug_trace_stop"}:

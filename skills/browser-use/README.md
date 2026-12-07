@@ -27,15 +27,16 @@ async with skills.browser_use.cra as browser:
         await browser.tab_close(tabId=tab_id)
 ```
 
-在同一个标签上调试网络请求（以已开启调试端口 `9222` 的本机 Chrome 为例；调试 Cra 时传入 `"cra"` 与对应实例的 `endpoint`，并在 Cra 中允许页面 JavaScript 工具以核对目标标签）：
+在同一个标签上检查样式与网络请求（以本机 Cra 为例；Chrome 需开启 `--remote-debugging-port=9222`）：
 
 ```python
-async with skills.browser_use.Browser("chrome", endpoint="http://127.0.0.1:9222") as browser:
+async with skills.browser_use.cra as browser:
     opened = await browser.tab_open(url="https://example.com/")
     tab_id = opened["tabId"]
     try:
         snapshot = await browser.page_snapshot(tabId=tab_id)
-        requests = await browser.debug_network(tabId=tab_id)
+        styles = await browser.page_styles(tabId=tab_id, selector="main")
+        requests = await browser.page_network(tabId=tab_id)
     finally:
         await browser.tab_close(tabId=tab_id)
 ```

@@ -34,16 +34,17 @@ async with skills.browser_use.cra as browser:
 
 ## 调试同一张网页
 
-在 Cra 与 Chrome 上，`page_console(id=...)` 与 `page_screenshot(fullPage/ref/selector/format)` 均已统一：日常已登录 Cra 无需开启调试端口即可直接按 `id` 展开 3 层嵌套对象与完整调用栈，或截取整页/元素内联 PNG（最长边 ≤1280px）。需要更深的 DevTools 能力时，在带调试端口的实例上使用同一张标签的 `tabId`：`debug_css_styles` 查样式来源，`debug_full_page_screenshot` 把整页原图保存为 PNG，`compare_screenshots` 在本机比较两张图，`debug_network` 配合 `debug_request` 展开请求。性能记录和内存快照也使用 Google 官方调试器。Cra 还需允许在当前页运行 JavaScript，以核对目标。新开测试页可用 `debug_viewport` 切换手机尺寸。查看嵌套控件时，把 `scope` 传给 `debug_css_styles`。[用法示例](references/interfaces.md#调试)
+在 Cra 与 Chrome 上，`page_console(id=...)`、`page_screenshot(fullPage/ref/selector/format)`、`page_styles(ref/selector)` 与 `page_network(id/resourceTypes/body)` 均已统一：日常已登录 Cra 无需开启调试端口即可直接按 `id` 展开 3 层嵌套对象与完整调用栈、截取整页/元素内联 PNG（最长边 ≤1280px）、零 JS 检查计算样式与 CSS 级联（支持穿透开放 Shadow DOM 与同源 iframe `ref`），并按请求 `id` 查看脱敏请求头/重定向链/耗时与发起方；传 `body=true` 读取有界脱敏文本请求/响应正文时，Cra 侧需在设置中开启「允许代理在页面运行 JavaScript」。需要更深的 DevTools 能力时，在带调试端口的实例上使用同一张标签的 `tabId`：`debug_full_page_screenshot` 把整页原图保存为 PNG，`compare_screenshots` 在本机比较两张图，性能记录和内存快照也使用 Google 官方调试器，新开测试页可用 `debug_viewport` 切换手机尺寸。[用法示例](references/interfaces.md#调试)
 
 测试本机开发页面的空态和错误态时，在同一个 `Browser` 会话内新开测试标签，使用 `debug_mock_json`、`debug_mock_status` 和 `debug_mock_clear`。可用接口和实际命中条件见[测试响应与画面对比](references/interfaces.md#本机开发页的接口测试)。
 
 ```python
-async with skills.browser_use.chrome as browser:
+async with skills.browser_use.cra as browser:
     opened = await browser.tab_open(url="https://example.com/")
     tab = opened["tabId"]
     try:
-        result = await browser.debug_network(tabId=tab)
+        styles = await browser.page_styles(tabId=tab, selector="main")
+        requests = await browser.page_network(tabId=tab)
     finally:
         await browser.tab_close(tabId=tab)
 ```

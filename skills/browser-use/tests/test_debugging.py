@@ -61,8 +61,8 @@ class CraBindingTests(unittest.IsolatedAsyncioTestCase):
                 google = listed(pages(9, 2), evaluated(None, structure_flag), evaluated("owner-proof", structure_flag), result)
                 cra = AsyncMock(side_effect=[native(True), native("page-two")])
                 debug = Debugger(google, cra=cra)
-                args = {"tabId": "task-b", "resourceTypes": ["fetch"], "pageSize": 3, "pageIdx": 0}
-                self.assertIs(await debug.call("debug_network", args), result)
+                args = {"tabId": "task-b", "filePath": "fixture.heapsnapshot"}
+                self.assertIs(await debug.call("debug_heap_snapshot", args), result)
                 self.assertEqual(args["tabId"], "task-b")
                 self.assertEqual(google.await_args_list[0], call("list_pages", {}))
                 probes = google.await_args_list[2:4]
@@ -72,8 +72,8 @@ class CraBindingTests(unittest.IsolatedAsyncioTestCase):
                     self.assertNotIn("owner-proof", probe.args[1]["function"])
                     self.assertIs(probe.args[1]["waitForStableDom"], False)
                     self.assertEqual(probe.args[1]["dialogAction"], "")
-                self.assertEqual(google.await_args_list[-1], call("list_network_requests", {
-                    "pageId": 2, "resourceTypes": ["fetch"], "pageSize": 3, "pageIdx": 0,
+                self.assertEqual(google.await_args_list[-1], call("take_heapsnapshot", {
+                    "pageId": 2, "filePath": "fixture.heapsnapshot",
                 }))
                 self.assertEqual([c.args[1]["tabId"] for c in cra.await_args_list], ["task-b", "task-b"])
 
@@ -94,7 +94,7 @@ class CraBindingTests(unittest.IsolatedAsyncioTestCase):
                 google = listed(pages(42), evaluated("owner-proof"))
                 cra = AsyncMock(side_effect=[native(True), native(answer)])
                 with self.assertRaisesRegex(BrowserError, "did not confirm"):
-                    await Debugger(google, cra=cra).call("debug_network", {"tabId": "task-a"})
+                    await Debugger(google, cra=cra).call("debug_trace_start", {"tabId": "task-a"})
                 self.assertEqual(google.await_count, 3)
 
     async def test_each_call_rebinds_the_same_tab_after_page_ids_change(self):
@@ -103,9 +103,9 @@ class CraBindingTests(unittest.IsolatedAsyncioTestCase):
         cra = AsyncMock(side_effect=[native(True), native("a"), native(True), native("c")])
         debug = Debugger(google, cra=cra)
         with patch("browser_use.debugging.secrets.token_hex", side_effect=["key-1", "owner-1", "a", "key-2", "owner-2", "b", "c"]):
-            await debug.call("debug_network", {"tabId": "task-a"})
-            await debug.call("debug_network", {"tabId": "task-a"})
-        ids = [c.args[1]["pageId"] for c in google.await_args_list if c.args[0] == "list_network_requests"]
+            await debug.call("debug_heap_snapshot", {"tabId": "task-a", "filePath": "a.heapsnapshot"})
+            await debug.call("debug_heap_snapshot", {"tabId": "task-a", "filePath": "b.heapsnapshot"})
+        ids = [c.args[1]["pageId"] for c in google.await_args_list if c.args[0] == "take_heapsnapshot"]
         self.assertEqual(ids, [2, 7])
 
     async def test_cra_untouched_until_google_has_valid_structured_page_list(self):
@@ -115,7 +115,7 @@ class CraBindingTests(unittest.IsolatedAsyncioTestCase):
                 cra = AsyncMock()
                 google = AsyncMock(side_effect=[failure])
                 with self.assertRaises(BrowserError):
-                    await Debugger(google, cra=cra).call("debug_network", {"tabId": "task-b"})
+                    await Debugger(google, cra=cra).call("debug_heap_snapshot", {"tabId": "task-b", "filePath": "a.heapsnapshot"})
                 cra.assert_not_awaited()
 
     async def test_lost_install_reply_attempts_owned_cleanup_once(self):
@@ -123,7 +123,7 @@ class CraBindingTests(unittest.IsolatedAsyncioTestCase):
         lost = BrowserError("connection_failed", "Lost install reply", outcome="unknown")
         cra = AsyncMock(side_effect=[lost, native(None)])
         with self.assertRaises(BrowserError) as error:
-            await Debugger(google, cra=cra).call("debug_network", {"tabId": "task-a"})
+            await Debugger(google, cra=cra).call("debug_heap_snapshot", {"tabId": "task-a", "filePath": "a.heapsnapshot"})
         self.assertIs(error.exception, lost)
         self.assertEqual(cra.await_count, 2)
         self.assertIn("marker.finish()", cra.await_args.args[1]["expression"])
@@ -135,7 +135,7 @@ class CraBindingTests(unittest.IsolatedAsyncioTestCase):
                 google = listed(pages(2), probe)
                 cra = AsyncMock(side_effect=[native(True), native(None)])
                 with self.assertRaises(BrowserError):
-                    await Debugger(google, cra=cra).call("debug_network", {"tabId": "task-b"})
+                    await Debugger(google, cra=cra).call("debug_heap_snapshot", {"tabId": "task-b", "filePath": "a.heapsnapshot"})
                 self.assertEqual(cra.await_count, 2)
                 self.assertEqual(google.await_count, 3)
 
@@ -143,7 +143,7 @@ class CraBindingTests(unittest.IsolatedAsyncioTestCase):
         google = listed(pages(3), BrowserError("tool_error", "Probe interrupted"))
         cra = AsyncMock(side_effect=[native(True), BrowserError("tool_error", "Tab closed")])
         with self.assertRaises(BrowserError) as error:
-            await Debugger(google, cra=cra).call("debug_network", {"tabId": "task-a"})
+            await Debugger(google, cra=cra).call("debug_heap_snapshot", {"tabId": "task-a", "filePath": "a.heapsnapshot"})
         self.assertIn("Probe interrupted", str(error.exception))
         self.assertIn("Tab closed", str(error.exception))
         self.assertEqual(google.await_count, 3)
@@ -160,7 +160,7 @@ class CraBindingTests(unittest.IsolatedAsyncioTestCase):
         google = listed(listing, evaluated("owner-proof"), receipt("result"))
         cra = AsyncMock(side_effect=[native(True), native("challenge")])
         with tokens("challenge"):
-            await Debugger(google, cra=cra).call("debug_network", {"tabId": "task-a"})
+            await Debugger(google, cra=cra).call("debug_heap_snapshot", {"tabId": "task-a", "filePath": "a.heapsnapshot"})
         probes = [c.args[1]["pageId"] for c in google.await_args_list if c.args[0] == "evaluate_script"]
         self.assertEqual(probes, [11])
 
@@ -172,8 +172,8 @@ class CraBindingTests(unittest.IsolatedAsyncioTestCase):
                         evaluated("owner-proof"), receipt("result"))
         cra = AsyncMock(side_effect=[native(True), native("live")])
         with tokens("closed", "blocked", "live"):
-            await Debugger(google, cra=cra).call("debug_network", {"tabId": "task-a"})
-        self.assertEqual(google.await_args, call("list_network_requests", {"pageId": 7}))
+            await Debugger(google, cra=cra).call("debug_heap_snapshot", {"tabId": "task-a", "filePath": "a.heapsnapshot"})
+        self.assertEqual(google.await_args, call("take_heapsnapshot", {"pageId": 7, "filePath": "a.heapsnapshot"}))
         self.assertNotIn("handle_dialog", [c.args[0] for c in google.await_args_list])
 
     async def test_cancelled_probe_releases_marker_and_propagates_cancellation(self):
@@ -187,7 +187,7 @@ class CraBindingTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.Future()
 
         cra = AsyncMock(side_effect=[native(True), native(None)])
-        task = asyncio.create_task(Debugger(google, cra=cra).call("debug_network", {"tabId": "task-a"}))
+        task = asyncio.create_task(Debugger(google, cra=cra).call("debug_heap_snapshot", {"tabId": "task-a", "filePath": "a.heapsnapshot"}))
         await asyncio.wait_for(started.wait(), timeout=2)
         task.cancel()
         with self.assertRaises(asyncio.CancelledError):
@@ -196,37 +196,32 @@ class CraBindingTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ElementDebugTests(unittest.IsolatedAsyncioTestCase):
-    async def test_styles_use_the_bound_page_and_exact_node_on_both_browsers(self):
-        styles = receipt('Styles for #parcel (uid: "3_6"):', pagination={"currentPage": 1, "hasPreviousPage": True},
-                         matchedStyles={"element": {"uid": "3_6", "selector": "#parcel"}, "rules": []})
-        options = {"pageIdx": 1, "pageSize": 3}
-        for target in ("chrome", "cra"):
-            with self.subTest(target=target), tokens("neighbor", "requested"):
-                listing = pages(6, 23)
-                probes = [evaluated(None), evaluated("owner-proof")] if target == "cra" else []
-                google = listed(listing, *probes, button_snapshot("3_1", "3_6"), evaluated(1), evaluated(1), styles)
-                cra = AsyncMock(side_effect=[native(True), native("requested")])
-                with patch.object(Browser, "_google", google), patch.object(Browser, "_cra", cra):
-                    async with Browser(target) as browser:
-                        tab = "task-b" if target == "cra" else (await browser.tabs_list())[1]["id"]
-                        result = await browser.call("debug_css_styles", tabId=tab, selector="#parcel", **options)
-                self.assertIs(result, styles)
-                snapshot, count, match, dispatch = google.await_args_list[-4:]
-                self.assertEqual(snapshot, call("take_snapshot", {"pageId": 23}))
-                for probe in (count, match):
-                    self.assertEqual(probe.args[0], "evaluate_script")
-                    self.assertEqual(probe.args[1]["pageId"], 23)
-                    self.assertIn('document.querySelectorAll("#parcel")', probe.args[1]["function"])
-                self.assertEqual(match.args[1]["args"], ["3_1", "3_6"])
-                self.assertEqual(dispatch, call("get_css_styles", {"pageId": 23, "uid": "3_6", **options}))
-                if target == "cra":
-                    self.assertEqual([c.args[1]["tabId"] for c in cra.await_args_list], [tab, tab])
+    async def test_styles_use_chrome_page_styles_on_chrome(self):
+        styles = receipt('Styles for #parcel (uid: "3_6"):',
+                         matchedStyles={"element": {"uid": "3_6", "selector": "#parcel"}, "rules": [{"selector": "#parcel"}]})
+        google = listed(pages(6, 23), button_snapshot("3_1", "3_6"), evaluated(1), evaluated(1), styles)
+        with patch.object(Browser, "_google", google):
+            async with Browser("chrome") as browser:
+                tab = (await browser.tabs_list())[1]["id"]
+                result = await browser.call("page_styles", tabId=tab, selector="#parcel", offset=3, limit=3)
+        self.assertEqual(result["ruleCount"], 1)
+        self.assertEqual(result["contentTrust"], "untrusted")
+        snapshot, count, match, dispatch = google.await_args_list[-4:]
+        self.assertEqual(snapshot, call("take_snapshot", {"pageId": 23}))
+        for probe in (count, match):
+            self.assertEqual(probe.args[0], "evaluate_script")
+            self.assertEqual(probe.args[1]["pageId"], 23)
+            self.assertIn('document.querySelectorAll("#parcel")', probe.args[1]["function"])
+        self.assertEqual(match.args[1]["args"], ["3_1", "3_6"])
+        self.assertEqual(dispatch, call("get_css_styles", {"pageId": 23, "uid": "3_6", "pageSize": 3, "pageIdx": 1}))
 
     @unittest.skipUnless(shutil.which("node"), "Requires Node.js to exercise the DOM identity probe")
     async def test_probe_checks_identity_attachment_and_main_document(self):
-        google = AsyncMock(side_effect=[button_snapshot("3_1", "3_6"), evaluated(1), evaluated(1), receipt("Styles")])
-        debug = Debugger(google, chrome_page_id=AsyncMock(return_value=23))
-        await debug.call("debug_css_styles", {"tabId": "task-b", "selector": "#parcel"})
+        from browser_use._chrome import snapshot_selector_uid
+
+        google = AsyncMock(side_effect=[button_snapshot("3_1", "3_6"), evaluated(1), evaluated(1)])
+        uid = await snapshot_selector_uid(google, 23, "#parcel")
+        self.assertEqual(uid, "3_6")
         functions = [c.args[1]["function"] for c in google.await_args_list if c.args[0] == "evaluate_script"]
         script = """
           const [count, match] = JSON.parse(require('node:fs').readFileSync(0, 'utf8')).map(source => eval(`(${source})`));
@@ -253,6 +248,8 @@ class ElementDebugTests(unittest.IsolatedAsyncioTestCase):
 
     @unittest.skipUnless(shutil.which("node"), "Requires Node.js to exercise the scoped DOM identity probe")
     async def test_nested_scope_proves_each_iframe_before_matching_shadow_content(self):
+        from browser_use._chrome import snapshot_selector_uid
+
         snapshot = button_snapshot("main")
         for uid in ("neighbor", "desk"):
             document = button_snapshot(uid + "-light", uid + "-shadow")["structuredContent"]["snapshot"]
@@ -261,12 +258,11 @@ class ElementDebugTests(unittest.IsolatedAsyncioTestCase):
             })
         scope = [{"kind": "shadow", "selector": "#shell"}, {"kind": "frame", "selector": ".desk"},
                  {"kind": "shadow", "selector": ".panel"}]
-        google = AsyncMock(side_effect=[snapshot, evaluated(None), evaluated(1), evaluated(1), receipt("Styles")])
-        debug = Debugger(google, chrome_page_id=AsyncMock(return_value=23))
-        await debug.call("debug_css_styles", {"tabId": "task-b", "scope": scope, "selector": "button"})
+        google = AsyncMock(side_effect=[snapshot, evaluated(None), evaluated(1), evaluated(1)])
+        uid = await snapshot_selector_uid(google, 23, "button", scope)
+        self.assertEqual(uid, "desk-shadow")
         probes = [c.args[1] for c in google.await_args_list if c.args[0] == "evaluate_script"]
         self.assertEqual([p.get("args", []) for p in probes], [[], ["neighbor", "desk"], ["desk-light", "desk-shadow"]])
-        self.assertEqual(google.await_args, call("get_css_styles", {"pageId": 23, "uid": "desk-shadow"}))
 
         script = """
           const assert = require('node:assert/strict');
@@ -314,16 +310,18 @@ class ElementDebugTests(unittest.IsolatedAsyncioTestCase):
                        capture_output=True, text=True, check=True)
 
     async def test_failed_scope_does_not_send_the_debug_request(self):
+        from browser_use._chrome import snapshot_selector_uid
+
         failure = {"code": "unsupported_target", "message": "Scope step 1 requires an open shadow root."}
         google = AsyncMock(side_effect=[button_snapshot("main"), evaluated(failure)])
-        debug = Debugger(google, chrome_page_id=AsyncMock(return_value=23))
         with self.assertRaisesRegex(BrowserError, "open shadow root") as error:
-            await debug.call("debug_css_styles", {"tabId": "task-b", "scope": [{"kind": "shadow", "selector": "#closed"}],
-                                                  "selector": "button"})
+            await snapshot_selector_uid(google, 23, "button", [{"kind": "shadow", "selector": "#closed"}])
         self.assertEqual((error.exception.code, error.exception.outcome), ("unsupported_target", "not_sent"))
         self.assertEqual([c.args[0] for c in google.await_args_list], ["take_snapshot", "evaluate_script"])
 
     async def test_unproven_element_never_sends_a_style_request(self):
+        from browser_use._chrome import snapshot_selector_uid
+
         snapshot = button_snapshot("3_1")
         cases = [
             ("invalid_target", [snapshot, evaluated(-1)]),
@@ -333,34 +331,21 @@ class ElementDebugTests(unittest.IsolatedAsyncioTestCase):
             ("unsupported_target", [snapshot, evaluated(1), evaluated(-1)]),
             ("unsupported_target", [snapshot, evaluated(1), BrowserError("tool_error", "Element with uid 3_1 no longer exists on the page.")]),
             ("unsupported", [receipt('uid=3_1 button "Look up"')]),
-            ("connection_changed", [snapshot, evaluated(1), {**evaluated(0), "structuredContent": {"reconnected": True}}]),
-            ("connection_changed", [snapshot, evaluated(1), BrowserError("tool_error", "Element uid not found on page 23",
-                                                                     data=receipt("new connection", reconnected=True))]),
         ]
         for error_code, replies in cases:
             with self.subTest(error=error_code, replies=len(replies)):
                 google = AsyncMock(side_effect=replies)
-                debug = Debugger(google, chrome_page_id=AsyncMock(return_value=23))
                 with self.assertRaises(BrowserError) as error:
-                    await debug.call("debug_css_styles", {"tabId": "task-b", "selector": ".parcel"})
+                    await snapshot_selector_uid(google, 23, ".parcel")
                 self.assertEqual((error.exception.code, error.exception.outcome), (error_code, "not_sent"))
                 self.assertTrue(all(c.args[0] in {"take_snapshot", "evaluate_script"} for c in google.await_args_list))
 
-    async def test_native_refusal_is_preserved_without_another_capture(self):
-        raw = {**receipt("Element is no longer available."), "isError": True}
-        failure = BrowserError("tool_error", raw["content"][0]["text"], outcome="unknown", data=raw)
-        google = AsyncMock(side_effect=[button_snapshot("3_6"), evaluated(1), evaluated(0), failure])
-        debug = Debugger(google, chrome_page_id=AsyncMock(return_value=23))
-        with self.assertRaises(BrowserError) as error:
-            await debug.call("debug_css_styles", {"tabId": "task-b", "selector": "#parcel"})
-        self.assertIs(error.exception.data, raw)
-        self.assertEqual(google.await_count, 4)
-
-    async def test_old_chrome_ref_still_dispatches_after_debug_snapshot(self):
+    async def test_old_chrome_ref_still_dispatches_after_page_styles(self):
         listing = pages(23)
         snapshot = button_snapshot("3_1", "3_6")
+        styles = receipt("Styles", matchedStyles={"rules": [{"selector": "#parcel"}]})
         google = AsyncMock(side_effect=[
-            listing, listing, snapshot, listing, snapshot, evaluated(1), evaluated(1), receipt("Styles"),
+            listing, listing, snapshot, listing, snapshot, evaluated(1), evaluated(1), styles,
             listing, evaluated({"timeOrigin": 7}), receipt("Hovered"),
             evaluated({"counts": {"mousemove": 1}, "target": "button", "hovered": True}), evaluated(True),
         ])
@@ -369,41 +354,19 @@ class ElementDebugTests(unittest.IsolatedAsyncioTestCase):
                 tab = (await browser.tabs_list())[0]["id"]
                 original = await browser.page_snapshot(tabId=tab, interactive=True)
                 ref = original["elements"][0]["ref"]
-                await browser.debug_css_styles(tabId=tab, selector="#parcel", pageIdx=2)
+                await browser.page_styles(tabId=tab, selector="#parcel", offset=60, limit=30)
                 result = await browser.page_hover(tabId=tab, ref=ref)
         self.assertEqual(result["status"], "completed")
-        self.assertIn(call("get_css_styles", {"pageId": 23, "uid": "3_6", "pageIdx": 2}), google.await_args_list)
+        self.assertIn(call("get_css_styles", {"pageId": 23, "uid": "3_6", "pageSize": 30, "pageIdx": 2}), google.await_args_list)
         self.assertIn(call("hover", {"pageId": 23, "uid": "3_1"}), google.await_args_list)
 
 
 class DebugToolTests(unittest.IsolatedAsyncioTestCase):
-    async def test_concurrent_requests_with_identical_request_numbers_use_their_own_tabs(self):
-        async def resolve(tab_id):
-            return {"task-a": 5, "task-b": 17}[tab_id]
-
-        async def google(name, arguments):
-            await asyncio.sleep(0)
-            self.assertEqual(name, "get_network_request")
-            self.assertEqual(arguments["reqid"], 1)
-            return receipt("detail", networkRequest={"page": arguments["pageId"], "requestId": 1})
-
-        debug = Debugger(google, chrome_page_id=resolve)
-        results = await asyncio.gather(*(debug.call("debug_request", {"tabId": t, "reqid": 1}) for t in ("task-b", "task-a")))
-        self.assertEqual([r["structuredContent"]["networkRequest"]["page"] for r in results], [17, 5])
-
     async def test_filenames_and_supported_options_are_forwarded(self):
-        calls = [
-            ("debug_network", {"resourceTypes": ["fetch"], "includePreservedRequests": True}, "list_network_requests"),
-            ("debug_request", {"reqid": 9, "requestFilePath": "body.network-request",
-                               "responseFilePath": "body.network-response"}, "get_network_request"),
-            ("debug_heap_snapshot", {"filePath": "fixture.heapsnapshot"}, "take_heapsnapshot"),
-        ]
-        for tool, args, native_name in calls:
-            with self.subTest(tool=tool):
-                google = AsyncMock(return_value=receipt("result"))
-                debug = Debugger(google, chrome_page_id=AsyncMock(return_value=4))
-                await debug.call(tool, {"tabId": "task-b", **args})
-                google.assert_awaited_once_with(native_name, {"pageId": 4, **args})
+        google = AsyncMock(return_value=receipt("result"))
+        debug = Debugger(google, chrome_page_id=AsyncMock(return_value=4))
+        await debug.call("debug_heap_snapshot", {"tabId": "task-b", "filePath": "fixture.heapsnapshot"})
+        google.assert_awaited_once_with("take_heapsnapshot", {"pageId": 4, "filePath": "fixture.heapsnapshot"})
 
     async def test_trace_options_and_default_start_stop_pair(self):
         stopped = "The performance trace has been stopped."
@@ -448,17 +411,16 @@ class DebugToolTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(google.await_count, 1)
 
     async def test_invalid_arguments_never_touch_browser(self):
+        for retired in ("debug_css_styles", "debug_network", "debug_request"):
+            self.assertNotIn(retired, DEBUG_TOOLS)
         cases = [
-            ("debug_css_styles", {"tabId": "a"}), ("debug_css_styles", {"tabId": "a", "selector": "", "uid": "1_4"}),
-            ("debug_css_styles", {"tabId": "a", "selector": "p", "pageSize": 0}),
-            ("debug_css_styles", {"tabId": "a", "selector": "p", "pageIdx": -1}),
+            ("debug_css_styles", {"tabId": "a", "selector": "p"}),
+            ("debug_network", {"tabId": "a"}),
+            ("debug_request", {"tabId": "a", "reqid": 1}),
             ("debug_unknown", {}),
-            ("debug_network", {"tabId": "a", "pageIdx": 1}), ("debug_network", {"tabId": "a", "pageSize": False}),
-            ("debug_network", {"tabId": "a", "resourceTypes": ["websocket"]}),
-            ("debug_request", {"tabId": "a", "reqid": 0}), ("debug_request", {"tabId": "a"}),
             ("debug_trace_start", {"tabId": "a", "filePath": "ignored.json"}),
             ("debug_trace_start", {"tabId": "a", "ignoreCache": True}),
-            ("debug_heap_snapshot", {"tabId": "a", "filePath": ""}), ("debug_network", {"tabId": ""}),
+            ("debug_heap_snapshot", {"tabId": "a", "filePath": ""}), ("debug_viewport", {"tabId": ""}),
         ]
         for tool, arguments in cases:
             with self.subTest(tool=tool, arguments=arguments):
