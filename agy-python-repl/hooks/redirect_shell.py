@@ -20,6 +20,8 @@ from agy_python_repl.command_guards import (  # noqa: E402
     split_shell_segments as _split_shell_segments,
     unwrap_segment as _unwrap_segment,
 )
+from agy_python_repl.health import check_server_health  # noqa: E402
+from agy_python_repl.session_routing import data_dir_from_env  # noqa: E402
 from agy_python_repl.skill_guards import (  # noqa: E402
     detect_pyskill_cli_invocation,
     discover_pyskill_commands,
@@ -73,6 +75,9 @@ _INSPECT_COMMANDS = frozenset({
     "la",
     "ll",
     "ls",
+    "nl",
+    "readlink",
+    "realpath",
     "rg",
     "sed",
     "sort",
@@ -84,23 +89,60 @@ _INSPECT_COMMANDS = frozenset({
     "yq",
 })
 
+_TRIVIAL_HOST_SHELL_COMMANDS = frozenset({
+    "basename",
+    "date",
+    "defaults",
+    "dirname",
+    "echo",
+    "env",
+    "false",
+    "id",
+    "lsof",
+    "mkdir",
+    "pgrep",
+    "PlistBuddy",
+    "printenv",
+    "printf",
+    "ps",
+    "pwd",
+    "sw_vers",
+    "true",
+    "type",
+    "uname",
+    "which",
+    "whoami",
+})
+
+_READONLY_GIT_SUBCOMMANDS = frozenset({
+    "branch",
+    "describe",
+    "diff",
+    "log",
+    "ls-files",
+    "rev-parse",
+    "show",
+    "status",
+})
+
+_GIT_VALUE_FLAGS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--exec-path"})
+_GIT_BOOL_FLAGS = frozenset({"-p", "--paginate", "--no-pager", "-P", "--bare", "--no-optional-locks", "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs"})
+
 _REASONS = {
     "python": (
         f"Blocked by repl: run Python directly in {RUN_CODE_TOOL} "
-        "instead of spawning Python via run_command (variables persist across turns with no shell quoting overhead). "
-        "Add # host-shell to CommandLine only if host terminal execution is strictly required."
+        "instead of spawning Python via run_command (variables persist across turns with no shell quoting overhead)."
     ),
     "inspect": (
         f"Blocked by repl: use {RUN_CODE_TOOL} with prebound glob, grep, read, "
         "repl.outline, repl.read_many, or repl.profile (batch with asyncio.gather) instead of shell search/inspection "
-        "via run_command. Print only compact selected results. Use native read_file for single-file reads. "
-        "Add # host-shell only if host terminal execution is strictly required."
+        "via run_command. Print only compact selected results. Use native read_file for single-file reads."
     ),
     "shell": (
         f"Blocked by repl: run this inside {RUN_CODE_TOOL} via r = await bash(...) "
         "(pass timeout_seconds=150 on run for long tests/builds, or use # host-shell if >150s; avoid -v unless debugging one test). "
         "Print 'ok' when r.ok, or r.summary() / r.errors() on failure—never dump passing logs into context. "
-        "Use IsDaemon=True for background servers, or add # host-shell only if host terminal execution is strictly required."
+        "Use IsDaemon=True for background servers."
     ),
 }
 
@@ -142,6 +184,44 @@ def _is_uv_python(cmd: str, args: list[str]) -> tuple[bool, list[str]]:
 
 def _has_output_redirect(tokens: list[str]) -> bool:
     return any(tok in (">", ">>") or (tok.startswith(">") and not tok.startswith(">&")) for tok in tokens)
+
+
+def _git_subcommand(args: list[str]) -> str | None:
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok in _GIT_VALUE_FLAGS:
+            i += 2
+            continue
+        if tok.startswith(("--git-dir=", "--work-tree=", "--namespace=", "--super-prefix=", "--exec-path=")):
+            i += 1
+            continue
+        if tok in _GIT_BOOL_FLAGS or tok.startswith("-"):
+            i += 1
+            continue
+        return tok
+    return None
+
+
+def _is_trivial_host_shell_command(command_line: str) -> bool:
+    segments = _split_shell_segments(command_line)
+    parsed = [_unwrap_segment(seg) for seg in segments]
+    meaningful = [
+        (Path(cmd).name, args, seg)
+        for (cmd, args), seg in zip(parsed, segments)
+        if cmd and Path(cmd).name != "cd"
+    ]
+    if not meaningful:
+        return False
+    for cmd_name, args, seg in meaningful:
+        if _has_output_redirect(seg):
+            return False
+        if cmd_name in _INSPECT_COMMANDS or cmd_name in _TRIVIAL_HOST_SHELL_COMMANDS:
+            continue
+        if cmd_name == "git" and _git_subcommand(args) in _READONLY_GIT_SUBCOMMANDS:
+            continue
+        return False
+    return True
 
 
 def _classify_command(command_line: str) -> str:
@@ -234,6 +314,30 @@ def handle(payload: dict) -> dict:
                     f"Blocked by repl: do not use # host-shell to bypass {RUN_CODE_TOOL} for Python "
                     f"(python3 -c, -m py_compile, or scripts). Run Python directly in {RUN_CODE_TOOL}, "
                     "or set AGY_HOST_SHELL=1 only if host-shell execution is strictly required."
+                ),
+            }
+        if _classify_command(command_line) == "inspect" or _is_trivial_host_shell_command(command_line):
+            health = check_server_health(data_dir_from_env())
+            if health["pid_alive"] and health["status"] == "error":
+                return {"decision": "allow"}
+            if health["healthy"] is True:
+                return {
+                    "decision": "deny",
+                    "reason": (
+                        f"Blocked by repl: Python REPL server is healthy (pid {health['pid']}); "
+                        "do not use # host-shell for inspection or short read-only shell commands. "
+                        f"Switch back to {RUN_CODE_TOOL} (use glob/grep/read or r = await bash(...)). "
+                        "Reserve # host-shell for >150s builds/tests only, "
+                        f"or set AGY_HOST_SHELL=1 only if {RUN_CODE_TOOL} fails in this turn."
+                    ),
+                }
+            return {
+                "decision": "deny",
+                "reason": (
+                    "Blocked by repl: do not use # host-shell for inspection or short read-only shell commands. "
+                    f"Run this in {RUN_CODE_TOOL} (use glob/grep/read or r = await bash(...)). "
+                    "Reserve # host-shell for >150s builds/tests only, "
+                    f"or set AGY_HOST_SHELL=1 only if {RUN_CODE_TOOL} fails in this turn."
                 ),
             }
         return {"decision": "allow"}

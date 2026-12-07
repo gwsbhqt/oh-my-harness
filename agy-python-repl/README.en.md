@@ -28,7 +28,7 @@ In Antigravity's 48-turn long-horizon benchmark (latest [`round-005`](../benchma
   - Raw `ssh` / `scp` bypasses are blocked and redirected to `skills.remote_host`.
   - Destructive commands targeting `protected_paths`, `protected_files`, or `protected_packages` configured in `~/.config/agy-guard/policy.json` are blocked.
   - In `scoped_commit_repos` (or when `AGY_SCOPED_COMMIT_ONLY=1`), blanket staging and bare `git commit` are blocked; inspect `git diff --cached --name-only` and commit explicitly with `git commit --only <files>`.
-  - Bypass shell redirection when host terminal execution is genuinely needed: pass `IsDaemon=True`, prefix `AGY_HOST_SHELL=1` or `AGY_ACCOUNT=...`, append `# host-shell`, run interactive/privileged tools (`sudo`, `vim`, `less`, `tmux`), set `AGY_PYTHON_REPL_ALLOW_RUN_COMMAND=1`, or disable the hook in `hooks.json`.
+  - Bypass shell redirection when host terminal execution is genuinely needed: pass `IsDaemon=True`, prefix `AGY_HOST_SHELL=1` or `AGY_ACCOUNT=...`, append `# host-shell` for >150s builds/tests (trivial/inspect commands stay redirected unless the REPL server reports an error), run interactive/privileged tools (`sudo`, `vim`, `less`, `tmux`), set `AGY_PYTHON_REPL_ALLOW_RUN_COMMAND=1`, or disable the hook in `hooks.json`.
 
 ### 2. Data locality & high-density inspection
 

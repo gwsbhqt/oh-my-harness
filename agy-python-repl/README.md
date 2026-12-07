@@ -28,7 +28,7 @@
   - 裸 `ssh` / `scp` 绕过：强制改用 `skills.remote_host`（受控传输与主机路由）。
   - 破坏性操作：读取 `~/.config/agy-guard/policy.json` 中的 `protected_paths` / `protected_files` / `protected_packages`，拦截对受保护路径、关键文件或核心软件包的删除/卸载。
   - 越界提交：对 `scoped_commit_repos`（或 `AGY_SCOPED_COMMIT_ONLY=1`）禁用全量暂存与裸 `git commit`，要求核对 `git diff --cached --name-only` 后用 `git commit --only <files>`。
-  - 需要直跑宿主机终端时：传 `IsDaemon=True`、前缀 `AGY_HOST_SHELL=1` 或 `AGY_ACCOUNT=...`、在命令附上 `# host-shell`、运行交互式/提权命令（`sudo` / `vim` / `less` / `tmux`），或设置 `AGY_PYTHON_REPL_ALLOW_RUN_COMMAND=1`。
+  - 需要直跑宿主机终端时：传 `IsDaemon=True`、前缀 `AGY_HOST_SHELL=1` 或 `AGY_ACCOUNT=...`、在 >150s 构建/测试命令附上 `# host-shell`（短只读/巡检命令需回流 REPL，仅当 REPL 健康检查失败时临时放行）、运行交互式/提权命令（`sudo` / `vim` / `less` / `tmux`），或设置 `AGY_PYTHON_REPL_ALLOW_RUN_COMMAND=1`。
 
 ### 2. 数据留本地与高密度检查原语
 

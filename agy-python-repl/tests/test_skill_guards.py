@@ -114,7 +114,7 @@ class SkillGuardUnitTests(unittest.TestCase):
             allowed_echo = REDIRECT_SHELL.handle({
                 "conversationId": "conv-1",
                 "workspacePaths": [str(self.ws)],
-                "toolCall": {"name": "run_command", "args": {"CommandLine": "echo 'demo-tool ok' # host-shell"}},
+                "toolCall": {"name": "run_command", "args": {"CommandLine": "AGY_HOST_SHELL=1 echo 'demo-tool ok'"}},
             })
             self.assertEqual(allowed_echo, {"decision": "allow"})
 

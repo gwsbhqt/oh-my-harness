@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -14,7 +15,8 @@ from pydantic import Field
 from pydantic.json_schema import SkipJsonSchema
 
 from agy_python_repl.display import render_kernel_state, render_run_code
-from agy_python_repl.manager import KernelManager
+from agy_python_repl.health import write_server_health
+from agy_python_repl.manager import KernelManager, _STARTUP_SOURCE_MTIME
 from agy_python_repl.monitor import (
     MonitorManager,
     call_monitor_bridge_async,
@@ -572,6 +574,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--conversation", action="store_true", help="Receive calls from the desktop conversation hook.")
     _conversation_service = parser.parse_args().conversation
+    _SERVER_STARTED_AT = time.time()
+    write_server_health(_manager.data_dir, status="ready", started_at=_SERVER_STARTED_AT, source_mtime=_STARTUP_SOURCE_MTIME)
     mcp.run(transport="stdio")
 
 

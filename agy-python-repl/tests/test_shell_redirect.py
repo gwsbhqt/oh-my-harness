@@ -105,7 +105,8 @@ class ShellRedirectHookTests(unittest.TestCase):
     def test_allows_daemons_escape_hatches_and_interactive_commands(self) -> None:
         self.assertEqual(REDIRECT.handle(_payload("npm run dev", is_daemon=True)), {"decision": "allow"})
         for cmd in (
-            "git status # host-shell",
+            "scripts/test.sh # host-shell",
+            "git push -u origin main # host-shell",
             "AGY_HOST_SHELL=1 pytest -q",
             "AGY_ACCOUNT=work gdrive ls",
             "sudo launchctl list",
@@ -139,7 +140,7 @@ class ShellRedirectHookTests(unittest.TestCase):
             "AGY_HOST_SHELL=1 python3 -u bench.py",
             "AGY_HOST_SHELL=1 python3 -m py_compile app.py",
             "python3 -m pytest -q # host-shell",
-            "git status # host-shell",
+            "scripts/test.sh # host-shell",
         ):
             with self.subTest(cmd=cmd):
                 self.assertEqual(REDIRECT.handle(_payload(cmd)), {"decision": "allow"})
@@ -194,11 +195,56 @@ class ShellRedirectHookTests(unittest.TestCase):
             "ssh -O check alpha # host-shell",
             'ssh alpha "ls" # raw-ssh # host-shell',
             'AGY_ALLOW_RAW_SSH=1 ssh alpha "ls" # host-shell',
-            'echo "ssh alpha" # host-shell',
+            'AGY_HOST_SHELL=1 echo "ssh alpha"',
         ):
             with self.subTest(cmd=cmd):
                 self.assertEqual(REDIRECT.handle(_payload(cmd)), {"decision": "allow"})
 
+
+    def test_blocks_trivial_and_inspect_host_shell_unless_server_error(self) -> None:
+        import tempfile
+        sys.path.insert(0, str(ROOT / "src"))
+        from agy_python_repl.health import write_server_health
+
+        trivial_cmds = (
+            "git status # host-shell",
+            "ls -la # host-shell",
+            "# host-shell\nnl -ba app.py",
+            "# host-shell\necho hi\n/usr/libexec/PlistBuddy -c Print Info.plist",
+            "cd /tmp/repo && git diff --stat # host-shell",
+        )
+        legit_cmds = (
+            "scripts/test.sh # host-shell",
+            "cd /tmp/repo && scripts/test.sh && scripts/build.sh # host-shell",
+            "git push origin main # host-shell",
+            "python3 -m pytest -q # host-shell",
+            "AGY_HOST_SHELL=1 git status",
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            with patch.dict(os.environ, {"PLUGIN_DATA": str(data_dir)}):
+                for cmd in trivial_cmds:
+                    with self.subTest(state="unknown", cmd=cmd):
+                        res = REDIRECT.handle(_payload(cmd))
+                        self.assertEqual(res["decision"], "deny")
+                        self.assertIn("mcp_repl_py_run", res["reason"])
+
+                write_server_health(data_dir, status="ready", pid=os.getpid())
+                for cmd in trivial_cmds:
+                    with self.subTest(state="ready", cmd=cmd):
+                        res = REDIRECT.handle(_payload(cmd))
+                        self.assertEqual(res["decision"], "deny")
+                        self.assertIn(f"healthy (pid {os.getpid()})", res["reason"])
+
+                for cmd in legit_cmds:
+                    with self.subTest(state="ready_legit", cmd=cmd):
+                        self.assertEqual(REDIRECT.handle(_payload(cmd)), {"decision": "allow"})
+
+                write_server_health(data_dir, status="error", pid=os.getpid(), error="Kernel process exited")
+                for cmd in trivial_cmds:
+                    with self.subTest(state="error", cmd=cmd):
+                        self.assertEqual(REDIRECT.handle(_payload(cmd)), {"decision": "allow"})
 
     def test_blocks_destructive_and_unsafe_git_even_with_host_shell(self) -> None:
         import tempfile

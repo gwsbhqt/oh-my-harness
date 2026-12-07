@@ -30,6 +30,7 @@ from python_repl_core.snapshot_store import (
 
 from .bootstrap import REUSE_HINT_MIME, SKILL_RETRY_MIME, SNAPSHOT_BUILTINS
 from .display import OVERFLOW_TEXT_BYTES, SUMMARY_BYTES, render_run_code, summarize_restored_names
+from .health import write_server_health
 from .snapshot_paths import NAMED_DIR, flat_names, has_snapshot, kernel_identity, named_storage, snapshot_paths
 
 
@@ -447,6 +448,8 @@ class KernelManager:
 
         self._kernels: dict[str, ManagedKernel] = {}
         self._locks: dict[str, asyncio.Lock] = {}
+        self._health_status: str | None = None
+        self._started_at: float = time.time()
         self._history: list[CellHistoryEntry] = []
         self._recorded_kernels: set[str] = set()
         self._maintenance_task: asyncio.Task[None] | None = None
@@ -618,12 +621,20 @@ class KernelManager:
             else:
                 await self._close_for_restart(client)
             if _max_source_mtime() > _STARTUP_SOURCE_MTIME:
-                raise KernelProtocolError(
+                exc = KernelProtocolError(
                     f"{exc} (repl server code changed on disk since startup; "
                     "reload via 'agy plugin disable repl && agy plugin enable repl' for new sessions, "
                     "or use AGY_HOST_SHELL=1)"
-                ) from exc
-            raise
+                )
+            write_server_health(
+                self.data_dir,
+                status="error",
+                started_at=self._started_at,
+                source_mtime=_STARTUP_SOURCE_MTIME,
+                error=str(exc),
+            )
+            self._health_status = "error"
+            raise exc
         except BaseException:
             if replacing is None:
                 await client.shutdown()
@@ -644,6 +655,14 @@ class KernelManager:
             last_snapshot_bytes=initial_bytes,
         )
         client.on_display = managed.apply_skill_retry
+        if self._health_status != "ready":
+            write_server_health(
+                self.data_dir,
+                status="ready",
+                started_at=self._started_at,
+                source_mtime=_STARTUP_SOURCE_MTIME,
+            )
+            self._health_status = "ready"
         return managed
 
     async def run_code(

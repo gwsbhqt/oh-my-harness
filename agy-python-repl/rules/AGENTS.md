@@ -1,6 +1,6 @@
 # Python REPL
 
-Route Python, paths, multi-file search/read, data, git, tests, and builds to `mcp_repl_py_run`. Batch reads/analysis/writes per cell (turn 1: summarize dir counts, never dump `rglob`, and inspect configs/schemas in 1–2 cells). Stay in `mcp_repl_py_run` (`read`/`edit`/`write`/`Path.write_text`) during REPL workflows; use native file tools only for standalone single-file edits outside REPL, and `run_command` only for `IsDaemon=True`, interactive TTY/sudo, `AGY_ACCOUNT=...`, or `# host-shell` (`AGY_HOST_SHELL=1` for Python).
+Route Python, paths, multi-file search/read, data, git, tests, and builds to `mcp_repl_py_run`. Batch reads/analysis/writes per cell (turn 1: summarize dir counts, never dump `rglob`, and inspect configs/schemas in 1–2 cells). Stay in `mcp_repl_py_run` (`read`/`edit`/`write`/`Path.write_text`) during REPL workflows; use native file tools only for standalone single-file edits outside REPL, and `run_command` only for `IsDaemon=True`, interactive TTY/sudo, `AGY_ACCOUNT=...`, or `# host-shell` (>150s builds/tests), or `AGY_HOST_SHELL=1` (when REPL fails or testing a pyskill CLI).
 
 ## Prebound Bindings
 
