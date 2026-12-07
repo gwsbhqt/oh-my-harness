@@ -38,7 +38,8 @@ from python_repl_core.skills_runtime import _SkillsNamespace, install_skills_imp
 
 from agy_python_repl.builtin_tools import (
     BUILTIN_TOOL_NAMES, _NestedList, _RESULT_DICT_TYPES, _ReadLineList, _SEARCH_DICT_TYPES,
-    _SearchList, _ToolResult, create_builtin_tools, require_complete_stream,
+    _SearchList, _ToolResult, create_builtin_tools, edit_many_impl as _edit_many_impl,
+    require_complete_stream,
 )
 from agy_python_repl.inspect_tools import (
     INSPECT_RESULT_DICT_TYPES,
@@ -330,7 +331,8 @@ _HELP_TOPICS: dict[str, str] = {
         "  repl.vars(query='') / repl.helpers(query='') / repl.preview(v) / repl.size(v, details=False)\n"
         "  repl.prune(*names, keep=None, prefix=None, dry_run=False) -> drop scratch or unlisted user variables\n"
         "  await repl.outline(target, include_private=False, max_files=100) -> AST/symbol/heading/key outline\n"
-        "  await repl.read_many(paths, offset=1, limit=200, concurrency=16) -> .files, .errors (concurrent multi-file read)\n"
+        "  await repl.read_many(paths_or_slices, offset=1, limit=200, concurrency=16) -> .files, .errors (paths, glob/grep, or {path: (start, end) | [(start, end), ...]})\n"
+        "  await repl.edit_many(edits, best_effort=False) -> atomic multi-file pre-flight edit (.files, .errors, .diff)\n"
         "  repl.profile(value, max_cols=30, top_k=5) -> schema, nulls, min/median/max, top values"
     ),
     "recovery": (
@@ -379,7 +381,7 @@ class _ReplHelper:
     """Kernel inspection, helper listing, package installation and recovery copies.
 
     Sync or await: vars, preview, helpers, size, help, profile, prune.
-    Async (use await): read_many, outline, require_complete, install, restore_binding,
+    Async (use await): read_many, edit_many, outline, require_complete, install, restore_binding,
     save_copy, list_copies, read_copy.
     """
 
@@ -391,7 +393,7 @@ class _ReplHelper:
         return (
             "<repl: sync/await vars(query='') preview(value) helpers(query='') size(value, details=False) "
             "help(topic='') profile(value) prune(*names, keep=None, prefix=None); "
-            "await read_many(paths) outline(target) require_complete(receipt) "
+            "await read_many(paths) edit_many(edits) outline(target) require_complete(receipt) "
             "install(*specs) restore_binding(name) save_copy(*variable_names) list_copies() read_copy(copy_id)>"
         )
 
@@ -601,8 +603,17 @@ class _ReplHelper:
         limit: int = 200,
         concurrency: int = 16,
     ) -> dict[str, Any]:
-        """Async (await): read multiple files concurrently from paths or a glob/grep result."""
+        """Async (await): read multiple files concurrently from paths, glob/grep result, or {path: (start, end) | [(start, end), ...]}."""
         return await _read_many_impl(paths, offset=offset, limit=limit, concurrency=concurrency)
+
+    async def edit_many(
+        self,
+        edits: Any,
+        *,
+        best_effort: bool = False,
+    ) -> dict[str, Any]:
+        """Async (await): validate and apply multi-file edits atomically (all-or-nothing unless best_effort=True)."""
+        return await _edit_many_impl(edits, best_effort=best_effort)
 
     async def outline(
         self,

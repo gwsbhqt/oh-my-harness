@@ -183,6 +183,224 @@ class InspectToolsTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(got[15])
         self.assertTrue(got[16])
 
+    async def test_read_many_supports_per_file_line_slices_merging_and_bounds(self) -> None:
+        repo = self.workspace / "slices"
+        repo.mkdir()
+        (repo / "a.py").write_text("".join(f"a{i}\n" for i in range(1, 21)), encoding="utf-8")
+        (repo / "b.py").write_text("".join(f"b{i}\n" for i in range(1, 11)), encoding="utf-8")
+
+        manager = self.new_manager()
+        res = await manager.run_code(
+            "r = await repl.read_many({\n"
+            "    'slices/a.py': [(2, 4), (4, 6), (18, 25)],\n"
+            "    'slices/b.py': (3, 5),\n"
+            "    'slices/missing.py': (1, 5),\n"
+            "    'slices/oob.py': (1, 2),\n"
+            "})\n"
+            "a_nums = [ln['number'] for ln in r.files['slices/a.py'].lines]\n"
+            "b_nums = [ln['number'] for ln in r.files['slices/b.py'].lines]\n"
+            "oob_res = await repl.read_many({'slices/b.py': (99, 105)})\n"
+            "bad_err = None\n"
+            "try:\n"
+            "    await repl.read_many({'slices/a.py': (10, 5)})\n"
+            "except ToolCallError as exc:\n"
+            "    bad_err = str(exc)\n"
+            "cap_err = None\n"
+            "try:\n"
+            "    await repl.read_many({'slices/a.py': (1, 2005)})\n"
+            "except ToolCallError as exc:\n"
+            "    cap_err = str(exc)\n"
+            "(r.totalFiles, a_nums, b_nums, r.files['slices/b.py'].text, "
+            "sorted(r.errors), 'slices/b.py' in oob_res.errors, "
+            "'1 <= start <= end' in (bad_err or ''), 'max 2000' in (cap_err or ''))",
+            cwd=self.workspace,
+        )
+        self.assertEqual(res["status"], "ok", res)
+        self.assertEqual(
+            res["result"],
+            "(2, [2, 3, 4, 5, 6, 18, 19, 20], [3, 4, 5], 'b3\\nb4\\nb5', "
+            "['slices/missing.py', 'slices/oob.py'], True, True, True)",
+        )
+
+    async def test_outline_expanded_languages(self) -> None:
+        repo = self.workspace / "langs"
+        repo.mkdir()
+        (repo / "comp.tsx").write_text(
+            "const CONST_VAL = 42;\n"
+            "export enum Status { Ready, Done }\n"
+            "export const Button = ({ label }: Props) => label;\n"
+            "const fetchData = async (url: string): Promise<void> => {};\n"
+            "export const legacy = function(x: number) { return x; };\n",
+            encoding="utf-8",
+        )
+        (repo / "App.vue").write_text(
+            "<template>\n  <div>hi</div>\n</template>\n"
+            "<script setup lang=\"ts\">\n"
+            "export const mount = () => {};\n"
+            "</script>\n"
+            "<style scoped>\n.box {}\n</style>\n",
+            encoding="utf-8",
+        )
+        (repo / "ci.yaml").write_text(
+            "name: ci\n"
+            "on:\n  push:\n"
+            "jobs:\n  test:\n",
+            encoding="utf-8",
+        )
+        (repo / "theme.scss").write_text(
+            "@mixin flex-center {\n  display: flex;\n}\n"
+            "@media (max-width: 600px) {\n  body { color: red; }\n}\n"
+            ".card-title {\n  font-weight: bold;\n}\n",
+            encoding="utf-8",
+        )
+        (repo / "Main.kt").write_text(
+            "data class User(val id: Int)\n"
+            "suspend fun loadUser(id: Int) {}\n",
+            encoding="utf-8",
+        )
+        (repo / "Helper.swift").write_text(
+            "public struct Config {}\n"
+            "func runTask(name: String) {}\n",
+            encoding="utf-8",
+        )
+        (repo / "greet.fish").write_text("function greet\n    echo hi\nend\n", encoding="utf-8")
+
+        manager = self.new_manager()
+        res = await manager.run_code(
+            "out = await repl.outline('langs')\n"
+            "names = {k: [s['name'] for s in v] for k, v in out.files.items()}\n"
+            "yaml_lines = [(s['name'], s['line']) for s in out.files['ci.yaml']]\n"
+            "(names['comp.tsx'], names['App.vue'], yaml_lines, "
+            "names['theme.scss'], names['Main.kt'], names['Helper.swift'], names['greet.fish'])",
+            cwd=self.workspace,
+        )
+        self.assertEqual(res["status"], "ok", res)
+        import ast
+
+        got = ast.literal_eval(res["result"])
+        self.assertEqual(got[0], ["Status", "Button", "fetchData", "legacy"])
+        self.assertEqual(got[1], ["template", "script", "mount", "style"])
+        self.assertEqual(got[2], [("name", 1), ("on", 2), ("jobs", 4)])
+        self.assertEqual(got[3], ["flex-center", "@media", ".card-title"])
+        self.assertEqual(got[4], ["User", "loadUser"])
+        self.assertEqual(got[5], ["Config", "runTask"])
+        self.assertEqual(got[6], ["greet"])
+
+    async def test_edit_many_atomic_preflight_best_effort_and_reload(self) -> None:
+        repo = self.workspace / "edits"
+        repo.mkdir()
+        (repo / "a.py").write_text("x = 1\ny = 2\n", encoding="utf-8")
+        (repo / "b.py").write_text("foo = 'old'\r\nbar = 'old'\r\n", encoding="utf-8")
+        (repo / "c.py").write_text("keep = True\n", encoding="utf-8")
+
+        manager = self.new_manager()
+        # 1. Pre-flight failure must leave ALL files untouched on disk.
+        atomic = await manager.run_code(
+            "err_msg = None\n"
+            "try:\n"
+            "    await repl.edit_many([\n"
+            "        ('edits/a.py', 'x = 1', 'x = 10'),\n"
+            "        ('edits/c.py', 'does_not_exist', 'nope'),\n"
+            "    ])\n"
+            "except ToolCallError as exc:\n"
+            "    err_msg = str(exc)\n"
+            "(err_msg is not None and 'no files were modified' in err_msg, Path('edits/a.py').read_text())",
+            cwd=self.workspace,
+        )
+        self.assertEqual(atomic["status"], "ok", atomic)
+        self.assertEqual(atomic["result"], "(True, 'x = 1\\ny = 2\\n')")
+
+        # 2. Multi-file + multi-hunk (same file grouped across path aliases) + CRLF + preview/size/diff.
+        applied = await manager.run_code(
+            "em = await repl.edit_many([\n"
+            "    {'path': 'edits/a.py', 'old': 'x = 1', 'new': 'x = 10'},\n"
+            "    {'path': './edits/a.py', 'old_string': 'y = 2', 'new_string': 'y = 20'},\n"
+            "    ('edits/b.py', 'old', 'new', True),\n"
+            "])\n"
+            "print(repr(em))\n"
+            "b_raw = Path('edits/b.py').read_bytes()\n"
+            "(em.totalFiles, em.applied, em.totalReplacements, len(em.errors), "
+            "Path('edits/a.py').read_text(), b_raw == b\"foo = 'new'\\r\\nbar = 'new'\\r\\n\", "
+            "'-x = 1' in em.diff and '+x = 10' in em.diff, "
+            "repl.preview(em)['unsupported'], (await repl.size(em, details=True))['length'], "
+            "'edit_many' in repl.help('inspect'))",
+            cwd=self.workspace,
+        )
+        self.assertEqual(applied["status"], "ok", applied)
+        self.assertIn("edit_many · 2 files · 3 hunks · 4 replacements", applied["stdout"])
+        self.assertEqual(
+            applied["result"],
+            "(2, 3, 4, 0, 'x = 10\\ny = 20\\n', True, True, False, 5, True)",
+        )
+
+        # 3. best_effort=True applies valid files and reports failed files in .errors.
+        best = await manager.run_code(
+            "be = await repl.edit_many({\n"
+            "    'edits/c.py': [('keep = True', 'keep = False')],\n"
+            "    'edits/missing.py': ('a', 'b'),\n"
+            "}, best_effort=True)\n"
+            "(be.totalFiles, sorted(be.files), sorted(be.errors), Path('edits/c.py').read_text())",
+            cwd=self.workspace,
+        )
+        self.assertEqual(best["status"], "ok", best)
+        self.assertEqual(best["result"], "(1, ['edits/c.py'], ['edits/missing.py'], 'keep = False\\n')")
+
+        # 4. Read-only second file is caught in pre-flight without touching first file.
+        ro_file = repo / "readonly.py"
+        ro_file.write_text("ro = 1\n", encoding="utf-8")
+        ro_file.chmod(0o444)
+        self.addCleanup(lambda: ro_file.chmod(0o644) if ro_file.exists() else None)
+        ro_res = await manager.run_code(
+            "ro_err = None\n"
+            "try:\n"
+            "    await repl.edit_many([\n"
+            "        ('edits/a.py', 'x = 10', 'x = 99'),\n"
+            "        ('edits/readonly.py', 'ro = 1', 'ro = 2'),\n"
+            "    ])\n"
+            "except ToolCallError as exc:\n"
+            "    ro_err = str(exc)\n"
+            "(ro_err is not None and 'not writable' in ro_err and 'no files were modified' in ro_err, "
+            "Path('edits/a.py').read_text())",
+            cwd=self.workspace,
+        )
+        self.assertEqual(ro_res["status"], "ok", ro_res)
+        self.assertEqual(ro_res["result"], "(True, 'x = 10\\ny = 20\\n')")
+
+        # 5. Phase 2 commit race rolls back already-committed files when best_effort=False.
+        rb_res = await manager.run_code(
+            "from unittest.mock import patch\n"
+            "from agy_python_repl import builtin_tools\n"
+            "orig_mutate = builtin_tools._mutate_file\n"
+            "calls = [0]\n"
+            "async def racing_mutate(target, tool, action, *, create=False):\n"
+            "    calls[0] += 1\n"
+            "    if calls[0] == 2:\n"
+            "        Path('edits/c.py').write_text('mutated_externally = 1\\n')\n"
+            "    return await orig_mutate(target, tool, action, create=create)\n"
+            "rb_err = None\n"
+            "with patch.object(builtin_tools, '_mutate_file', side_effect=racing_mutate):\n"
+            "    try:\n"
+            "        await repl.edit_many([\n"
+            "            ('edits/a.py', 'x = 10', 'x = 999'),\n"
+            "            ('edits/c.py', 'keep = False', 'keep = True'),\n"
+            "        ])\n"
+            "    except ToolCallError as exc:\n"
+            "        rb_err = str(exc)\n"
+            "(rb_err is not None and 'rolled back 1 file(s)' in rb_err, Path('edits/a.py').read_text())",
+            cwd=self.workspace,
+        )
+        self.assertEqual(rb_res["status"], "ok", rb_res)
+        self.assertEqual(rb_res["result"], "(True, 'x = 10\\ny = 20\\n')")
+
+        # 6. _EditManyResult survives snapshot reload.
+        await manager.shutdown_all()
+        reloaded = await self.new_manager().run_code(
+            "(em.totalFiles, em.totalReplacements, 'edit_many' in repr(em))",
+            cwd=self.workspace,
+        )
+        self.assertEqual(reloaded["status"], "ok", reloaded)
+        self.assertEqual(reloaded["result"], "(2, 4, True)")
+
 
 if __name__ == "__main__":
     unittest.main()

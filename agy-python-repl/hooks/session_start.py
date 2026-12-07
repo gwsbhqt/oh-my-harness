@@ -37,10 +37,7 @@ def _skills_guidance(work_dir: str | None) -> str:
     if not commands:
         return ""
     names = ", ".join(sorted(set(commands.values())))
-    return (
-        "Python skills available (prefer PYSKILL.md / await skills.describe(name); "
-        f"call skills.<name> directly, never shell out to CLI): {names}."
-    )
+    return f"Python skills (use skills.<name>, see PYSKILL.md): {names}."
 
 
 def _guidance_key(conversation: str, skills_msg: str = "") -> str:
@@ -158,12 +155,10 @@ def main() -> None:
         # Without a receipt only SessionStart is known to run once.
         first = starting
     hint = _snapshot_hint(data, conv_id) if starting or first else ""
-    msg = " ".join(filter(None, (START_GUIDANCE if first else "", hint)))
+    parts = [part for part in (START_GUIDANCE if first else "", skills_msg if first else "", hint) if part]
     inject_steps: list[dict] = []
-    if msg:
-        inject_steps.append({"systemMessage": {"systemMessage": msg}})
-    if first and skills_msg:
-        inject_steps.append({"systemMessage": {"systemMessage": skills_msg}})
+    if parts:
+        inject_steps.append({"systemMessage": {"systemMessage": "\n".join(parts)}})
     for entry in inbox_entries:
         if isinstance(entry, dict):
             text = entry.get("text")

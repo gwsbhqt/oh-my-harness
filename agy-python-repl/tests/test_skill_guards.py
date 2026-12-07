@@ -146,9 +146,10 @@ class SkillGuardUnitTests(unittest.TestCase):
             input=payload, text=True, capture_output=True, env=env, check=True,
         )
         steps = json.loads(first.stdout)["injectSteps"]
-        self.assertGreaterEqual(len(steps), 2)
-        self.assertIn("demo_tool", steps[1]["systemMessage"]["systemMessage"])
-        self.assertIn("PYSKILL.md", steps[1]["systemMessage"]["systemMessage"])
+        self.assertEqual(len(steps), 1)
+        msg = steps[0]["systemMessage"]["systemMessage"]
+        self.assertIn("demo_tool", msg)
+        self.assertIn("PYSKILL.md", msg)
 
         second = subprocess.run(
             [sys.executable, str(ROOT / "hooks" / "session_start.py"), "--pre-invocation"],

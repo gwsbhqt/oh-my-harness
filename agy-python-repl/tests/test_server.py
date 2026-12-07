@@ -169,7 +169,7 @@ class AgyPythonReplTests(unittest.IsolatedAsyncioTestCase):
         root = Path(__file__).resolve().parents[1]
         group = json.loads((root / "hooks.json").read_text())["agy-python-repl-session"][event][0]
         handler = group["hooks"][0] if event in ("PreToolUse", "PostToolUse") else group
-        env = {**os.environ, "PLUGIN_DATA": str(self.tmp_dir / "hook_data"),
+        env = {**os.environ, "HOME": str(self.tmp_dir), "PLUGIN_DATA": str(self.tmp_dir / "hook_data"),
                "PATH": os.pathsep.join((str(Path(sys.executable).parent), os.defpath))}
         result = subprocess.run(shlex.split(handler["command"]), cwd=root, input=json.dumps(payload),
                                 env=env, text=True, capture_output=True, check=True, timeout=handler["timeout"])

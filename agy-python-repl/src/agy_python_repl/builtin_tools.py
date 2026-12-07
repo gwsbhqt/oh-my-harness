@@ -329,6 +329,40 @@ class _EditResult(_ToolResult):
         return f"── edit {results[0]['path']} · applied={len(results)} · {replacements} replacements ──"
 
 
+class _EditManyResult(_ToolResult):
+    __slots__ = ()
+
+    @property
+    def diff(self) -> str:
+        """Concatenated unified diffs across all edited files."""
+        return "".join(res.diff for res in self["files"].values() if isinstance(res, _EditResult))
+
+    def __missing__(self, key: Any) -> Any:
+        if key == "diff":
+            return self.diff
+        return super().__missing__(key)
+
+    def _render(self) -> str:
+        files = self["files"]
+        errors = self["errors"]
+        lines = [
+            f"── edit_many · {self['totalFiles']} files · {self['applied']} hunks · "
+            f"{self['totalReplacements']} replacements · {len(errors)} errors (view of a dict) ──"
+        ]
+        for index, (path, res) in enumerate(files.items()):
+            if index >= 50:
+                lines.append(f"  … {len(files) - 50} more in r.files")
+                break
+            reps = sum(step["replacements"] for step in res["results"])
+            lines.append(f"  {path}: applied={res['applied']} · {reps} replacements")
+        for index, (path, message) in enumerate(errors.items()):
+            if index >= 10:
+                lines.append(f"  … {len(errors) - 10} more in r.errors")
+                break
+            lines.append(f"  error {path}: {_clip_line(message)}")
+        return "\n".join(lines)
+
+
 _UNITTEST_FAIL_RE = re.compile(r"^={20,}\n(?:FAIL|ERROR):", re.M)
 _PYTEST_FAIL_RE = re.compile(r"^={3,}\s*(?:FAILURES|ERRORS|short test summary info)\s*={3,}", re.M)
 _PYTEST_SUMMARY_RE = re.compile(r"^={3,}\s*short test summary info\s*={3,}", re.M)
@@ -700,6 +734,7 @@ _RESULT_DICT_TYPES = (
     _ReadResult,
     _WriteResult,
     _EditResult,
+    _EditManyResult,
     _BashResult,
     *_SEARCH_DICT_TYPES,
 )
@@ -915,6 +950,101 @@ async def _write_impl(payload: dict[str, Any]) -> _ToolResult:
     return await _mutate_file(target, "write", _save, create=True)
 
 
+def _validate_edit_hunks(
+    raw_edits: list[dict[str, Any]],
+    *,
+    tool_name: str = "edit",
+    accept_short_keys: bool = False,
+) -> list[dict[str, Any]]:
+    allowed = {"old_string", "new_string", "replace_all"}
+    if accept_short_keys:
+        allowed = allowed | {"old", "new"}
+    normalized: list[dict[str, Any]] = []
+    for i, change in enumerate(raw_edits):
+        if not isinstance(change, dict):
+            raise ToolCallError(tool_name, f"change {i + 1} must be a dict")
+        if bad := sorted(set(change) - allowed):
+            raise ToolCallError(
+                tool_name,
+                f"change {i + 1} has unsupported fields ({', '.join(bad)}); expected {{old_string, new_string[, replace_all]}}",
+            )
+        if accept_short_keys:
+            if "old" in change and "old_string" in change:
+                raise ToolCallError(tool_name, f"change {i + 1} got both 'old' and 'old_string'")
+            if "new" in change and "new_string" in change:
+                raise ToolCallError(tool_name, f"change {i + 1} got both 'new' and 'new_string'")
+            old_val = change.get("old_string", change.get("old"))
+            new_val = change.get("new_string", change.get("new"))
+        else:
+            old_val = change.get("old_string")
+            new_val = change.get("new_string")
+        if not isinstance(old_val, str) or not isinstance(new_val, str):
+            raise ToolCallError(tool_name, f"change {i + 1} old_string and new_string must both be strings")
+        if not old_val:
+            raise ToolCallError(tool_name, f"change {i + 1} old_string must not be empty")
+        if "replace_all" in change and type(change["replace_all"]) is not bool:
+            raise ToolCallError(tool_name, f"change {i + 1} replace_all must be a bool")
+        if old_val == new_val:
+            raise ToolCallError(tool_name, f"change {i + 1} old_string and new_string are identical")
+        if "\x00" in new_val:
+            raise ToolCallError(tool_name, f"change {i + 1} new_string contains a NUL byte")
+        normalized.append({
+            "old_string": old_val,
+            "new_string": new_val,
+            "replace_all": change.get("replace_all", False),
+        })
+    return normalized
+
+
+def _read_editable_text(raw_bytes: bytes, target: Path, *, tool_name: str = "edit") -> str:
+    if len(raw_bytes) > _EDIT_MAX_BYTES:
+        raise ToolCallError(tool_name, f"File exceeds edit limit ({_EDIT_MAX_BYTES} bytes): {target}")
+    if b"\x00" in raw_bytes:
+        raise ToolCallError(tool_name, f"Cannot edit binary file: {target}")
+    try:
+        return raw_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ToolCallError(tool_name, f"File is not valid UTF-8 ({target}): {exc}") from None
+
+
+def _apply_edit_hunks(
+    original: str,
+    edits: list[dict[str, Any]],
+    target: Path,
+    *,
+    tool_name: str = "edit",
+) -> tuple[str, list[dict[str, Any]]]:
+    text = original
+    first_break = re.search(r"\r?\n", text)
+    default_ending = first_break[0] if first_break else "\n"
+    results = []
+    for i, change in enumerate(edits, 1):
+        old, new = change["old_string"], change["new_string"]
+        explicit = "\r\n" in old or "\r\n" in new
+        if explicit:
+            # A literal LF must not match the second byte of a CRLF.
+            pattern = re.compile(r"(?<!\r)\n".join(re.escape(part) for part in re.split(r"(?<!\r)\n", old)))
+        else:
+            pattern = re.compile(r"\r?\n".join(re.escape(part) for part in old.split("\n")))
+
+        def replacement(match: re.Match[str]) -> str:
+            if explicit:
+                return new
+            ending = re.search(r"\r?\n", match[0]) if "\n" in new else None
+            return new.replace("\n", ending[0] if ending else default_ending)
+
+        updated, count = pattern.subn(replacement, text)
+        if not count or (count > 1 and not change.get("replace_all")):
+            reason = "was not found" if not count else f"matches {count} places; add context or set replace_all=True"
+            raise ToolCallError(
+                tool_name,
+                f"batch rejected (no change was applied): change {i} of {len(edits)} old_string {reason}",
+            )
+        results.append({"path": str(target), "before": text, "after": updated, "replacements": count})
+        text = updated
+    return text, results
+
+
 async def _edit_impl(payload: dict[str, Any]) -> _ToolResult:
     target = _resolve_path(payload.get("file_path"), "edit")
     if target.is_dir():
@@ -927,65 +1057,17 @@ async def _edit_impl(payload: dict[str, Any]) -> _ToolResult:
         replace_all = payload.get("replace_all", False)
         if type(replace_all) is not bool:
             raise ToolCallError("edit", "replace_all must be a bool")
-        edits = [{"old_string": old_s, "new_string": new_s, "replace_all": replace_all}]
+        edits = _validate_edit_hunks([{"old_string": old_s, "new_string": new_s, "replace_all": replace_all}])
     else:
         if {"old_string", "new_string", "replace_all"}.intersection(payload):
             raise ToolCallError("edit", "edits cannot be combined with single-edit arguments")
         if not isinstance(raw_edits, list) or not raw_edits or not all(isinstance(e, dict) for e in raw_edits):
             raise ToolCallError("edit", "edits must be a non-empty list of {old_string, new_string[, replace_all]}")
-        edits = raw_edits
-
-    for i, change in enumerate(edits):
-        if bad := sorted(set(change) - {"old_string", "new_string", "replace_all"}):
-            raise ToolCallError("edit", f"change {i + 1} has unsupported fields ({", ".join(bad)}); expected {{old_string, new_string[, replace_all]}}")
-        if not isinstance(change.get("old_string"), str) or not isinstance(change.get("new_string"), str):
-            raise ToolCallError("edit", f"change {i + 1} old_string and new_string must both be strings")
-        if not change["old_string"]:
-            raise ToolCallError("edit", f"change {i + 1} old_string must not be empty")
-        if "replace_all" in change and type(change["replace_all"]) is not bool:
-            raise ToolCallError("edit", f"change {i + 1} replace_all must be a bool")
-        if change["old_string"] == change["new_string"]:
-            raise ToolCallError("edit", f"change {i + 1} old_string and new_string are identical")
-        if "\x00" in change["new_string"]:
-            raise ToolCallError("edit", f"change {i + 1} new_string contains a NUL byte")
+        edits = _validate_edit_hunks(raw_edits)
 
     def _apply(stream: BinaryIO, _created: bool) -> _ToolResult:
-        raw_bytes = stream.read(_EDIT_MAX_BYTES + 1)
-        if len(raw_bytes) > _EDIT_MAX_BYTES:
-            raise ToolCallError("edit", f"File exceeds edit limit ({_EDIT_MAX_BYTES} bytes): {target}")
-        if b"\x00" in raw_bytes:
-            raise ToolCallError("edit", f"Cannot edit binary file: {target}")
-        try:
-            original = raw_bytes.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise ToolCallError("edit", f"File is not valid UTF-8 ({target}): {exc}") from None
-
-        text = original
-        first_break = re.search(r"\r?\n", text)
-        default_ending = first_break[0] if first_break else "\n"
-        results = []
-        for i, change in enumerate(edits, 1):
-            old, new = change["old_string"], change["new_string"]
-            explicit = "\r\n" in old or "\r\n" in new
-            if explicit:
-                # A literal LF must not match the second byte of a CRLF.
-                pattern = re.compile(r"(?<!\r)\n".join(re.escape(part) for part in re.split(r"(?<!\r)\n", old)))
-            else:
-                pattern = re.compile(r"\r?\n".join(re.escape(part) for part in old.split("\n")))
-
-            def replacement(match: re.Match[str]) -> str:
-                if explicit:
-                    return new
-                ending = re.search(r"\r?\n", match[0]) if "\n" in new else None
-                return new.replace("\n", ending[0] if ending else default_ending)
-
-            updated, count = pattern.subn(replacement, text)
-            if not count or (count > 1 and not change.get("replace_all")):
-                reason = "was not found" if not count else f"matches {count} places; add context or set replace_all=True"
-                raise ToolCallError("edit", f"batch rejected (no change was applied): "
-                                            f"change {i} of {len(edits)} old_string {reason}")
-            results.append({"path": str(target), "before": text, "after": updated, "replacements": count})
-            text = updated
+        original = _read_editable_text(stream.read(_EDIT_MAX_BYTES + 1), target)
+        text, results = _apply_edit_hunks(original, edits, target)
         _replace_contents(stream, text.encode("utf-8"))
         result = _EditResult(applied=len(results), results=_wrap_nested(results))
         if raw_edits is None:
@@ -993,6 +1075,173 @@ async def _edit_impl(payload: dict[str, Any]) -> _ToolResult:
         return result
 
     return await _mutate_file(target, "edit", _apply)
+
+
+def _normalize_hunk_entry(entry: Any, idx: int) -> dict[str, Any]:
+    if isinstance(entry, dict):
+        return _validate_edit_hunks([entry], tool_name="edit_many", accept_short_keys=True)[0]
+    if isinstance(entry, tuple) and len(entry) in (2, 3):
+        hunk: dict[str, Any] = {"old_string": entry[0], "new_string": entry[1]}
+        if len(entry) == 3:
+            hunk["replace_all"] = entry[2]
+        return _validate_edit_hunks([hunk], tool_name="edit_many")[0]
+    raise ToolCallError("edit_many", f"entry {idx} must be a {{old_string, new_string[, replace_all]}} dict or (old, new[, replace_all]) tuple")
+
+
+def _normalize_edit_many_groups(edits: Any) -> list[tuple[str, list[dict[str, Any]]]]:
+    """Normalize dict or sequence edit specs into [(raw_path, [hunks...]), ...] preserving order."""
+    raw_pairs: list[tuple[str, list[dict[str, Any]]]] = []
+    if isinstance(edits, dict):
+        if not edits:
+            raise ToolCallError("edit_many", "edits must not be empty")
+        for idx, (raw_path, spec) in enumerate(edits.items(), 1):
+            path_str = os.fspath(raw_path) if isinstance(raw_path, os.PathLike) else raw_path
+            if not isinstance(path_str, str) or not path_str.strip():
+                raise ToolCallError("edit_many", f"entry {idx} path must be a non-empty string")
+            if isinstance(spec, list):
+                if not spec:
+                    raise ToolCallError("edit_many", f"edits for {path_str!r} must not be empty")
+                hunks = [_normalize_hunk_entry(item, j) for j, item in enumerate(spec, 1)]
+            elif isinstance(spec, (dict, tuple)):
+                hunks = [_normalize_hunk_entry(spec, idx)]
+            else:
+                raise ToolCallError("edit_many", f"edits for {path_str!r} must be a list of hunks, dict, or tuple")
+            raw_pairs.append((path_str, hunks))
+    elif isinstance(edits, (list, tuple)):
+        if not edits:
+            raise ToolCallError("edit_many", "edits must not be empty")
+        for idx, item in enumerate(edits, 1):
+            if isinstance(item, tuple) and len(item) in (3, 4):
+                path_str = os.fspath(item[0]) if isinstance(item[0], os.PathLike) else item[0]
+                if not isinstance(path_str, str) or not path_str.strip():
+                    raise ToolCallError("edit_many", f"entry {idx} path must be a non-empty string")
+                hunk = _normalize_hunk_entry(item[1:], idx)
+                raw_pairs.append((path_str, [hunk]))
+            elif isinstance(item, dict):
+                if "path" in item and "file_path" in item:
+                    raise ToolCallError("edit_many", f"entry {idx} got both 'path' and 'file_path'")
+                raw_path = item.get("file_path", item.get("path"))
+                path_str = os.fspath(raw_path) if isinstance(raw_path, os.PathLike) else raw_path
+                if not isinstance(path_str, str) or not path_str.strip():
+                    raise ToolCallError("edit_many", f"entry {idx} requires a non-empty 'path' or 'file_path'")
+                rest = {k: v for k, v in item.items() if k not in ("path", "file_path")}
+                if "edits" in rest:
+                    if set(rest) != {"edits"}:
+                        raise ToolCallError("edit_many", f"entry {idx} 'edits' cannot be combined with single-edit fields")
+                    sub = rest["edits"]
+                    if not isinstance(sub, list) or not sub:
+                        raise ToolCallError("edit_many", f"entry {idx} 'edits' must be a non-empty list")
+                    hunks = [_normalize_hunk_entry(h, j) for j, h in enumerate(sub, 1)]
+                else:
+                    hunks = [_normalize_hunk_entry(rest, idx)]
+                raw_pairs.append((path_str, hunks))
+            else:
+                raise ToolCallError(
+                    "edit_many",
+                    f"entry {idx} must be a dict {{path, old_string, new_string[, replace_all]}} or (path, old, new[, replace_all]) tuple",
+                )
+    else:
+        raise ToolCallError("edit_many", "edits must be a non-empty list of edit specs or a {path: edits} dict")
+
+    # Group hunks targeting the same resolved path in first-seen order.
+    grouped: dict[str, tuple[str, list[dict[str, Any]]]] = {}
+    for raw_path, hunks in raw_pairs:
+        try:
+            key = str(Path(raw_path).expanduser().resolve())
+        except (OSError, RuntimeError, ValueError):
+            key = raw_path
+        if key in grouped:
+            grouped[key][1].extend(hunks)
+        else:
+            grouped[key] = (raw_path, list(hunks))
+    return list(grouped.values())
+
+
+async def edit_many_impl(edits: Any, *, best_effort: bool = False) -> _EditManyResult:
+    """Validate and apply multi-file edits atomically (all-or-nothing unless best_effort=True)."""
+    if type(best_effort) is not bool:
+        raise ToolCallError("edit_many", "best_effort must be a bool")
+    groups = _normalize_edit_many_groups(edits)
+
+    # Phase 1: pre-flight dry-run validation across every target file before touching disk.
+    def _preflight() -> tuple[list[tuple[str, Path, list[dict[str, Any]]]], dict[str, str]]:
+        ready: list[tuple[str, Path, list[dict[str, Any]]]] = []
+        errs: dict[str, str] = {}
+        for display_path, hunks in groups:
+            try:
+                target = _resolve_path(display_path, "edit_many")
+                if target.is_dir():
+                    raise ToolCallError("edit_many", f"Path is a directory: {target}")
+                if not os.access(target, os.W_OK):
+                    raise ToolCallError("edit_many", f"File is not writable: {target}")
+                with target.open("rb") as src:
+                    original = _read_editable_text(src.read(_EDIT_MAX_BYTES + 1), target, tool_name="edit_many")
+                _apply_edit_hunks(original, hunks, target, tool_name="edit_many")
+            except ToolCallError as exc:
+                errs[display_path] = str(exc)
+            except OSError as exc:
+                errs[display_path] = f"Cannot read {display_path}: {exc}"
+            else:
+                ready.append((display_path, target, hunks))
+        return ready, errs
+
+    ready, errors = await asyncio.to_thread(_preflight)
+    if errors and not best_effort:
+        detail = "\n".join(f"  {path}: {msg}" for path, msg in errors.items())
+        raise ToolCallError(
+            "edit_many",
+            f"batch rejected (no files were modified): {len(errors)} of {len(groups)} file(s) failed pre-flight:\n{detail}",
+        )
+
+    # Phase 2: commit each validated file under flock, re-checking hunks against live contents.
+    applied_files: dict[str, _EditResult] = {}
+    committed_targets: list[tuple[str, Path, str]] = []
+    for display_path, target, hunks in ready:
+        def _commit(stream: BinaryIO, _created: bool, *, _target: Path = target, _hunks: list[dict[str, Any]] = hunks) -> _EditResult:
+            original = _read_editable_text(stream.read(_EDIT_MAX_BYTES + 1), _target, tool_name="edit_many")
+            text, results = _apply_edit_hunks(original, _hunks, _target, tool_name="edit_many")
+            _replace_contents(stream, text.encode("utf-8"))
+            return _EditResult(applied=len(results), results=_wrap_nested(results))
+
+        try:
+            res = await _mutate_file(target, "edit_many", _commit)
+            applied_files[display_path] = res
+            committed_targets.append((display_path, target, res["results"][0]["before"]))
+        except ToolCallError as exc:
+            if not best_effort:
+                rollback_errors: list[str] = []
+                for prev_display, prev_target, prev_before in reversed(committed_targets):
+                    def _restore(stream: BinaryIO, _created: bool, *, _data: bytes = prev_before.encode("utf-8")) -> bool:
+                        _replace_contents(stream, _data)
+                        return True
+                    try:
+                        await _mutate_file(prev_target, "edit_many", _restore)
+                    except ToolCallError as rb_exc:
+                        rollback_errors.append(f"{prev_display}: {rb_exc}")
+                if rollback_errors:
+                    raise ToolCallError(
+                        "edit_many",
+                        f"commit failed on {display_path}: {exc} (rollback failed for: {'; '.join(rollback_errors)})",
+                    ) from None
+                if committed_targets:
+                    raise ToolCallError(
+                        "edit_many",
+                        f"commit failed on {display_path} (rolled back {len(committed_targets)} file(s)): {exc}",
+                    ) from None
+                raise
+            errors[display_path] = str(exc)
+
+    ordered_files = _NestedResult((p, applied_files[p]) for p, _ in groups if p in applied_files)
+    ordered_errors = _NestedResult((p, errors[p]) for p, _ in groups if p in errors)
+    total_applied = sum(res["applied"] for res in ordered_files.values())
+    total_replacements = sum(step["replacements"] for res in ordered_files.values() for step in res["results"])
+    return _EditManyResult(
+        files=ordered_files,
+        errors=ordered_errors,
+        totalFiles=len(ordered_files),
+        applied=total_applied,
+        totalReplacements=total_replacements,
+    )
 
 
 async def _bash_stream(source: BinaryIO, label: str, capture_dir: Path | None) -> _NestedResult:

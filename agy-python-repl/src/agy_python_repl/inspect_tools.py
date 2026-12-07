@@ -20,34 +20,96 @@ from .builtin_tools import (
     ToolCallError,
     _GlobResult,
     _GrepResult,
+    _MAX_READ_LIMIT,
     _NestedResult,
+    _READ_FAST_PATH_BYTES,
+    _ReadLine,
+    _ReadLineList,
+    _ReadResult,
     _ToolResult,
     _glob_impl,
     _read_impl,
+    _resolve_path,
     _wrap_nested,
 )
 
 _MAX_OUTLINE_FILE_BYTES = 1024 * 1024
-_JS_TS_EXTS = frozenset({".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"})
-_CODE_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
-    "js": (
-        re.compile(r"^(?:export\s+(?:default\s+)?)?(?:abstract\s+)?class\s+([A-Za-z_$][\w$]*)(?:\s+extends\s+([^\s{]+))?"),
-        re.compile(r"^(?:export\s+(?:default\s+)?)?(?:async\s+)?function\*?\s+([A-Za-z_$][\w$]*\([^)]*\))"),
-        re.compile(r"^(?:export\s+)?interface\s+([A-Za-z_$][\w$]*)"),
-        re.compile(r"^(?:export\s+)?type\s+([A-Za-z_$][\w$]*)\s*="),
+_JS_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"^(?:export\s+(?:default\s+)?)?(?:abstract\s+)?class\s+([A-Za-z_$][\w$]*)(?:\s+extends\s+([^\s{]+))?"),
+    re.compile(r"^(?:export\s+(?:default\s+)?)?(?:async\s+)?function\*?\s+([A-Za-z_$][\w$]*\([^)]*\))"),
+    re.compile(r"^(?:export\s+)?interface\s+([A-Za-z_$][\w$]*)"),
+    re.compile(r"^(?:export\s+)?type\s+([A-Za-z_$][\w$]*)\s*="),
+    re.compile(r"^(?:export\s+)?(?:const\s+)?enum\s+([A-Za-z_$][\w$]*)"),
+    re.compile(
+        r"^(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*"
+        r"(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*(?::[^={]+?)?=>"
     ),
-    ".go": (
+    re.compile(
+        r"^(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\s+)?function\*?\s*\("
+    ),
+)
+_SHELL_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"^(?:function\s+)?([A-Za-z_][\w-]*)\s*\(\)\s*\{"),
+    re.compile(r"^function\s+([A-Za-z_][\w-]*)\s*\{"),
+)
+_CODE_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
+    "js": _JS_PATTERNS,
+    "vue": (
+        re.compile(r"^<(template|script|style)(?:\s[^>]*)?>"),
+        *_JS_PATTERNS,
+    ),
+    "go": (
         re.compile(r"^type\s+([A-Za-z_]\w*\s+(?:struct|interface))\b"),
         re.compile(r"^func\s+((?:\([^)]+\)\s*)?[A-Za-z_]\w*\([^)]*\))"),
     ),
-    ".rs": (
+    "rs": (
         re.compile(r"^(?:pub(?:\([^)]+\))?\s+)?(?:struct|enum|trait)\s+([A-Za-z_]\w*)"),
         re.compile(r"^impl(?:<[^>]+>)?\s+([A-Za-z_]\w*(?:\s+for\s+[A-Za-z_]\w*)?)"),
         re.compile(r"^(?:pub(?:\([^)]+\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*\([^)]*\))"),
     ),
-    ".sh": (
-        re.compile(r"^(?:function\s+)?([A-Za-z_][\w-]*)\s*\(\)\s*\{"),
+    "sh": _SHELL_PATTERNS,
+    "fish": (
+        re.compile(r"^function\s+([A-Za-z_][\w.-]*)"),
     ),
+    "yaml": (
+        re.compile(r"^([A-Za-z0-9_.-]+)\s*:"),
+    ),
+    "css": (
+        re.compile(r"^(@(?:media|keyframes|layer|mixin|function|supports|container)\s+[^{;]+)"),
+        re.compile(r"^((?:[.#:\[]|[a-zA-Z])[^{;/@]*?)\s*\{"),
+    ),
+    "jvm": (
+        re.compile(
+            r"^(?:(?:public|private|protected|internal|abstract|final|sealed|open|data|enum|static)\s+)*"
+            r"(?:class|interface|enum|record|object)\s+([A-Za-z_]\w*)"
+        ),
+        re.compile(
+            r"^(?:(?:public|private|internal|inline|suspend|override)\s+)*"
+            r"fun\s+(?:<[^>]+>\s+)?([A-Za-z_][\w.]*\([^)]*\))"
+        ),
+    ),
+    "swift": (
+        re.compile(
+            r"^(?:(?:public|private|fileprivate|internal|open|final)\s+)*"
+            r"(?:class|struct|enum|protocol|actor|extension)\s+([A-Za-z_]\w*)"
+        ),
+        re.compile(
+            r"^(?:(?:public|private|fileprivate|internal|open|static|class|async)\s+)*"
+            r"func\s+([A-Za-z_]\w*\([^)]*\))"
+        ),
+    ),
+}
+_EXT_TO_LANG: dict[str, str] = {
+    ".ts": "js", ".tsx": "js", ".js": "js", ".jsx": "js", ".mjs": "js", ".cjs": "js",
+    ".vue": "vue",
+    ".go": "go",
+    ".rs": "rs",
+    ".sh": "sh", ".bash": "sh", ".zsh": "sh",
+    ".fish": "fish",
+    ".yml": "yaml", ".yaml": "yaml",
+    ".css": "css", ".scss": "css", ".less": "css",
+    ".java": "jvm", ".kt": "jvm", ".kts": "jvm",
+    ".swift": "swift",
 }
 
 
@@ -244,6 +306,137 @@ class _ProfileResult(_ToolResult):
         return f"── profile · {self.get('type', kind)} · {self.get('sample', '')} ──"
 
 
+def _normalize_slice_ranges(spec: Any, raw_path: str) -> list[tuple[int, int]]:
+    if isinstance(spec, tuple) and len(spec) == 2 and all(type(x) is int for x in spec):
+        raw_ranges = [spec]
+    elif isinstance(spec, list) and len(spec) == 2 and all(type(x) is int for x in spec):
+        raw_ranges = [(spec[0], spec[1])]
+    elif isinstance(spec, (list, tuple)) and spec:
+        raw_ranges = []
+        for item in spec:
+            if not isinstance(item, (list, tuple)) or len(item) != 2 or not all(type(x) is int for x in item):
+                raise ToolCallError("read_many", f"invalid line range {item!r} for {raw_path!r}; expected (start, end)")
+            raw_ranges.append((item[0], item[1]))
+    else:
+        raise ToolCallError("read_many", f"invalid line ranges for {raw_path!r}; expected (start, end) or [(start, end), ...]")
+
+    for start, end in raw_ranges:
+        if start < 1 or end < start:
+            raise ToolCallError("read_many", f"invalid line range ({start}, {end}) for {raw_path!r}; expected 1 <= start <= end")
+
+    raw_ranges.sort()
+    merged: list[tuple[int, int]] = []
+    for start, end in raw_ranges:
+        if merged and start <= merged[-1][1] + 1:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+
+    requested = sum(end - start + 1 for start, end in merged)
+    if requested > _MAX_READ_LIMIT:
+        raise ToolCallError(
+            "read_many",
+            f"requested {requested} lines across slices for {raw_path!r} (max {_MAX_READ_LIMIT})",
+        )
+    return merged
+
+
+def _coerce_slice_map(target: Any) -> list[tuple[str, list[tuple[int, int]]]] | None:
+    if not isinstance(target, dict) or isinstance(target, (_GlobResult, _GrepResult)):
+        return None
+    if isinstance(target.get("paths"), list) and all(isinstance(p, (str, os.PathLike)) for p in target["paths"]):
+        return None
+    if isinstance(target.get("matches"), list) and all(isinstance(m, dict) and "path" in m for m in target["matches"]):
+        return None
+    out: list[tuple[str, list[tuple[int, int]]]] = []
+    for raw_path, spec in target.items():
+        path_str = os.fspath(raw_path) if isinstance(raw_path, os.PathLike) else raw_path
+        if not isinstance(path_str, str) or not path_str.strip():
+            raise ToolCallError("read_many", "slice map keys must be non-empty paths")
+        out.append((path_str, _normalize_slice_ranges(spec, path_str)))
+    return out
+
+
+async def _read_slices_file(raw_path: str, ranges: list[tuple[int, int]]) -> _ReadResult:
+    target = _resolve_path(raw_path, "read")
+    if target.is_dir():
+        raise ToolCallError("read", f"Path is a directory, not a file: {target}")
+    from .skill_guards import find_pyskill_sibling
+
+    found = find_pyskill_sibling(target)
+    if found is not None:
+        pyskill_path, skill_name = found
+        raise ToolCallError(
+            "read",
+            f"Skill {skill_name!r} provides PYSKILL.md for Python kernels. "
+            f"Call await skills.describe({skill_name!r}) or read {pyskill_path} instead of CLI SKILL.md "
+            "(pass allow_cli_doc=True only when editing SKILL.md).",
+        )
+
+    def _load() -> _ReadResult:
+        lines: list[dict[str, Any]] = []
+        total = 0
+        range_idx = 0
+        num_ranges = len(ranges)
+        max_end = ranges[-1][1]
+        try:
+            file_size = target.stat().st_size
+            if file_size <= _READ_FAST_PATH_BYTES:
+                with target.open(encoding="utf-8", newline="\n") as source:
+                    for total, line in enumerate(source, 1):
+                        if "\x00" in line:
+                            raise ToolCallError("read", f"Cannot read binary file: {target}")
+                        while range_idx < num_ranges and total > ranges[range_idx][1]:
+                            range_idx += 1
+                        if range_idx < num_ranges and ranges[range_idx][0] <= total <= ranges[range_idx][1]:
+                            text = line.removesuffix("\n").removesuffix("\r") if line.endswith("\n") else line
+                            lines.append({"number": total, "text": text})
+            else:
+                with target.open("rb") as source:
+                    if b"\x00" in source.read(8192):
+                        raise ToolCallError("read", f"Cannot read binary file: {target}")
+                    source.seek(0)
+                    last_ended_nl = False
+                    for raw_line in source:
+                        total += 1
+                        if b"\x00" in raw_line:
+                            raise ToolCallError("read", f"Cannot read binary file: {target}")
+                        last_ended_nl = raw_line.endswith(b"\n")
+                        while range_idx < num_ranges and total > ranges[range_idx][1]:
+                            range_idx += 1
+                        if range_idx < num_ranges and ranges[range_idx][0] <= total <= ranges[range_idx][1]:
+                            decoded = raw_line.decode("utf-8")
+                            text = decoded.removesuffix("\n").removesuffix("\r") if decoded.endswith("\n") else decoded
+                            lines.append({"number": total, "text": text})
+                        if total >= max_end:
+                            break
+                    if total >= max_end and last_ended_nl:
+                        trailing_nonempty = False
+                        last_chunk_nl = True
+                        while chunk := source.read(_READ_FAST_PATH_BYTES):
+                            if b"\x00" in chunk:
+                                raise ToolCallError("read", f"Cannot read binary file: {target}")
+                            total += chunk.count(b"\n")
+                            last_chunk_nl = chunk.endswith(b"\n")
+                            trailing_nonempty = True
+                        if trailing_nonempty and not last_chunk_nl:
+                            total += 1
+        except (OSError, UnicodeError) as exc:
+            raise ToolCallError("read", f"Failed to read {target} as UTF-8: {exc}") from None
+        first_start = ranges[0][0]
+        if first_start > max(total, 1):
+            raise ToolCallError("read", f"offset {first_start} is out of range for {target} ({total} lines)")
+        return _ReadResult(
+            path=str(target),
+            offset=first_start,
+            lines=_ReadLineList(_ReadLine(row) for row in lines),
+            totalLines=total,
+            truncated=len(lines) < total,
+        )
+
+    return await asyncio.to_thread(_load)
+
+
 async def read_many(
     paths: Any,
     *,
@@ -251,23 +444,38 @@ async def read_many(
     limit: int = 200,
     concurrency: int = 16,
 ) -> _ReadManyResult:
-    """Read multiple files concurrently and return a compact summary + `.files` / `.errors`."""
+    """Read multiple files concurrently (paths, glob/grep result, or {path: (start, end) | [(start, end), ...]})."""
     if type(concurrency) is not int or concurrency < 1:
         raise ToolCallError("read_many", "concurrency must be a positive integer")
-    path_list, _ = _coerce_paths(paths, "read_many")
-    unique_paths = list(dict.fromkeys(path_list))
+    slice_map = _coerce_slice_map(paths)
     sem = asyncio.Semaphore(concurrency)
     files: dict[str, Any] = {}
     errors: dict[str, str] = {}
 
-    async def _one(raw_path: str) -> None:
-        async with sem:
-            try:
-                files[raw_path] = await _read_impl({"file_path": raw_path, "offset": offset, "limit": limit})
-            except ToolCallError as exc:
-                errors[raw_path] = str(exc)
+    if slice_map is not None:
+        unique_paths = [p for p, _ in slice_map]
 
-    await asyncio.gather(*(_one(p) for p in unique_paths))
+        async def _one_slice(raw_path: str, ranges: list[tuple[int, int]]) -> None:
+            async with sem:
+                try:
+                    files[raw_path] = await _read_slices_file(raw_path, ranges)
+                except ToolCallError as exc:
+                    errors[raw_path] = str(exc)
+
+        await asyncio.gather(*(_one_slice(p, r) for p, r in slice_map))
+    else:
+        path_list, _ = _coerce_paths(paths, "read_many")
+        unique_paths = list(dict.fromkeys(path_list))
+
+        async def _one(raw_path: str) -> None:
+            async with sem:
+                try:
+                    files[raw_path] = await _read_impl({"file_path": raw_path, "offset": offset, "limit": limit})
+                except ToolCallError as exc:
+                    errors[raw_path] = str(exc)
+
+        await asyncio.gather(*(_one(p) for p in unique_paths))
+
     ordered_files = _ReadManyFiles((p, files[p]) for p in unique_paths if p in files)
     ordered_errors = _NestedResult((p, errors[p]) for p in unique_paths if p in errors)
     total_lines = sum(len(page["lines"]) for page in ordered_files.values())
@@ -412,7 +620,8 @@ def _outline_regex(text: str, patterns: tuple[re.Pattern[str], ...], include_pri
             match = pat.match(line)
             if match:
                 sig = _short_text(match[1], 72)
-                name = sig.split("(", 1)[0].split()[-1]
+                parts = sig.split("(", 1)[0].split()
+                name = parts[-1] if parts else sig
                 if not include_private and name.startswith("_"):
                     break
                 items.append({"kind": "decl", "name": name, "signature": sig, "line": lineno, "endLine": lineno})
@@ -435,11 +644,10 @@ def _extract_outline_file(path: Path, include_private: bool) -> list[dict[str, A
         return _outline_markdown(text)
     if suffix in (".json", ".toml"):
         return _outline_structured(text, suffix)
-    if suffix in _JS_TS_EXTS:
-        return _outline_regex(text, _CODE_PATTERNS["js"], include_private)
-    if suffix in _CODE_PATTERNS:
-        return _outline_regex(text, _CODE_PATTERNS[suffix], include_private)
-    return _outline_regex(text, (*_CODE_PATTERNS["js"], *_CODE_PATTERNS[".sh"]), include_private)
+    lang = _EXT_TO_LANG.get(suffix)
+    if lang is not None:
+        return _outline_regex(text, _CODE_PATTERNS[lang], include_private)
+    return _outline_regex(text, (*_CODE_PATTERNS["js"], *_CODE_PATTERNS["sh"]), include_private)
 
 
 async def outline(
