@@ -21,8 +21,20 @@ if [ -z "$UV" ]; then
   exit 127
 fi
 
-UV_PROJECT_ENVIRONMENT="$VENV" "$UV" sync --quiet --frozen --inexact --no-install-project --project "$ROOT" --python 3.14 >&2
-AGY_PYTHON_REPL_CONSTRAINTS="$("$UV" export --quiet --frozen --offline --project "$ROOT" --no-emit-project --no-hashes --no-header --no-annotate)"
+export AGY_REPL_PROJECT_ROOT="$ROOT"
+export AGY_REPL_DATA_DIR="$DATA"
+export AGY_REPL_VENV="$VENV"
+export AGY_REPL_UV="$UV"
+export AGY_REPL_PYTHON_VERSION="3.14"
+
+if ! UV_PROJECT_ENVIRONMENT="$VENV" "$UV" sync --quiet --frozen --inexact --no-install-project --project "$ROOT" --python 3.14 >&2; then
+  if [ ! -x "$VENV/bin/python" ]; then
+    echo "agy-python-repl: initial uv sync failed and $VENV/bin/python is missing." >&2
+    exit 1
+  fi
+  echo "agy-python-repl: initial uv sync failed; continuing with existing venv (proxy will retry on demand)." >&2
+fi
+AGY_PYTHON_REPL_CONSTRAINTS="$("$UV" export --quiet --frozen --offline --project "$ROOT" --no-emit-project --no-hashes --no-header --no-annotate 2>/dev/null || true)"
 export AGY_PYTHON_REPL_CONSTRAINTS
 # A leading separator records that PYTHONPATH was set, including when its value was empty.
 export _AGY_CALLER_PYTHONPATH="${PYTHONPATH+:$PYTHONPATH}"

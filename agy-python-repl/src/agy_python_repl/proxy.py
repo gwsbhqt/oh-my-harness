@@ -16,6 +16,74 @@ from typing import Any
 
 BUFFER_LIMIT = 64 * 1024 * 1024
 _HANDSHAKE_ID = "__agy_proxy_init__"
+_STDERR_TAIL_BYTES = 4096
+_HEALTH_FILENAME = "server-health.json"
+_RECOVERABLE_ERROR_MARKERS = (
+    "Kernel failed to start",
+    "Kernel bootstrap",
+    "Kernel exited while",
+    "Preparing Python skill dependencies",
+    "Importing Python skills",
+    "repl server code changed on disk",
+    "No module named",
+    "FileNotFoundError",
+    "Unsupported kernel protocol",
+)
+
+
+def _project_root() -> Path | None:
+    env_root = os.environ.get("AGY_REPL_PROJECT_ROOT", "").strip()
+    if env_root:
+        return Path(env_root).expanduser()
+    return Path(__file__).resolve().parents[2]
+
+
+def _default_env_files(project_root: Path | None) -> list[Path]:
+    if project_root is None:
+        return []
+    return [
+        project_root / "pyproject.toml",
+        project_root / "uv.lock",
+        project_root / "mcp_config.json",
+        project_root / "scripts" / "start_mcp.sh",
+    ]
+
+
+def compute_env_fingerprint(env_files: list[Path], venv_python: Path | None) -> str:
+    """Compute a deterministic fingerprint over dependency/config files and the venv python."""
+    hasher = hashlib.sha256()
+    targets: list[tuple[str, Path]] = [(str(p), p) for p in sorted(env_files, key=str)]
+    if venv_python is not None:
+        targets.append(("__venv_python__", venv_python))
+    for label, path in targets:
+        try:
+            exists = path.exists()
+            real = os.path.realpath(path) if exists else ""
+            st = path.stat() if exists else None
+            mtime_ns = st.st_mtime_ns if st is not None else 0
+            size = st.st_size if st is not None else 0
+        except OSError:
+            exists = False
+            real = ""
+            mtime_ns = 0
+            size = 0
+        hasher.update(f"{label}:{int(exists)}:{real}:{mtime_ns}:{size}\n".encode("utf-8"))
+    return hasher.hexdigest()
+
+
+def is_recoverable_infra_error(msg: dict[str, Any]) -> bool:
+    """Return True if a JSON-RPC response represents an infrastructure/startup failure."""
+    if isinstance(msg.get("error"), dict):
+        return True
+    result = msg.get("result")
+    if not isinstance(result, dict) or result.get("isError") is not True:
+        return False
+    content = result.get("content")
+    if not isinstance(content, list):
+        return False
+    parts = [item.get("text", "") for item in content if isinstance(item, dict) and isinstance(item.get("text"), str)]
+    text = "\n".join(parts)
+    return any(marker in text for marker in _RECOVERABLE_ERROR_MARKERS)
 
 
 def _default_watch_dirs() -> list[Path]:
@@ -30,7 +98,9 @@ def _default_watch_dirs() -> list[Path]:
             candidates.extend(Path(p) for p in spec.submodule_search_locations)
     pkg_root = Path(__file__).resolve().parents[2]
     candidates.append(pkg_root / "_bundled" / "python_repl_core")
+    candidates.append(pkg_root / "_bundled" / "vendor" / "prime")
     candidates.append(pkg_root.parent / "python-repl-core" / "src" / "python_repl_core")
+    candidates.append(pkg_root.parent / "python-repl-core" / "vendor" / "prime")
 
     seen: set[Path] = set()
     resolved: list[Path] = []
@@ -82,9 +152,14 @@ class StdioMcpProxy:
         check_interval_s: float | None = None,
         shutdown_timeout_s: float = 10.0,
         handshake_timeout_s: float = 30.0,
+        worker_module: str | None = None,
     ) -> None:
         self.worker_args = list(worker_args or [])
+        self.worker_module = worker_module or os.environ.get("AGY_REPL_WORKER_MODULE", "").strip() or "agy_python_repl.server"
+        self._explicit_watch_dirs = watch_dirs is not None
         self.watch_dirs = list(watch_dirs) if watch_dirs is not None else _default_watch_dirs()
+        self._project_root = _project_root()
+        self._env_files = _default_env_files(self._project_root)
         if check_interval_s is None:
             raw_interval = os.environ.get("AGY_REPL_PROXY_CHECK_INTERVAL_S", "").strip()
             try:
@@ -98,20 +173,134 @@ class StdioMcpProxy:
 
         self._worker: asyncio.subprocess.Process | None = None
         self._worker_reader_task: asyncio.Task[None] | None = None
+        self._worker_stderr_task: asyncio.Task[None] | None = None
+        self._worker_stderr_tail = bytearray()
         self._worker_fingerprint: str = ""
+        self._env_fingerprint: str = compute_env_fingerprint(self._env_files, self._venv_python_path())
         self._last_check_ts: float = 0.0
         self._reload_pending: bool = False
+        self._env_sync_needed: bool = False
+        self._worker_env_overrides: dict[str, str] = {}
 
         self._init_params: dict[str, Any] | None = None
         self._client_init_id: Any = None
         self._initialized_seen: bool = False
         self._tools_list_changed_supported: bool = False
 
-        self._in_flight: set[Any] = set()
+        self._in_flight: dict[Any, bytes] = {}
+        self._retried_ids: set[Any] = set()
+        self._recovery_tasks: set[asyncio.Task[None]] = set()
         self._handshake_future: asyncio.Future[dict[str, Any]] | None = None
         self._lifecycle_lock = asyncio.Lock()
         self._stdout_lock = asyncio.Lock()
         self._stopping = False
+
+    def _venv_python_path(self) -> Path | None:
+        venv = os.environ.get("AGY_REPL_VENV", "").strip()
+        if not venv:
+            return None
+        return Path(venv).expanduser() / "bin" / "python"
+
+    def _worker_python(self) -> str:
+        venv_py = self._venv_python_path()
+        if venv_py is not None and venv_py.is_file() and os.access(venv_py, os.X_OK):
+            return str(venv_py)
+        return sys.executable
+
+    def _data_dir(self) -> Path | None:
+        raw = (
+            os.environ.get("AGY_REPL_DATA_DIR", "").strip()
+            or os.environ.get("PLUGIN_DATA", "").strip()
+            or os.environ.get("AGY_PYTHON_REPL_DATA", "").strip()
+        )
+        return Path(raw).expanduser() if raw else None
+
+    def _stderr_suffix(self) -> str:
+        if not self._worker_stderr_tail:
+            return ""
+        text = self._worker_stderr_tail.decode("utf-8", errors="replace").strip()
+        if not text:
+            return ""
+        tail = text[-500:]
+        return f" (worker stderr: {tail})"
+
+    def _worker_health_errored(self) -> bool:
+        proc = self._worker
+        data_dir = self._data_dir()
+        if proc is None or data_dir is None:
+            return False
+        health_path = data_dir / _HEALTH_FILENAME
+        try:
+            raw = json.loads(health_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        return isinstance(raw, dict) and raw.get("pid") == proc.pid and raw.get("status") == "error"
+
+    async def _sync_env_if_needed(self, *, force: bool = False) -> None:
+        uv_bin = os.environ.get("AGY_REPL_UV", "").strip()
+        raw_root = os.environ.get("AGY_REPL_PROJECT_ROOT", "").strip()
+        raw_venv = os.environ.get("AGY_REPL_VENV", "").strip()
+        if not (uv_bin and raw_root and raw_venv):
+            return
+        venv_py = Path(raw_venv).expanduser() / "bin" / "python"
+        missing_py = not (venv_py.is_file() and os.access(venv_py, os.X_OK))
+        if not (force or self._env_sync_needed or missing_py):
+            return
+        root = Path(raw_root).expanduser().resolve()
+        py_ver = os.environ.get("AGY_REPL_PYTHON_VERSION", "3.14").strip() or "3.14"
+        env = os.environ.copy()
+        env["UV_PROJECT_ENVIRONMENT"] = str(Path(raw_venv).expanduser())
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                uv_bin,
+                "sync",
+                "--quiet",
+                "--frozen",
+                "--inexact",
+                "--no-install-project",
+                "--project",
+                str(root),
+                "--python",
+                py_ver,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                env=env,
+            )
+            _, err = await asyncio.wait_for(proc.communicate(), timeout=60.0)
+            if proc.returncode != 0:
+                msg = err.decode("utf-8", errors="replace").strip()[-300:]
+                sys.stderr.write(f"agy-python-repl proxy: uv sync failed (rc={proc.returncode}): {msg}\n")
+                sys.stderr.flush()
+        except Exception as exc:
+            sys.stderr.write(f"agy-python-repl proxy: uv sync error: {exc}\n")
+            sys.stderr.flush()
+        try:
+            exp = await asyncio.create_subprocess_exec(
+                uv_bin,
+                "export",
+                "--quiet",
+                "--frozen",
+                "--offline",
+                "--project",
+                str(root),
+                "--no-emit-project",
+                "--no-hashes",
+                "--no-header",
+                "--no-annotate",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                env=env,
+            )
+            out, _ = await asyncio.wait_for(exp.communicate(), timeout=30.0)
+            if exp.returncode == 0:
+                self._worker_env_overrides["AGY_PYTHON_REPL_CONSTRAINTS"] = out.decode("utf-8", errors="replace")
+        except Exception:
+            pass
+        self._worker_env_overrides["PYTHONPATH"] = str(root / "src")
+        self._project_root = root
+        self._env_files = _default_env_files(root)
+        self._env_fingerprint = compute_env_fingerprint(self._env_files, self._venv_python_path())
+        self._env_sync_needed = False
 
     async def _write_client_line(self, data: bytes) -> None:
         if not data.endswith(b"\n"):
@@ -128,29 +317,52 @@ class StdioMcpProxy:
         proc.stdin.write(data)
         await proc.stdin.drain()
 
+    async def _read_worker_stderr(self, proc: asyncio.subprocess.Process) -> None:
+        if proc.stderr is None:
+            return
+        while True:
+            chunk = await proc.stderr.read(4096)
+            if not chunk:
+                break
+            self._worker_stderr_tail.extend(chunk)
+            if len(self._worker_stderr_tail) > _STDERR_TAIL_BYTES:
+                del self._worker_stderr_tail[:-_STDERR_TAIL_BYTES]
+            with suppress(OSError):
+                sys.stderr.buffer.write(chunk)
+                sys.stderr.buffer.flush()
+
     async def _start_worker(self) -> asyncio.subprocess.Process:
+        await self._sync_env_if_needed()
+        env = os.environ.copy()
+        env.update(self._worker_env_overrides)
+        self._worker_stderr_tail.clear()
         proc = await asyncio.create_subprocess_exec(
-            sys.executable,
+            self._worker_python(),
             "-m",
-            "agy_python_repl.server",
+            self.worker_module,
             *self.worker_args,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
-            stderr=None,
+            stderr=asyncio.subprocess.PIPE,
+            env=env,
             limit=BUFFER_LIMIT,
         )
         self._worker = proc
         self._worker_fingerprint = compute_source_fingerprint(self.watch_dirs)
+        self._env_fingerprint = compute_env_fingerprint(self._env_files, self._venv_python_path())
         self._last_check_ts = time.monotonic()
         self._reload_pending = False
         self._worker_reader_task = asyncio.create_task(self._read_worker_stdout(proc))
+        self._worker_stderr_task = asyncio.create_task(self._read_worker_stderr(proc))
         return proc
 
     async def _stop_worker(self) -> None:
         proc = self._worker
         reader_task = self._worker_reader_task
+        stderr_task = self._worker_stderr_task
         self._worker = None
         self._worker_reader_task = None
+        self._worker_stderr_task = None
         if proc is None:
             return
         if proc.stdin is not None and not proc.stdin.is_closing():
@@ -169,10 +381,11 @@ class StdioMcpProxy:
                     with suppress(ProcessLookupError):
                         proc.kill()
                     await proc.wait()
-        if reader_task is not None and not reader_task.done():
-            reader_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await reader_task
+        for task in (reader_task, stderr_task):
+            if task is not None and not task.done():
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
 
     async def _replay_handshake(self, proc: asyncio.subprocess.Process) -> None:
         if self._init_params is None:
@@ -218,20 +431,79 @@ class StdioMcpProxy:
         if now - self._last_check_ts < self.check_interval_s:
             return self._reload_pending
         self._last_check_ts = now
+        if not self._explicit_watch_dirs and any(not d.is_dir() for d in self.watch_dirs):
+            self.watch_dirs = _default_watch_dirs()
+            self._reload_pending = True
+            self._env_sync_needed = True
         if compute_source_fingerprint(self.watch_dirs) != self._worker_fingerprint:
             self._reload_pending = True
+        if compute_env_fingerprint(self._env_files, self._venv_python_path()) != self._env_fingerprint:
+            self._reload_pending = True
+            self._env_sync_needed = True
         return self._reload_pending
 
+    async def _send_error_response(self, req_id: Any, message: str) -> None:
+        err = json.dumps({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "error": {"code": -32603, "message": message},
+        }).encode("utf-8")
+        await self._write_client_line(err)
+
     async def _fail_in_flight(self, message: str) -> None:
-        pending = list(self._in_flight)
+        pending = list(self._in_flight.keys())
         self._in_flight.clear()
         for req_id in pending:
-            err = json.dumps({
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "error": {"code": -32603, "message": message},
-            }).encode("utf-8")
-            await self._write_client_line(err)
+            self._retried_ids.discard(req_id)
+            await self._send_error_response(req_id, message)
+
+    def _spawn_recovery(
+        self,
+        items: list[tuple[Any, bytes]],
+        *,
+        fallback_responses: dict[Any, bytes] | None = None,
+        fallback_error: str | None = None,
+    ) -> None:
+        task = asyncio.create_task(
+            self._heal_and_replay(items, fallback_responses=fallback_responses, fallback_error=fallback_error)
+        )
+        self._recovery_tasks.add(task)
+        task.add_done_callback(self._recovery_tasks.discard)
+
+    async def _heal_and_replay(
+        self,
+        items: list[tuple[Any, bytes]],
+        *,
+        fallback_responses: dict[Any, bytes] | None = None,
+        fallback_error: str | None = None,
+    ) -> None:
+        async def _deliver_fallback(req_id: Any, reason: str) -> None:
+            self._retried_ids.discard(req_id)
+            if fallback_responses and req_id in fallback_responses:
+                await self._write_client_line(fallback_responses[req_id])
+            else:
+                await self._send_error_response(req_id, f"{fallback_error or reason}{self._stderr_suffix()}")
+
+        async with self._lifecycle_lock:
+            if self._stopping:
+                for req_id, _ in items:
+                    await _deliver_fallback(req_id, "Proxy shutting down")
+                return
+            try:
+                await self._sync_env_if_needed(force=True)
+                proc = await self._restart_worker(emit_tools_changed=False)
+            except Exception as exc:
+                await self._stop_worker()
+                for req_id, _ in items:
+                    await _deliver_fallback(req_id, f"MCP worker recovery failed: {exc}")
+                return
+            for req_id, raw_req in items:
+                self._in_flight[req_id] = raw_req
+                try:
+                    await self._write_worker_line(proc, raw_req)
+                except Exception as exc:
+                    self._in_flight.pop(req_id, None)
+                    await _deliver_fallback(req_id, f"MCP worker replay write failed: {exc}")
 
     async def _read_worker_stdout(self, proc: asyncio.subprocess.Process) -> None:
         assert proc.stdout is not None
@@ -265,16 +537,71 @@ class StdioMcpProxy:
                         tools_cap = caps.get("tools") if isinstance(caps, dict) else None
                         if isinstance(tools_cap, dict):
                             self._tools_list_changed_supported = bool(tools_cap.get("listChanged"))
-                    self._in_flight.discard(msg_id)
+                    raw_req = self._in_flight.get(msg_id)
+                    if (
+                        raw_req is not None
+                        and msg_id != self._client_init_id
+                        and msg_id not in self._retried_ids
+                        and is_recoverable_infra_error(msg)
+                    ):
+                        self._in_flight.pop(msg_id, None)
+                        self._retried_ids.add(msg_id)
+                        self._spawn_recovery([(msg_id, raw_req)], fallback_responses={msg_id: stripped})
+                        continue
+                    self._in_flight.pop(msg_id, None)
+                    self._retried_ids.discard(msg_id)
 
                 await self._write_client_line(stripped)
         finally:
             if proc is self._worker and not self._stopping:
                 fut = self._handshake_future
                 if fut is not None and not fut.done():
-                    fut.set_exception(RuntimeError("Worker exited during handshake"))
+                    fut.set_exception(RuntimeError(f"Worker exited during handshake{self._stderr_suffix()}"))
                 if self._in_flight:
-                    await self._fail_in_flight("MCP worker exited unexpectedly")
+                    pending = list(self._in_flight.items())
+                    self._in_flight.clear()
+                    retryable: list[tuple[Any, bytes]] = []
+                    for req_id, raw_req in pending:
+                        if req_id != self._client_init_id and req_id not in self._retried_ids:
+                            self._retried_ids.add(req_id)
+                            retryable.append((req_id, raw_req))
+                        else:
+                            self._retried_ids.discard(req_id)
+                            await self._send_error_response(req_id, f"MCP worker exited unexpectedly{self._stderr_suffix()}")
+                    if retryable:
+                        self._spawn_recovery(retryable, fallback_error="MCP worker exited unexpectedly")
+
+    async def _ensure_worker_and_send(self, req_id: Any, stripped: bytes, *, emit_tools_changed: bool) -> None:
+        for attempt in range(2):
+            try:
+                proc = self._worker
+                dead = proc is None or proc.returncode is not None
+                changed = self._source_changed()
+                errored = not self._in_flight and self._worker_health_errored()
+                if dead or errored:
+                    if attempt > 0:
+                        await self._sync_env_if_needed(force=True)
+                    proc = await self._restart_worker(emit_tools_changed=False)
+                elif changed and not self._in_flight:
+                    proc = await self._restart_worker(emit_tools_changed=emit_tools_changed)
+                assert proc is not None
+                self._in_flight[req_id] = stripped
+                try:
+                    await self._write_worker_line(proc, stripped)
+                except BrokenPipeError:
+                    self._in_flight.pop(req_id, None)
+                    proc = await self._restart_worker(emit_tools_changed=False)
+                    self._in_flight[req_id] = stripped
+                    await self._write_worker_line(proc, stripped)
+                return
+            except Exception as exc:
+                self._in_flight.pop(req_id, None)
+                await self._stop_worker()
+                if attempt == 0:
+                    await self._sync_env_if_needed(force=True)
+                    continue
+                await self._send_error_response(req_id, f"MCP worker failed to start: {exc}{self._stderr_suffix()}")
+                return
 
     async def _handle_client_line(self, raw_line: bytes) -> None:
         stripped = raw_line.rstrip(b"\r\n")
@@ -285,13 +612,15 @@ class StdioMcpProxy:
         except ValueError:
             async with self._lifecycle_lock:
                 if self._worker is not None and self._worker.returncode is None:
-                    await self._write_worker_line(self._worker, stripped)
+                    with suppress(BrokenPipeError):
+                        await self._write_worker_line(self._worker, stripped)
             return
 
         if not isinstance(msg, dict):
             async with self._lifecycle_lock:
                 if self._worker is not None and self._worker.returncode is None:
-                    await self._write_worker_line(self._worker, stripped)
+                    with suppress(BrokenPipeError):
+                        await self._write_worker_line(self._worker, stripped)
             return
 
         method = msg.get("method")
@@ -300,38 +629,29 @@ class StdioMcpProxy:
             self._init_params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
             self._client_init_id = msg["id"]
             async with self._lifecycle_lock:
-                proc = self._worker
-                if proc is None or proc.returncode is not None:
-                    proc = await self._start_worker()
-                self._in_flight.add(msg["id"])
-                await self._write_worker_line(proc, stripped)
+                try:
+                    proc = self._worker
+                    if proc is None or proc.returncode is not None:
+                        proc = await self._start_worker()
+                    self._in_flight[msg["id"]] = stripped
+                    await self._write_worker_line(proc, stripped)
+                except Exception as exc:
+                    self._in_flight.pop(msg["id"], None)
+                    await self._stop_worker()
+                    await self._send_error_response(msg["id"], f"MCP worker failed to start: {exc}{self._stderr_suffix()}")
             return
 
         if method == "notifications/initialized":
             self._initialized_seen = True
             async with self._lifecycle_lock:
                 if self._worker is not None and self._worker.returncode is None:
-                    await self._write_worker_line(self._worker, stripped)
+                    with suppress(BrokenPipeError):
+                        await self._write_worker_line(self._worker, stripped)
             return
 
         if has_id and method is not None:
             async with self._lifecycle_lock:
-                proc = self._worker
-                dead = proc is None or proc.returncode is not None
-                changed = self._source_changed()
-                if dead:
-                    proc = await self._restart_worker(emit_tools_changed=False)
-                elif changed and not self._in_flight:
-                    proc = await self._restart_worker(emit_tools_changed=True)
-                assert proc is not None
-                self._in_flight.add(msg["id"])
-                try:
-                    await self._write_worker_line(proc, stripped)
-                except BrokenPipeError:
-                    self._in_flight.discard(msg["id"])
-                    proc = await self._restart_worker(emit_tools_changed=False)
-                    self._in_flight.add(msg["id"])
-                    await self._write_worker_line(proc, stripped)
+                await self._ensure_worker_and_send(msg["id"], stripped, emit_tools_changed=True)
             return
 
         async with self._lifecycle_lock:
@@ -363,6 +683,11 @@ class StdioMcpProxy:
             self._stopping = True
             with suppress(Exception):
                 transport.close()
+            for task in list(self._recovery_tasks):
+                task.cancel()
+            for task in list(self._recovery_tasks):
+                with suppress(asyncio.CancelledError):
+                    await task
             async with self._lifecycle_lock:
                 await self._stop_worker()
 

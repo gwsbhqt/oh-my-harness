@@ -19,22 +19,40 @@ from mcp.shared.exceptions import McpError
 import agy_python_repl
 import python_repl_core
 from agy_python_repl.health import HEALTH_FILENAME
+from agy_python_repl.proxy import (
+    _default_watch_dirs,
+    compute_env_fingerprint,
+    compute_source_fingerprint,
+    is_recoverable_infra_error,
+)
 
 
-def _proxy_params(workspace: Path, data_dir: Path, watch_dir: Path) -> StdioServerParameters:
+def _proxy_params(
+    workspace: Path,
+    data_dir: Path,
+    watch_dir: Path,
+    *,
+    extra_pythonpath: list[Path] | None = None,
+    extra_env: dict[str, str] | None = None,
+) -> StdioServerParameters:
     source_dirs = [Path(mod.__file__).resolve().parents[1] for mod in (agy_python_repl, python_repl_core)]
+    if extra_pythonpath:
+        source_dirs = [*extra_pythonpath, *source_dirs]
+    env = {
+        "HOME": str(workspace),
+        "PLUGIN_DATA": str(data_dir),
+        "PYTHONPATH": os.pathsep.join(map(str, source_dirs)),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "AGY_REPL_PROXY_WATCH_DIRS": str(watch_dir),
+        "AGY_REPL_PROXY_CHECK_INTERVAL_S": "0",
+    }
+    if extra_env:
+        env.update(extra_env)
     return StdioServerParameters(
         command=sys.executable,
         args=["-m", "agy_python_repl.proxy"],
         cwd=workspace,
-        env={
-            "HOME": str(workspace),
-            "PLUGIN_DATA": str(data_dir),
-            "PYTHONPATH": os.pathsep.join(map(str, source_dirs)),
-            "PYTHONDONTWRITEBYTECODE": "1",
-            "AGY_REPL_PROXY_WATCH_DIRS": str(watch_dir),
-            "AGY_REPL_PROXY_CHECK_INTERVAL_S": "0",
-        },
+        env=env,
     )
 
 
@@ -163,3 +181,207 @@ class StdioProxyTests(unittest.IsolatedAsyncioTestCase):
             while _is_pid_alive(pid1) and time.monotonic() < deadline:
                 await asyncio.sleep(0.05)
             self.assertFalse(_is_pid_alive(pid1))
+
+    async def test_transparent_self_heal_on_recoverable_infra_error(self) -> None:
+        self.assertTrue(is_recoverable_infra_error({"error": {"code": -32603, "message": "boom"}}))
+        self.assertTrue(is_recoverable_infra_error({
+            "result": {
+                "isError": True,
+                "content": [{"type": "text", "text": "Error executing tool run: Kernel failed to start: Kernel process exited"}],
+            }
+        }))
+        self.assertFalse(is_recoverable_infra_error({
+            "result": {"isError": True, "content": [{"type": "text", "text": "ZeroDivisionError: division by zero"}]}
+        }))
+        self.assertFalse(is_recoverable_infra_error({
+            "result": {"isError": False, "content": [{"type": "text", "text": "Kernel failed to start"}]}
+        }))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            data_dir = root / "data"
+            watch_dir = root / "watch"
+            watch_dir.mkdir()
+            sentinel = root / "first_call_failed"
+            first_pid_file = root / "first_pid"
+            worker_mod = root / "fake_worker_heal.py"
+            worker_mod.write_text(
+                "\n".join([
+                    "import json, os, sys",
+                    f"SENTINEL = {str(sentinel)!r}",
+                    f"PID_FILE = {str(first_pid_file)!r}",
+                    "for line in sys.stdin:",
+                    "    msg = json.loads(line)",
+                    "    method = msg.get('method')",
+                    "    req_id = msg.get('id')",
+                    "    if method == 'initialize':",
+                    "        resp = {'jsonrpc': '2.0', 'id': req_id, 'result': {'protocolVersion': '2024-11-05', 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'fake', 'version': '1'}}}",
+                    "    elif method == 'tools/list':",
+                    "        resp = {'jsonrpc': '2.0', 'id': req_id, 'result': {'tools': [{'name': 'run', 'inputSchema': {'type': 'object'}}]}}",
+                    "    elif method == 'tools/call':",
+                    "        if not os.path.exists(SENTINEL):",
+                    "            open(SENTINEL, 'w').write('1')",
+                    "            open(PID_FILE, 'w').write(str(os.getpid()))",
+                    "            resp = {'jsonrpc': '2.0', 'id': req_id, 'result': {'isError': True, 'content': [{'type': 'text', 'text': 'Error executing tool run: Kernel failed to start: Kernel process exited'}]}}",
+                    "        else:",
+                    "            resp = {'jsonrpc': '2.0', 'id': req_id, 'result': {'content': [{'type': 'text', 'text': 'healed'}], 'structuredContent': {'status': 'ok', 'pid': os.getpid()}}}",
+                    "    elif req_id is not None:",
+                    "        resp = {'jsonrpc': '2.0', 'id': req_id, 'result': {}}",
+                    "    else:",
+                    "        continue",
+                    "    sys.stdout.write(json.dumps(resp) + '\\n')",
+                    "    sys.stdout.flush()",
+                ]) + "\n",
+                encoding="utf-8",
+            )
+
+            params = _proxy_params(
+                root,
+                data_dir,
+                watch_dir,
+                extra_pythonpath=[root],
+                extra_env={"AGY_REPL_WORKER_MODULE": "fake_worker_heal"},
+            )
+            async with stdio_client(params) as (r, w), ClientSession(r, w) as session:
+                await session.initialize()
+                res = await session.call_tool("run", {"code": "1 + 1"})
+                self.assertEqual(res.structuredContent["status"], "ok")
+                self.assertIn("healed", res.content[0].text)
+                first_pid = int(first_pid_file.read_text(encoding="utf-8"))
+                self.assertNotEqual(res.structuredContent["pid"], first_pid)
+
+    async def test_does_not_retry_user_code_exception(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            data_dir = root / "data"
+            watch_dir = root / "watch"
+            watch_dir.mkdir()
+
+            async with stdio_client(_proxy_params(root, data_dir, watch_dir)) as (r, w), ClientSession(r, w) as session:
+                await session.initialize()
+                res1 = await session.call_tool("run", {"code": "x = 1"})
+                self.assertEqual(res1.structuredContent["status"], "ok")
+                pid1 = _read_worker_pid(data_dir)
+
+                res2 = await session.call_tool("run", {"code": "1 / 0"})
+                self.assertEqual(res2.structuredContent["status"], "error")
+                self.assertIn("ZeroDivisionError", res2.content[0].text)
+                self.assertEqual(_read_worker_pid(data_dir), pid1)
+
+    async def test_transparent_self_heal_on_mid_request_worker_crash(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            data_dir = root / "data"
+            watch_dir = root / "watch"
+            watch_dir.mkdir()
+
+            async with stdio_client(_proxy_params(root, data_dir, watch_dir)) as (r, w), ClientSession(r, w) as session:
+                await session.initialize()
+                await session.call_tool("run", {"code": "1 + 1"})
+                pid1 = _read_worker_pid(data_dir)
+
+                async def _kill_worker() -> None:
+                    await asyncio.sleep(0.15)
+                    os.kill(pid1, signal.SIGKILL)
+
+                call_task = asyncio.create_task(
+                    session.call_tool("run", {"code": "await asyncio.sleep(0.4); 'recovered'"})
+                )
+                kill_task = asyncio.create_task(_kill_worker())
+                res, _ = await asyncio.gather(call_task, kill_task)
+                self.assertEqual(res.structuredContent["status"], "ok")
+                self.assertIn("recovered", res.content[0].text)
+                pid2 = _read_worker_pid(data_dir)
+                self.assertNotEqual(pid1, pid2)
+
+    async def test_proxy_survives_worker_startup_failure_and_recovers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            data_dir = root / "data"
+            watch_dir = root / "watch"
+            watch_dir.mkdir()
+            watched_file = watch_dir / "mod.py"
+            watched_file.write_text("V = 1\n", encoding="utf-8")
+            fail_start = root / "fail_start"
+            worker_mod = root / "fake_worker_immortal.py"
+            worker_mod.write_text(
+                "\n".join([
+                    "import json, os, sys",
+                    f"FAIL_FLAG = {str(fail_start)!r}",
+                    "if os.path.exists(FAIL_FLAG):",
+                    "    sys.stderr.write('boom-stderr\\n')",
+                    "    sys.stderr.flush()",
+                    "    sys.exit(1)",
+                    "for line in sys.stdin:",
+                    "    msg = json.loads(line)",
+                    "    method = msg.get('method')",
+                    "    req_id = msg.get('id')",
+                    "    if method == 'initialize':",
+                    "        resp = {'jsonrpc': '2.0', 'id': req_id, 'result': {'protocolVersion': '2024-11-05', 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'fake', 'version': '1'}}}",
+                    "    elif method == 'tools/list':",
+                    "        resp = {'jsonrpc': '2.0', 'id': req_id, 'result': {'tools': [{'name': 'run', 'inputSchema': {'type': 'object'}}]}}",
+                    "    elif method == 'tools/call':",
+                    "        resp = {'jsonrpc': '2.0', 'id': req_id, 'result': {'content': [{'type': 'text', 'text': 'alive-again'}], 'structuredContent': {'status': 'ok'}}}",
+                    "    elif req_id is not None:",
+                    "        resp = {'jsonrpc': '2.0', 'id': req_id, 'result': {}}",
+                    "    else:",
+                    "        continue",
+                    "    sys.stdout.write(json.dumps(resp) + '\\n')",
+                    "    sys.stdout.flush()",
+                ]) + "\n",
+                encoding="utf-8",
+            )
+
+            params = _proxy_params(
+                root,
+                data_dir,
+                watch_dir,
+                extra_pythonpath=[root],
+                extra_env={"AGY_REPL_WORKER_MODULE": "fake_worker_immortal"},
+            )
+            async with stdio_client(params) as (r, w), ClientSession(r, w) as session:
+                await session.initialize()
+                fail_start.write_text("1", encoding="utf-8")
+                watched_file.write_text("V = 2\n", encoding="utf-8")
+
+                with self.assertRaises(McpError) as ctx:
+                    await session.call_tool("run", {"code": "1"})
+                self.assertIn("boom-stderr", str(ctx.exception))
+
+                fail_start.unlink()
+                res = await session.call_tool("run", {"code": "1"})
+                self.assertEqual(res.structuredContent["status"], "ok")
+                self.assertIn("alive-again", res.content[0].text)
+
+    def test_env_fingerprint_detects_lockfile_and_vendor_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            pyproject = root / "pyproject.toml"
+            uv_lock = root / "uv.lock"
+            pyproject.write_text("[project]\nname='x'\n", encoding="utf-8")
+            uv_lock.write_text("version = 1\n", encoding="utf-8")
+            venv_py = root / "venv" / "bin" / "python"
+            venv_py.parent.mkdir(parents=True)
+            venv_py.write_text("#!/bin/sh\n", encoding="utf-8")
+
+            fp1 = compute_env_fingerprint([pyproject, uv_lock], venv_py)
+            uv_lock.write_text("version = 2\n", encoding="utf-8")
+            fp2 = compute_env_fingerprint([pyproject, uv_lock], venv_py)
+            self.assertNotEqual(fp1, fp2)
+
+            vendor_dir = root / "vendor" / "prime"
+            vendor_dir.mkdir(parents=True)
+            mod = vendor_dir / "repl.py"
+            mod.write_text("X = 1\n", encoding="utf-8")
+            sf1 = compute_source_fingerprint([vendor_dir])
+            mod.write_text("X = 20\n", encoding="utf-8")
+            sf2 = compute_source_fingerprint([vendor_dir])
+            self.assertNotEqual(sf1, sf2)
+
+            prev = os.environ.pop("AGY_REPL_PROXY_WATCH_DIRS", None)
+            try:
+                dirs = _default_watch_dirs()
+                self.assertTrue(any(d.name == "prime" and d.parent.name == "vendor" for d in dirs))
+            finally:
+                if prev is not None:
+                    os.environ["AGY_REPL_PROXY_WATCH_DIRS"] = prev
