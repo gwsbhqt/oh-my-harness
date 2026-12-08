@@ -3,10 +3,14 @@
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
+import shutil
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -20,11 +24,148 @@ START_GUIDANCE = (
 )
 
 
+def _default_data_dir() -> Path:
+    return Path.home() / ".gemini" / "antigravity" / "plugin_data" / "repl"
+
+
 def _data_dir() -> Path:
     env_dir = os.environ.get("PLUGIN_DATA") or os.environ.get("AGY_PYTHON_REPL_DATA")
     if env_dir:
         return Path(env_dir).expanduser()
-    return Path.home() / ".gemini" / "antigravity" / "plugin_data" / "repl"
+    return _default_data_dir()
+
+
+def _is_pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _proxy_pid_alive(data: Path) -> bool:
+    pid_file = data / "proxy.pid"
+    try:
+        raw = json.loads(pid_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    pid = raw.get("pid") if isinstance(raw, dict) else None
+    return type(pid) is int and _is_pid_alive(pid)
+
+
+def _find_agy_bin() -> str | None:
+    explicit = os.environ.get("AGY_REPL_AGY_BIN", "").strip()
+    if explicit:
+        p = Path(explicit).expanduser()
+        return str(p) if p.is_file() and os.access(p, os.X_OK) else None
+    found = shutil.which("agy")
+    if found:
+        return found
+    for cand in (
+        Path.home() / ".local" / "bin" / "agy",
+        Path("/opt/homebrew/bin/agy"),
+        Path("/usr/local/bin/agy"),
+    ):
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+    return None
+
+
+def _detect_stale_non_proxy_server() -> bool:
+    try:
+        res = subprocess.run(
+            ["ps", "-eo", "pid=,ppid=,command="],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if res.returncode != 0:
+        return False
+    has_server = False
+    has_proxy = False
+    for line in res.stdout.splitlines():
+        if "agy_python_repl.proxy" in line:
+            has_proxy = True
+        elif "agy_python_repl.server" in line:
+            has_server = True
+    return has_server and not has_proxy
+
+
+def maybe_bootstrap_heal(data: Path, *, cooldown_s: float = 60.0) -> bool:
+    """Trigger a detached `agy plugin disable/enable repl` if the MCP proxy is dead or stale."""
+    if _proxy_pid_alive(data):
+        return False
+    if os.environ.get("AGY_REPL_DISABLE_BOOTSTRAP_HEAL") == "1":
+        return False
+    if os.environ.get("AGY_REPL_ENABLE_BOOTSTRAP_HEAL") != "1":
+        try:
+            if data.resolve() != _default_data_dir().resolve():
+                return False
+        except OSError:
+            return False
+
+    health_errored = False
+    try:
+        raw_health = json.loads((data / "server-health.json").read_text(encoding="utf-8"))
+        health_errored = isinstance(raw_health, dict) and raw_health.get("status") == "error"
+    except (OSError, ValueError):
+        pass
+
+    should_heal = (data / "proxy.pid").exists() or health_errored or _detect_stale_non_proxy_server()
+    if not should_heal:
+        return False
+
+    agy_bin = _find_agy_bin()
+    if not agy_bin:
+        return False
+
+    try:
+        data.mkdir(parents=True, exist_ok=True)
+        lock_file = (data / ".bootstrap-heal.lock").open("a+", encoding="utf-8")
+    except OSError:
+        return False
+    try:
+        try:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return False
+        ts_path = data / ".bootstrap-heal.ts"
+        now = time.time()
+        try:
+            last_ts = float(ts_path.read_text(encoding="utf-8").strip())
+            if now - last_ts < cooldown_s:
+                return False
+        except (OSError, ValueError):
+            pass
+        try:
+            ts_path.write_text(str(now), encoding="utf-8")
+        except OSError:
+            return False
+        subprocess.Popen(
+            ["sh", "-c", '"$1" plugin disable repl >/dev/null 2>&1 && "$1" plugin enable repl >/dev/null 2>&1', "_", agy_bin],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        return True
+    finally:
+        try:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        try:
+            lock_file.close()
+        except OSError:
+            pass
 
 
 def _skills_guidance(work_dir: str | None) -> str:
@@ -125,6 +266,7 @@ def main() -> None:
 
     starting = "--pre-invocation" not in sys.argv[1:]
     data = _data_dir()
+    maybe_bootstrap_heal(data)
     src_dir = str(Path(__file__).resolve().parents[1] / "src")
     if src_dir not in sys.path:
         sys.path.insert(0, src_dir)

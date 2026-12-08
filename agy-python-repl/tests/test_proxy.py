@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import json
 import os
 import signal
@@ -385,3 +386,114 @@ class StdioProxyTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 if prev is not None:
                     os.environ["AGY_REPL_PROXY_WATCH_DIRS"] = prev
+
+    async def test_proxy_self_upgrades_in_place_via_exec_without_dropping_session(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            data_dir = root / "data"
+            watch_dir = root / "watch"
+            watch_dir.mkdir()
+            proxy_watch = root / "proxy_watch.py"
+            proxy_watch.write_text("X = 1\n", encoding="utf-8")
+
+            params = _proxy_params(
+                root,
+                data_dir,
+                watch_dir,
+                extra_env={"AGY_REPL_PROXY_SELF_FILE": str(proxy_watch)},
+            )
+            async with stdio_client(params) as (r, w), ClientSession(r, w) as session:
+                await session.initialize()
+                res1 = await session.call_tool("run", {"code": "x = 99"})
+                self.assertEqual(res1.structuredContent["status"], "ok")
+                meta1 = json.loads((data_dir / "proxy.pid").read_text(encoding="utf-8"))
+                self.assertEqual(meta1["generation"], 0)
+
+                proxy_watch.write_text("X = 2\n", encoding="utf-8")
+                res2 = await session.call_tool("run", {"code": "x"})
+                self.assertEqual(res2.structuredContent["status"], "ok")
+                self.assertIn("99", res2.content[0].text)
+                meta2 = json.loads((data_dir / "proxy.pid").read_text(encoding="utf-8"))
+                self.assertEqual(meta2["pid"], meta1["pid"])
+                self.assertEqual(meta2["generation"], 1)
+
+    async def test_proxy_skips_self_exec_on_syntax_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            data_dir = root / "data"
+            watch_dir = root / "watch"
+            watch_dir.mkdir()
+            proxy_watch = root / "proxy_watch.py"
+            proxy_watch.write_text("X = 1\n", encoding="utf-8")
+
+            params = _proxy_params(
+                root,
+                data_dir,
+                watch_dir,
+                extra_env={"AGY_REPL_PROXY_SELF_FILE": str(proxy_watch)},
+            )
+            async with stdio_client(params) as (r, w), ClientSession(r, w) as session:
+                await session.initialize()
+                await session.call_tool("run", {"code": "1 + 1"})
+                meta1 = json.loads((data_dir / "proxy.pid").read_text(encoding="utf-8"))
+                self.assertEqual(meta1["generation"], 0)
+
+                proxy_watch.write_text("def broken(:\n", encoding="utf-8")
+                res1 = await session.call_tool("run", {"code": "1 + 2"})
+                self.assertEqual(res1.structuredContent["status"], "ok")
+                self.assertIn("3", res1.content[0].text)
+                meta2 = json.loads((data_dir / "proxy.pid").read_text(encoding="utf-8"))
+                self.assertEqual(meta2["generation"], 0)
+
+                proxy_watch.write_text("X = 3\n", encoding="utf-8")
+                res2 = await session.call_tool("run", {"code": "2 + 3"})
+                self.assertEqual(res2.structuredContent["status"], "ok")
+                self.assertIn("5", res2.content[0].text)
+                meta3 = json.loads((data_dir / "proxy.pid").read_text(encoding="utf-8"))
+                self.assertEqual(meta3["pid"], meta1["pid"])
+                self.assertEqual(meta3["generation"], 1)
+
+    def test_session_start_bootstrap_heal_triggers_once_and_respects_cooldown(self) -> None:
+        hook_path = Path(agy_python_repl.__file__).resolve().parents[2] / "hooks" / "session_start.py"
+        spec = importlib.util.spec_from_file_location("test_session_start_hook", hook_path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            data_dir = root / "data"
+            data_dir.mkdir()
+            log_file = root / "agy_calls.log"
+            fake_agy = root / "agy"
+            fake_agy.write_text(
+                f"#!/bin/sh\necho \"$*\" >> {str(log_file)!r}\n",
+                encoding="utf-8",
+            )
+            fake_agy.chmod(0o755)
+            (data_dir / "proxy.pid").write_text(json.dumps({"pid": 999999}), encoding="utf-8")
+
+            prev_env = {k: os.environ.get(k) for k in ("AGY_REPL_ENABLE_BOOTSTRAP_HEAL", "AGY_REPL_AGY_BIN", "AGY_REPL_DISABLE_BOOTSTRAP_HEAL")}
+            os.environ["AGY_REPL_ENABLE_BOOTSTRAP_HEAL"] = "1"
+            os.environ["AGY_REPL_AGY_BIN"] = str(fake_agy)
+            os.environ.pop("AGY_REPL_DISABLE_BOOTSTRAP_HEAL", None)
+            try:
+                self.assertTrue(mod.maybe_bootstrap_heal(data_dir, cooldown_s=60.0))
+                self.assertFalse(mod.maybe_bootstrap_heal(data_dir, cooldown_s=60.0))
+
+                deadline = time.monotonic() + 3.0
+                while time.monotonic() < deadline:
+                    if log_file.exists() and len(log_file.read_text(encoding="utf-8").splitlines()) >= 2:
+                        break
+                    time.sleep(0.05)
+                lines = log_file.read_text(encoding="utf-8").splitlines()
+                self.assertEqual(lines, ["plugin disable repl", "plugin enable repl"])
+
+                (data_dir / "proxy.pid").write_text(json.dumps({"pid": os.getpid()}), encoding="utf-8")
+                self.assertFalse(mod.maybe_bootstrap_heal(data_dir, cooldown_s=0.0))
+            finally:
+                for k, v in prev_env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v

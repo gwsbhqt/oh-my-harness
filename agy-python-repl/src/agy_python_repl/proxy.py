@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import importlib.util
 import json
@@ -18,6 +19,8 @@ BUFFER_LIMIT = 64 * 1024 * 1024
 _HANDSHAKE_ID = "__agy_proxy_init__"
 _STDERR_TAIL_BYTES = 4096
 _HEALTH_FILENAME = "server-health.json"
+_PROXY_PID_FILENAME = "proxy.pid"
+_PROXY_STATE_ENV = "AGY_REPL_PROXY_STATE"
 _RECOVERABLE_ERROR_MARKERS = (
     "Kernel failed to start",
     "Kernel bootstrap",
@@ -69,6 +72,21 @@ def compute_env_fingerprint(env_files: list[Path], venv_python: Path | None) -> 
             size = 0
         hasher.update(f"{label}:{int(exists)}:{real}:{mtime_ns}:{size}\n".encode("utf-8"))
     return hasher.hexdigest()
+
+
+def _proxy_self_file() -> Path:
+    explicit = os.environ.get("AGY_REPL_PROXY_SELF_FILE", "").strip()
+    if explicit:
+        return Path(explicit).expanduser()
+    return Path(__file__).resolve()
+
+
+def compute_proxy_self_fingerprint(project_root: Path | None) -> str:
+    """Compute a deterministic fingerprint over proxy.py (or override) and start_mcp.sh."""
+    targets = [_proxy_self_file()]
+    if project_root is not None:
+        targets.append(project_root / "scripts" / "start_mcp.sh")
+    return compute_env_fingerprint(targets, None)
 
 
 def is_recoverable_infra_error(msg: dict[str, Any]) -> bool:
@@ -177,15 +195,36 @@ class StdioMcpProxy:
         self._worker_stderr_tail = bytearray()
         self._worker_fingerprint: str = ""
         self._env_fingerprint: str = compute_env_fingerprint(self._env_files, self._venv_python_path())
+        self._proxy_self_fingerprint: str = compute_proxy_self_fingerprint(self._project_root)
         self._last_check_ts: float = 0.0
+        self._last_self_check_ts: float = 0.0
         self._reload_pending: bool = False
         self._env_sync_needed: bool = False
+        self._exec_reloading: bool = False
         self._worker_env_overrides: dict[str, str] = {}
 
         self._init_params: dict[str, Any] | None = None
         self._client_init_id: Any = None
         self._initialized_seen: bool = False
         self._tools_list_changed_supported: bool = False
+        self._exec_generation: int = 0
+        self._pending_stdin_bytes: bytes = b""
+
+        raw_state = os.environ.pop(_PROXY_STATE_ENV, "").strip()
+        if raw_state:
+            with suppress(Exception):
+                state = json.loads(raw_state)
+                if isinstance(state, dict):
+                    if isinstance(state.get("init_params"), dict):
+                        self._init_params = state["init_params"]
+                    if "client_init_id" in state:
+                        self._client_init_id = state["client_init_id"]
+                    self._initialized_seen = bool(state.get("initialized_seen"))
+                    self._tools_list_changed_supported = bool(state.get("tools_list_changed_supported"))
+                    self._exec_generation = int(state.get("generation", 0))
+                    pending_b64 = state.get("pending_b64")
+                    if isinstance(pending_b64, str) and pending_b64:
+                        self._pending_stdin_bytes = base64.b64decode(pending_b64.encode("ascii"))
 
         self._in_flight: dict[Any, bytes] = {}
         self._retried_ids: set[Any] = set()
@@ -214,6 +253,98 @@ class StdioMcpProxy:
             or os.environ.get("AGY_PYTHON_REPL_DATA", "").strip()
         )
         return Path(raw).expanduser() if raw else None
+
+    def _proxy_pid_path(self) -> Path | None:
+        data_dir = self._data_dir()
+        return data_dir / _PROXY_PID_FILENAME if data_dir is not None else None
+
+    def _write_proxy_pid(self) -> None:
+        target = self._proxy_pid_path()
+        if target is None:
+            return
+        payload = {
+            "pid": os.getpid(),
+            "started_at": time.time(),
+            "generation": self._exec_generation,
+        }
+        tmp = target.parent / f".{_PROXY_PID_FILENAME}.tmp.{os.getpid()}"
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps(payload), encoding="utf-8")
+            os.replace(tmp, target)
+        except OSError:
+            with suppress(OSError):
+                tmp.unlink(missing_ok=True)
+
+    def _remove_proxy_pid(self) -> None:
+        target = self._proxy_pid_path()
+        if target is None:
+            return
+        try:
+            raw = json.loads(target.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and raw.get("pid") == os.getpid():
+                target.unlink(missing_ok=True)
+        except (OSError, ValueError):
+            pass
+
+    def _proxy_self_changed(self) -> bool:
+        now = time.monotonic()
+        if now - self._last_self_check_ts < self.check_interval_s:
+            return False
+        self._last_self_check_ts = now
+        return compute_proxy_self_fingerprint(self._project_root) != self._proxy_self_fingerprint
+
+    async def _maybe_self_exec_upgrade(
+        self,
+        pending_line: bytes,
+        reader: asyncio.StreamReader,
+        transport: asyncio.BaseTransport,
+    ) -> None:
+        proxy_file = _proxy_self_file()
+        try:
+            source = proxy_file.read_text(encoding="utf-8")
+            compile(source, str(proxy_file), "exec")
+        except (OSError, SyntaxError, ValueError) as exc:
+            sys.stderr.write(f"agy-python-repl proxy: skipping self-upgrade due to invalid proxy source: {exc}\n")
+            sys.stderr.flush()
+            return
+
+        async with self._lifecycle_lock:
+            if self._stopping or self._in_flight or self._recovery_tasks:
+                return
+            await self._stop_worker()
+            await self._sync_env_if_needed()
+            with suppress(Exception):
+                transport.pause_reading()
+            buffered = bytes(getattr(reader, "_buffer", b""))
+            pending = pending_line + buffered
+            state = {
+                "init_params": self._init_params,
+                "client_init_id": self._client_init_id,
+                "initialized_seen": self._initialized_seen,
+                "tools_list_changed_supported": self._tools_list_changed_supported,
+                "generation": self._exec_generation + 1,
+                "pending_b64": base64.b64encode(pending).decode("ascii"),
+            }
+            exec_env = os.environ.copy()
+            exec_env.update(self._worker_env_overrides)
+            exec_env[_PROXY_STATE_ENV] = json.dumps(state)
+            py_exe = self._worker_python()
+            for fd in (0, 1, 2):
+                with suppress(OSError):
+                    os.set_blocking(fd, True)
+                    os.set_inheritable(fd, True)
+            self._exec_reloading = True
+            try:
+                os.execve(py_exe, [py_exe, "-m", "agy_python_repl.proxy", *self.worker_args], exec_env)
+            except OSError as exc:
+                self._exec_reloading = False
+                with suppress(OSError):
+                    os.set_blocking(0, False)
+                with suppress(Exception):
+                    transport.resume_reading()
+                sys.stderr.write(f"agy-python-repl proxy: self-upgrade execve failed: {exc}\n")
+                sys.stderr.flush()
 
     def _stderr_suffix(self) -> str:
         if not self._worker_stderr_tail:
@@ -335,6 +466,7 @@ class StdioMcpProxy:
         await self._sync_env_if_needed()
         env = os.environ.copy()
         env.update(self._worker_env_overrides)
+        env["AGY_REPL_PROXY_PID"] = str(os.getpid())
         self._worker_stderr_tail.clear()
         proc = await asyncio.create_subprocess_exec(
             self._worker_python(),
@@ -673,11 +805,21 @@ class StdioMcpProxy:
             with suppress(NotImplementedError, ValueError):
                 loop.add_signal_handler(sig, _request_stop)
 
+        self._write_proxy_pid()
         try:
+            if self._pending_stdin_bytes:
+                pending_lines = self._pending_stdin_bytes.splitlines(keepends=True)
+                self._pending_stdin_bytes = b""
+                for pending_line in pending_lines:
+                    if self._stopping:
+                        break
+                    await self._handle_client_line(pending_line)
             while not self._stopping:
                 line = await reader.readline()
                 if not line:
                     break
+                if not self._in_flight and not self._recovery_tasks and self._proxy_self_changed():
+                    await self._maybe_self_exec_upgrade(line, reader, transport)
                 await self._handle_client_line(line)
         finally:
             self._stopping = True
@@ -690,6 +832,8 @@ class StdioMcpProxy:
                     await task
             async with self._lifecycle_lock:
                 await self._stop_worker()
+            if not self._exec_reloading:
+                self._remove_proxy_pid()
 
 
 def main() -> None:
