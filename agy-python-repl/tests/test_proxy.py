@@ -497,3 +497,35 @@ class StdioProxyTests(unittest.IsolatedAsyncioTestCase):
                         os.environ.pop(k, None)
                     else:
                         os.environ[k] = v
+
+    def test_worker_health_errored_and_stale_non_proxy_detection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            data_dir = root / "data"
+            data_dir.mkdir()
+            proxy_mod = agy_python_repl_proxy = importlib.import_module("agy_python_repl.proxy")
+            p = proxy_mod.StdioMcpProxy()
+            p._data_dir = lambda: data_dir  # type: ignore[method-assign]
+
+            class _Proc:
+                pid = 4242
+
+            p._worker = _Proc()  # type: ignore[assignment]
+            (data_dir / "server-health.json").write_text(json.dumps({"pid": 4242, "status": "error"}), encoding="utf-8")
+            self.assertTrue(p._worker_health_errored())
+            (data_dir / "server-health.json").write_text(json.dumps({"pid": 4242, "status": "ok"}), encoding="utf-8")
+            self.assertFalse(p._worker_health_errored())
+
+        hook_path = Path(agy_python_repl.__file__).resolve().parents[2] / "hooks" / "session_start.py"
+        spec = importlib.util.spec_from_file_location("test_session_start_hook_stale", hook_path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        orig_run = mod.subprocess.run
+        try:
+            mod.subprocess.run = lambda *a, **kw: type("R", (), {"returncode": 0, "stdout": "100 1 python -m agy_python_repl.server\n"})()
+            self.assertTrue(mod._detect_stale_non_proxy_server())
+            mod.subprocess.run = lambda *a, **kw: type("R", (), {"returncode": 0, "stdout": "100 1 python -m agy_python_repl.server\n101 1 python -m agy_python_repl.proxy\n"})()
+            self.assertFalse(mod._detect_stale_non_proxy_server())
+        finally:
+            mod.subprocess.run = orig_run
