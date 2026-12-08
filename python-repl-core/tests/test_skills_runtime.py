@@ -192,6 +192,8 @@ class SkillsImportGuardTests(unittest.TestCase):
         result = asyncio.run(self.skills_ns.describe("fixture-reader"))
         self.assertEqual(result["documentation"], "# fixture-reader\n")
         self.assertIn("── skill fixture-reader", repr(result))
+        self.assertEqual(result[:10], repr(result)[:10])
+        self.assertIn("# fixture-reader", result[-30:])
         self.assertIn("# fixture-reader", repr(result))
         self.assertEqual(measure_size(result)["length"], len(result))
         self.assertFalse(preview(result)["unsupported"])

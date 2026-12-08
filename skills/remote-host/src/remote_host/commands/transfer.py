@@ -247,11 +247,19 @@ def cmd_copy(args):
     zstd = src_z and dst_z and not args.no_compress
     sender, receiver, stage = copy_scripts(sp, dp, name, src_tar, dst_tar, zstd)
 
-    dst_target = remote_dir(dp.rstrip("/") + "/" + name)
-    dst_check = f"if [ -e {dst_target} ] || [ -L {dst_target} ]; then echo EXISTS; fi\n"
-    exists = (run_remote(dh, dst_check, capture=True).stdout if dh else
-              subprocess.run(["bash", "-c", dst_check], capture_output=True).stdout)
-    if b"EXISTS" in exists and not args.replace:
+    dp_clean = dp.rstrip("/")
+    dst_target = remote_dir(dp_clean + "/" + name)
+    dst_dir_expr = remote_dir(dp_clean)
+    dst_check = (
+        f"if [ -e {dst_target} ] || [ -L {dst_target} ]; then echo EXISTS; fi\n"
+        f"if [ -d {dst_dir_expr} ]; then echo DST_DIR; fi\n"
+    )
+    probe = (run_remote(dh, dst_check, capture=True).stdout if dh else
+             subprocess.run(["bash", "-c", dst_check], capture_output=True).stdout)
+    if os.path.basename(dp_clean) == name and os.path.splitext(name)[1] and b"DST_DIR" not in probe:
+        parent = os.path.dirname(dp_clean) or "."
+        sys.exit(f"remote-host: dst '{args.dst}' looks like a file path matching '{name}'; pass parent directory '{parent}'")
+    if b"EXISTS" in probe and not args.replace:
         sys.exit(f"remote-host: {args.dst.rstrip('/')}/{name} exists — pass --replace to move it aside")
 
     started = time.time()

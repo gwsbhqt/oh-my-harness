@@ -81,6 +81,11 @@ class SkillDoc(dict):
             return f"── skill {compact_text(name, 80)} ({compact_text(doc_path, 200)}) ──\n{body}"
         return dict.__repr__(self)
 
+    def __getitem__(self, key):
+        if isinstance(key, slice) and type(self.get("documentation")) is str:
+            return str(self)[key]
+        return super().__getitem__(key)
+
     __str__ = __repr__
 
 

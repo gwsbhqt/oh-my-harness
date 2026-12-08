@@ -721,6 +721,15 @@ class Transfer(TempHome):
         self.assertEqual(code, 0, log)
         self.assertTrue(any(".remote-host-old-" in p.name for p in (self.home / "dst").iterdir()))
 
+    def test_copy_rejects_file_like_dst_matching_source_name(self):
+        src_file = self.home / "SKILL.md"
+        src_file.write_text("# demo\n", encoding="utf-8")
+        (self.home / "dst").mkdir()
+        code, log = self.copy(src_file, self.home / "dst" / "SKILL.md")
+        self.assertNotEqual(code, 0)
+        self.assertIn("parent directory", log)
+        self.assertFalse((self.home / "dst" / "SKILL.md").exists())
+
     def test_split_loc(self):
         self.assertEqual(transfer.split_loc("mini:~/x"), ("mini", "~/x"))
         self.assertEqual(transfer.split_loc("user@198.18.0.5:/a"), ("user@198.18.0.5", "/a"))

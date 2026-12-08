@@ -181,14 +181,13 @@ def _skills_guidance(work_dir: str | None) -> str:
     return f"Python skills (use skills.<name>, see PYSKILL.md): {names}."
 
 
-def _guidance_key(conversation: str, skills_msg: str = "") -> str:
-    body = START_GUIDANCE if not skills_msg else f"{START_GUIDANCE}\0{skills_msg}"
-    return hashlib.sha256((conversation + "\0" + body).encode()).hexdigest()
+def _guidance_key(conversation: str, _skills_msg: str = "") -> str:
+    return hashlib.sha256((conversation + "\0" + START_GUIDANCE).encode()).hexdigest()
 
 
-def _claim_guidance(data: Path, conversation: str, skills_msg: str = "") -> bool:
-    # A changed instruction must also reach conversations opened before the update.
-    key = _guidance_key(conversation, skills_msg)
+def _claim_guidance(data: Path, conversation: str, _skills_msg: str = "") -> bool:
+    # Key only on START_GUIDANCE so skill-catalog edits never re-inject mid-session and bust KV cache.
+    key = _guidance_key(conversation)
     directory = data / "routing-guidance"
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:

@@ -157,6 +157,15 @@ class SkillGuardUnitTests(unittest.TestCase):
         )
         self.assertEqual(json.loads(second.stdout), {})
 
+        extra = self.skills_root / "extra-tool"
+        (extra / "src" / "extra_tool").mkdir(parents=True)
+        (extra / "PYSKILL.md").write_text("---\nname: extra-tool\ndescription: Extra\n---\nPY\n", encoding="utf-8")
+        third = subprocess.run(
+            [sys.executable, str(ROOT / "hooks" / "session_start.py"), "--pre-invocation"],
+            input=payload, text=True, capture_output=True, env=env, check=True,
+        )
+        self.assertEqual(json.loads(third.stdout), {})
+
 
 class ReplSkillGuardsTests(unittest.IsolatedAsyncioTestCase):
     async def test_builtin_read_and_bash_guard_pyskills_and_kernel_reload(self) -> None:
