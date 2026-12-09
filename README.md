@@ -95,13 +95,13 @@ agy plugin install "$bundle_dir"
 ### 路径 C：DeepSeek Harness 插件（`dsh-*`，已归档）
 
 > [!NOTE]
-> 所有 `dsh-*` 插件与共享构建工具已停止维护并归档至 [`archive/`](archive/README.md)（标签 `archive/dsh-plugins-2026-12`）；当前活跃组件为 `agy-python-repl`、`python-repl-core`、`agy-memory` 与 `skills/`。
+> 所有 `dsh-*` 插件与共享构建工具已停止维护并归档至 [`archive/`](archive/README.md)（标签 `archive/dsh-plugins-2026-12`）；当前活跃组件为 `agy-python-repl`、`python-repl-core`、`agy-bridge`、`monitor-core` 与 `skills/`。
 
 需要 macOS、Node.js `^22.19.0 || >=24.0.0`、pnpm 与 uv。先在仓库根目录构建并自检要用的插件：
 
 ```sh
-pnpm --dir dsh-python-repl install --frozen-lockfile
-pnpm --dir dsh-python-repl run check
+pnpm --dir archive/dsh-python-repl install --frozen-lockfile
+pnpm --dir archive/dsh-python-repl run check
 ```
 
 将插件以 `link:` 依赖和 `bundles` 条目合并进你的 DSH profile `package.json`，再用 `dsh plugin --profile <name> install` 安装依赖并重启 DSH。完整 profile 片段与 `dsh-use` / `dsh-monitor` / 上下文治理插件组合方式见[上手指南](docs/getting-started.md)。

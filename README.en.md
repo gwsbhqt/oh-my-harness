@@ -95,13 +95,13 @@ Open a fresh desktop conversation, run `samples = [3, 5, 8]; len(samples)` in ce
 ### Track C: DeepSeek Harness (`dsh-*` plugins, archived)
 
 > [!NOTE]
-> All `dsh-*` plugins and shared plugin build tooling are retired and archived under [`archive/`](archive/README.en.md) (tag `archive/dsh-plugins-2026-12`); active development continues on `agy-python-repl`, `python-repl-core`, `agy-memory`, and `skills/`.
+> All `dsh-*` plugins and shared plugin build tooling are retired and archived under [`archive/`](archive/README.en.md) (tag `archive/dsh-plugins-2026-12`); active development continues on `agy-python-repl`, `python-repl-core`, `agy-bridge`, `monitor-core`, and `skills/`.
 
 Requires macOS, Node.js `^22.19.0 || >=24.0.0`, pnpm, and uv. Build and verify the plugin from the repo root:
 
 ```sh
-pnpm --dir dsh-python-repl install --frozen-lockfile
-pnpm --dir dsh-python-repl run check
+pnpm --dir archive/dsh-python-repl install --frozen-lockfile
+pnpm --dir archive/dsh-python-repl run check
 ```
 
 Add `dsh-python-repl` (and optionally `dsh-use`, `dsh-monitor`, `dsh-compaction-bound`, `dsh-guard`, etc.) as `link:` dependencies and `dsh.profile.bundles` in your DSH profile `package.json`, run `dsh plugin --profile <name> install`, and restart DSH. See [Getting Started](docs/getting-started.en.md) for the full profile snippet.
@@ -116,7 +116,9 @@ Components are organized in four tiers and installed individually:
 | --- | --- | --- |
 | **python-repl-core** | Shared Prime kernel client, bounded preview, snapshot recovery, and skill loader | [README](python-repl-core/README.en.md) |
 | **dsh-python-repl** | Replaces DSH's TS PTC runner with persistent Python, snapshots, and host tool bridge | [README](archive/dsh-python-repl/README.en.md) |
-| **agy-python-repl** | Antigravity MCP workbench with Kernel Inspector, `PreToolUse` shell/skill/destructive-command guards, AGY Monitor, and `agy-use` | [README](agy-python-repl/README.en.md) |
+| **agy-python-repl** | Antigravity MCP workbench with Kernel Inspector and `PreToolUse` shell/skill/destructive-command guards | [README](agy-python-repl/README.en.md) |
+| **monitor-core** | Host-agnostic pure-stdlib background process monitoring runtime with line streaming, flood filtering, and file-locked inbox | [README](monitor-core/README.en.md) |
+| **agy-bridge** | Antigravity App Bridge Sidecar, six `monitor*` MCP tools, and inbox hooks | [README](agy-bridge/README.en.md) |
 
 ### 2. Multi-Session & Event Loops
 
