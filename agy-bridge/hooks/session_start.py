@@ -13,13 +13,10 @@ sys.dont_write_bytecode = True
 
 
 def _data_dir() -> Path:
-    env_dir = (
-        os.environ.get("PLUGIN_DATA")
-        or os.environ.get("AGY_MONITOR_DATA")
-        or os.environ.get("AGY_BRIDGE_DATA")
-    )
-    if env_dir:
-        return Path(env_dir).expanduser()
+    for env_name in ("PLUGIN_DATA", "AGY_MONITOR_DATA", "AGY_BRIDGE_DATA"):
+        raw = os.environ.get(env_name, "").strip()
+        if raw:
+            return Path(raw).expanduser()
     return Path.home() / ".gemini" / "antigravity" / "plugin_data" / "agy-bridge"
 
 

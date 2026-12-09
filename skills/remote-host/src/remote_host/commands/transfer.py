@@ -256,7 +256,7 @@ def cmd_copy(args):
     )
     probe = (run_remote(dh, dst_check, capture=True).stdout if dh else
              subprocess.run(["bash", "-c", dst_check], capture_output=True).stdout)
-    if os.path.basename(dp_clean) == name and os.path.splitext(name)[1] and b"DST_DIR" not in probe:
+    if not dp.endswith("/") and os.path.basename(dp_clean) == name and os.path.splitext(name)[1] and b"DST_DIR" not in probe:
         parent = os.path.dirname(dp_clean) or "."
         sys.exit(f"remote-host: dst '{args.dst}' looks like a file path matching '{name}'; pass parent directory '{parent}'")
     if b"EXISTS" in probe and not args.replace:

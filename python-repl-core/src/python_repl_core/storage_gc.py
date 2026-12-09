@@ -138,16 +138,6 @@ def gc_state_directory(rule: StateDirRule, *, now: float | None = None) -> int:
     return deleted
 
 
-def _snapshot_exists(data_dir: Path, storage: Path) -> bool:
-    snap_path, man_path = snapshot_paths(data_dir, storage)
-    return (
-        snap_path.exists()
-        or man_path.exists()
-        or snap_path.with_suffix(".name").exists()
-        or snapshot_store_dir(snap_path).is_dir()
-    )
-
-
 def gc_locks(
     data_dir: Path,
     *,
@@ -155,46 +145,11 @@ def gc_locks(
     lock_ttl_days: float = DEFAULT_LOCK_TTL_DAYS,
     now: float | None = None,
 ) -> int:
-    """Evict expired, unlocked lockfiles whose snapshots no longer exist."""
-    locks_dir = data_dir / "locks"
-    if not locks_dir.is_dir():
-        return 0
-    current_time = time.time() if now is None else now
-    ttl_s = max(0.0, lock_ttl_days) * 86400.0
-    active_set = set(active_storages)
-    deleted = 0
-
-    for lock_path in list(locks_dir.rglob("*.lock")):
-        if lock_path.is_symlink() or not lock_path.is_file():
-            continue
-        storage = lock_path.relative_to(locks_dir).with_suffix("")
-        if storage in active_set or _snapshot_exists(data_dir, storage):
-            continue
-        try:
-            handle = lock_path.open("r+b")
-        except OSError:
-            continue
-        try:
-            try:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                continue
-            try:
-                info = os.fstat(handle.fileno())
-            except OSError:
-                continue
-            if (current_time - info.st_mtime) <= ttl_s:
-                continue
-            if storage in active_set or _snapshot_exists(data_dir, storage):
-                continue
-            with suppress(OSError):
-                lock_path.unlink(missing_ok=True)
-                deleted += 1
-        finally:
-            handle.close()
-
-    _prune_empty_subdirs(locks_dir)
-    return deleted
+    """Keep lock files intact so independent opens always contend on the same inode."""
+    # Unlinking a lock file while another process holds an open fd before flock()
+    # splits mutual exclusion across two inodes for the same logical storage.
+    del data_dir, active_storages, lock_ttl_days, now
+    return 0
 
 
 def _discover_snapshot_storages(snapshots_dir: Path, named_dir: str) -> list[Path]:
@@ -261,7 +216,7 @@ def gc_snapshots(
 
     survivors.sort(key=lambda row: row[0])
     total_snap_bytes = sum(row[1] for row in survivors)
-    for _mtime, size_bytes, storage, snap_path, man_path in survivors:
+    for prev_mtime, size_bytes, storage, snap_path, man_path in survivors:
         if total_snap_bytes <= max_snapshot_disk_bytes:
             break
         if storage in active_set:
@@ -270,6 +225,10 @@ def gc_snapshots(
         if lock_handle is None:
             continue
         try:
+            cur_size, cur_mtime = snapshot_disk_usage(snap_path, man_path)
+            if (cur_size, cur_mtime) != (size_bytes, prev_mtime):
+                total_snap_bytes += cur_size - size_bytes
+                continue
             delete_snapshot_files(storage, snap_path, man_path)
             deleted += 1
             total_snap_bytes -= size_bytes

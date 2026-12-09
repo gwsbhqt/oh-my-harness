@@ -729,6 +729,9 @@ class Transfer(TempHome):
         self.assertNotEqual(code, 0)
         self.assertIn("parent directory", log)
         self.assertFalse((self.home / "dst" / "SKILL.md").exists())
+        code_dir, log_dir = self.copy(src_file, str(self.home / "dst" / "SKILL.md") + "/")
+        self.assertEqual(code_dir, 0, log_dir)
+        self.assertTrue((self.home / "dst" / "SKILL.md" / "SKILL.md").is_file())
 
     def test_split_loc(self):
         self.assertEqual(transfer.split_loc("mini:~/x"), ("mini", "~/x"))

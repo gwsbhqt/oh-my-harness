@@ -602,16 +602,108 @@ def _outline_markdown(text: str) -> list[dict[str, Any]]:
     return items
 
 
+def _json_key_spans(text: str) -> dict[str, tuple[int, int]]:
+    dec = json.JSONDecoder()
+    spans: dict[str, tuple[int, int]] = {}
+    i, n = 0, len(text)
+    line_no, counted_to = 1, 0
+    while i < n and text[i].isspace():
+        i += 1
+    if i >= n or text[i] != "{":
+        return spans
+    i += 1
+    while i < n:
+        while i < n and (text[i].isspace() or text[i] == ","):
+            i += 1
+        if i >= n or text[i] == "}":
+            break
+        key_pos = i
+        key, i = dec.raw_decode(text, i)
+        while i < n and text[i].isspace():
+            i += 1
+        if i < n and text[i] == ":":
+            i += 1
+        while i < n and text[i].isspace():
+            i += 1
+        _, end = dec.raw_decode(text, i)
+        line_no += text.count("\n", counted_to, key_pos)
+        start_line = line_no
+        line_no += text.count("\n", key_pos, end)
+        counted_to = end
+        if isinstance(key, str):
+            spans[key] = (start_line, line_no)
+        i = end
+    return spans
+
+
+def _advance_toml_state(line: str, ml: str | None, depth: int) -> tuple[str | None, int]:
+    i, n, q = 0, len(line), None
+    while i < n:
+        ch = line[i]
+        if ml is not None:
+            if line.startswith(ml, i):
+                ml = None
+                i += 3
+                continue
+            if ml == '"""' and ch == "\\":
+                i += 2
+                continue
+        elif q is not None:
+            if ch == q:
+                q = None
+            elif q == '"' and ch == "\\":
+                i += 2
+                continue
+        else:
+            if ch == "#":
+                break
+            if line.startswith(('"""', "'''"), i):
+                ml = line[i : i + 3]
+                i += 3
+                continue
+            if ch in ('"', "'"):
+                q = ch
+            elif ch in ("[", "{"):
+                depth += 1
+            elif ch in ("]", "}") and depth > 0:
+                depth -= 1
+        i += 1
+    return ml, depth
+
+
+def _toml_key_lines(text: str) -> dict[str, int]:
+    lines: dict[str, int] = {}
+    in_table, ml, depth = False, None, 0
+    for lineno, raw in enumerate(text.splitlines(), 1):
+        if ml is None and depth == 0:
+            s = raw.strip()
+            if s and not s.startswith("#"):
+                if m := re.match(r'^\[+\s*(?:"([^"]+)"|\'([^\']+)\'|([A-Za-z0-9_-]+))', s):
+                    in_table = True
+                    lines.setdefault(m[1] or m[2] or m[3], lineno)
+                elif not in_table and (m := re.match(r'^(?:"([^"]+)"|\'([^\']+)\'|([A-Za-z0-9_-]+))\s*=', s)):
+                    lines.setdefault(m[1] or m[2] or m[3], lineno)
+        ml, depth = _advance_toml_state(raw, ml, depth)
+    return lines
+
+
 def _outline_structured(text: str, suffix: str) -> list[dict[str, Any]]:
     data = json.loads(text) if suffix == ".json" else tomllib.loads(text)
     if isinstance(data, dict):
+        json_spans = _json_key_spans(text) if suffix == ".json" else {}
+        toml_lines = _toml_key_lines(text) if suffix == ".toml" else {}
         items: list[dict[str, Any]] = []
         for idx, (key, val) in enumerate(data.items(), 1):
             if idx > 40:
                 break
             tname = type(val).__name__
             detail = f"{tname}({len(val)})" if isinstance(val, (dict, list, tuple, str)) else _short_val(val, 24)
-            items.append({"kind": "key", "name": str(key), "signature": f"{key}: {detail}", "line": idx, "endLine": idx})
+            if suffix == ".json":
+                line, end_line = json_spans.get(str(key), (1, 1))
+            else:
+                line = toml_lines.get(str(key), 1)
+                end_line = line
+            items.append({"kind": "key", "name": str(key), "signature": f"{key}: {detail}", "line": line, "endLine": end_line})
         return items
     if isinstance(data, list):
         return [{"kind": "root", "name": "root", "signature": f"list({len(data)})", "line": 1, "endLine": 1}]

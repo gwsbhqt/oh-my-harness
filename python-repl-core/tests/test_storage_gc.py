@@ -109,16 +109,16 @@ class StorageGCTests(unittest.TestCase):
 
         self.assertEqual(report["snapshots_deleted"], 1)
         self.assertEqual(report["overflow_deleted"], 2)
-        self.assertEqual(report["locks_deleted"], 1)
+        self.assertEqual(report["locks_deleted"], 0)
         self.assertEqual(report["extra_deleted"], 1)
         self.assertEqual(report["extra_by_dir"], {"custom": 1})
 
         self.assertTrue(active_snap.exists())
         self.assertTrue(fresh_snap.exists())
         self.assertTrue(fresh_snap_lock.exists())
+        self.assertTrue(orphan_lock.exists())
         self.assertFalse(stale_snap.exists())
         self.assertFalse(stale_marker.exists())
-        self.assertFalse(orphan_lock.exists())
         self.assertFalse(ov_sub.exists())
         self.assertFalse(custom_old.exists())
         self.assertTrue(custom_keep.exists())

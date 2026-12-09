@@ -417,6 +417,8 @@ class InspectToolsTests(unittest.IsolatedAsyncioTestCase):
             "export function renderWidget() {\n  return 'ok';\n}\n",
             encoding="utf-8",
         )
+        (src_dir / "cfg.json").write_text('{\n  "first": "old",\n  "first": 1,\n  "second": {\n    "nested": 2\n  }\n}\n', encoding="utf-8")
+        (src_dir / "cfg.toml").write_text('items = [\n  [1, 2]\n]\nfirst = 1\n\n["api.v1"] # comment\nnested = 2\n', encoding="utf-8")
         manager = self.new_manager()
         res = await manager.run_code(
             "r1 = await repl.read_symbol('sym_pkg/mod.py', 'Greeter.hello')\n"
@@ -426,13 +428,18 @@ class InspectToolsTests(unittest.IsolatedAsyncioTestCase):
             "err = None\n"
             "try:\n    await repl.read_symbol('sym_pkg/mod.py', 'missing_sym')\n"
             "except ToolCallError as exc:\n    err = str(exc)\n"
+            "rj = await repl.read_symbol('sym_pkg/cfg.json', 'first')\n"
+            "rt = await repl.read_symbol('sym_pkg/cfg.toml', 'api.v1')\n"
+            "rt_first = await repl.read_symbol('sym_pkg/cfg.toml', 'first')\n"
             "('hi {who}' in r1.text and r2.text == r1.text, '_helper' in r3.text, "
             "'return { id }' in r4.text and 'renderWidget' not in r4.text, "
-            "err is not None and 'Greeter.hello' in err, 'read_symbol' in repr(r1))",
+            "err is not None and 'Greeter.hello' in err, 'read_symbol' in repr(r1), "
+            "'\"first\": 1' in rj.text and '\"old\"' not in rj.text, "
+            "'[\"api.v1\"]' in rt.text and 'nested = 2' in rt.text, 'first = 1' in rt_first.text)",
             cwd=self.workspace,
         )
         self.assertEqual(res["status"], "ok", res)
-        self.assertEqual(res["result"], "(True, True, True, True, True)")
+        self.assertEqual(res["result"], "(True, True, True, True, True, True, True, True)")
 
 
 if __name__ == "__main__":

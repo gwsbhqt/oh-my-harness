@@ -59,7 +59,7 @@ def app_data_dir() -> Path:
 
 
 def monitor_data_dir() -> Path:
-    for env_name in ("AGY_MONITOR_DATA", "PLUGIN_DATA"):
+    for env_name in ("PLUGIN_DATA", "AGY_MONITOR_DATA", "AGY_BRIDGE_DATA"):
         raw = os.environ.get(env_name, "").strip()
         if raw:
             return Path(raw).expanduser()

@@ -12,6 +12,9 @@ def _resolve_shared_root() -> Path:
     env = os.environ.get("AGY_USE_SHARED_ROOT")
     if env:
         return Path(env).expanduser()
+    bundled = Path(__file__).resolve().parents[3] / "_bundled"
+    if (bundled / "agentkit/remote/__init__.py").is_file():
+        return bundled
     # In oh-my-harness layout: agy-bridge/skills/agy-use/scripts/agy-use -> skills/_shared
     return Path(__file__).resolve().parents[4] / "skills" / "_shared"
 

@@ -39,7 +39,7 @@ remote-host、computer-use、agy-use 共用的远程控制核心在 `skills/_sha
 | `target.py` | 选机、`-H` / `--local` 解析、把 computer-use / agy-use / clash-use 命令转发到目标机同名工具、能力握手 |
 | `adapters.py` | computer-use 远程截图取回 |
 
-入口找它的方法统一是「按自身真实路径推出 `skills/_shared`」，缺了就报错退出：remote-host 在 `src/remote_host/__init__.py`，computer-use 在 `src/computer_use/__init__.py` 和 `scripts/computer-use`，agy-use 在 `agy-python-repl/skills/agy-use/scripts/agy-use`。共用部分的测试在 `_shared/tests/`。
+入口找它的方法统一是「按自身真实路径推出 `skills/_shared`」（`agy-bridge` 独立打包版优先从内置 `_bundled/` 加载），缺了就报错退出：remote-host 在 `src/remote_host/__init__.py`，computer-use 在 `src/computer_use/__init__.py` 和 `scripts/computer-use`，agy-use 在 `agy-bridge/skills/agy-use/scripts/agy-use`。共用部分的测试在 `_shared/tests/`。
 
 - `dispatch(tool, argv) -> (args, code)`：computer-use、agy-use、clash-use 用。消费机器参数与 `use` / `pin` / `hosts`；`code` 为 `None` 表示继续本机入口，整数表示命令已在远端或本地完成。
 - `route("remote-host", argv) -> (args, host, code)`：remote-host 用。只消费机器参数、处理 `use` / `pin` / `hosts`，把 `-H` 的原值交回 remote-host；`-H a,b` 的多机并发和不需要机器的命令由 remote-host 自己判断。

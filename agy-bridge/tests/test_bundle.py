@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 from string import Template
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -44,10 +45,19 @@ class StandaloneBridgeBundleTests(unittest.IsolatedAsyncioTestCase):
             subprocess.run(["sh", str(ROOT / "scripts/bundle.sh"), str(bundle)], check=True, capture_output=True)
             self.assertEqual((bundle / "LICENSE").read_bytes(), (ROOT.parent / "LICENSE").read_bytes())
             self.assertTrue((bundle / "_bundled/monitor_core/__init__.py").is_file())
+            self.assertTrue((bundle / "_bundled/agentkit/remote/__init__.py").is_file())
             sidecar = bundle / "sidecars" / "app-bridge"
             manifest = json.loads((sidecar / "sidecar.json").read_text(encoding="utf-8"))
             self.assertTrue((sidecar / manifest["args"][0]).is_file())
             self.assertTrue((bundle / "skills/agy-use/scripts/agy-use").is_file())
+            hosts_proc = subprocess.run(
+                [sys.executable, "-B", str(bundle / "skills/agy-use/scripts/agy-use"), "hosts", "--json"],
+                env={"HOME": str(root), "XDG_STATE_HOME": str(root / "state"), "PATH": os.defpath},
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertTrue(json.loads(hosts_proc.stdout)["ok"])
             plugin_name = json.loads((bundle / "plugin.json").read_text(encoding="utf-8"))["name"]
             config = json.loads((bundle / "mcp_config.json").read_text(encoding="utf-8"))
             server_name, = config["mcpServers"]

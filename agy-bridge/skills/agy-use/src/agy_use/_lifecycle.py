@@ -79,13 +79,10 @@ def _check_json_file(
 
 def _resolve_monitor_data_dir(home: str | Path | None, home_dir: Path) -> Path:
     if home is None:
-        env_dir = (
-            os.environ.get("AGY_MONITOR_DATA")
-            or os.environ.get("PLUGIN_DATA")
-            or os.environ.get("AGY_BRIDGE_DATA")
-        )
-        if env_dir and env_dir.strip():
-            return Path(env_dir).expanduser()
+        for env_name in ("PLUGIN_DATA", "AGY_MONITOR_DATA", "AGY_BRIDGE_DATA"):
+            raw = os.environ.get(env_name, "").strip()
+            if raw:
+                return Path(raw).expanduser()
         app_data = os.environ.get("ANTIGRAVITY_APP_DATA_DIR", "").strip()
         if app_data:
             return Path(app_data).expanduser() / "plugin_data" / "agy-bridge"

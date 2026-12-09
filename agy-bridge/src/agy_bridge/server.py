@@ -14,7 +14,7 @@ from pydantic import Field
 from pydantic.json_schema import SkipJsonSchema
 
 import agy_bridge  # noqa: F401 - ensures monitor_core is on sys.path
-from agy_bridge.client import call_monitor_bridge_async, default_bridge_socket_path
+from agy_bridge.client import call_monitor_bridge_async
 from agy_bridge.session_routing import (
     data_dir_from_env,
     mark_conversation_service,
@@ -46,9 +46,7 @@ def _data_dir() -> Path:
 def _use_inprocess_monitors() -> bool:
     if os.environ.get("AGY_MONITOR_INPROCESS", "").strip() == "1":
         return True
-    if _conversation_service:
-        return False
-    return not default_bridge_socket_path().exists()
+    return not _conversation_service
 
 
 def _get_inprocess_monitors() -> MonitorManager:
@@ -134,10 +132,7 @@ async def _dispatch_inprocess_monitor(op: str, params: dict[str, Any]) -> dict[s
 async def _call_monitor(op: str, params: dict[str, Any], *, timeout: float = 15.0) -> dict[str, Any]:
     if _use_inprocess_monitors():
         return await _dispatch_inprocess_monitor(op, params)
-    res = await call_monitor_bridge_async(op, params, timeout=timeout)
-    if not _conversation_service and not res.get("ok") and res.get("error_code") == "sidecar-unavailable":
-        return await _dispatch_inprocess_monitor(op, params)
-    return res
+    return await call_monitor_bridge_async(op, params, timeout=timeout)
 
 
 @asynccontextmanager

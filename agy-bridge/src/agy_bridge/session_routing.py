@@ -87,13 +87,10 @@ def require_conversation_id(value: object) -> str:
 
 def data_dir_from_env() -> Path:
     """Resolve the persistent plugin data directory from environment variables."""
-    env_dir = (
-        os.environ.get("PLUGIN_DATA")
-        or os.environ.get("AGY_MONITOR_DATA")
-        or os.environ.get("AGY_BRIDGE_DATA")
-    )
-    if env_dir:
-        return Path(env_dir).expanduser()
+    for env_name in ("PLUGIN_DATA", "AGY_MONITOR_DATA", "AGY_BRIDGE_DATA"):
+        raw = os.environ.get(env_name, "").strip()
+        if raw:
+            return Path(raw).expanduser()
     return Path.home() / ".gemini" / "antigravity" / "plugin_data" / PLUGIN_NAME
 
 
@@ -350,10 +347,9 @@ def discard_conversation_calls(data_dir: Path, conversation: str) -> None:
 
 
 def require_standalone_directory(data_dir: Path) -> None:
-    configured = (
-        os.environ.get("PLUGIN_DATA")
-        or os.environ.get("AGY_MONITOR_DATA")
-        or os.environ.get("AGY_BRIDGE_DATA")
+    configured = next(
+        (raw for name in ("PLUGIN_DATA", "AGY_MONITOR_DATA", "AGY_BRIDGE_DATA") if (raw := os.environ.get(name, "").strip())),
+        "",
     )
     if not configured or not Path(configured).expanduser().is_absolute():
         raise SessionRoutingError("Standalone AGY Bridge requires its own absolute data directory.")

@@ -30,6 +30,7 @@ done
 
 mkdir -p "$DEST/_bundled"
 cp -R "$REPO_ROOT/monitor-core/src/monitor_core" "$DEST/_bundled/monitor_core"
+cp -R "$REPO_ROOT/skills/_shared/agentkit" "$DEST/_bundled/agentkit"
 find "$DEST" -depth -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
 find "$DEST" -depth -type d -name '__pycache__' -empty -delete
 
