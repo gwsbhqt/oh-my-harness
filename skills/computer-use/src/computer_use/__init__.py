@@ -259,11 +259,15 @@ _USE_SERVE = os.environ.get("COMPUTER_USE_NO_SERVE") != "1"
 _SERVE_IDLE = max(0.0, float(os.environ.get("COMPUTER_USE_SERVE_IDLE") or 600))
 
 
-async def _one_shot(args: list[str], timeout: float | None, *, host: str | None = None) -> tuple[int | None, dict | None, list[str]]:
+async def _one_shot(args: list[str], timeout: float | None, *, host: str | None = None, launcher: bool = False) -> tuple[int | None, dict | None, list[str]]:
     args = list(args)
     args.insert(args.index("--") if "--" in args else len(args), "--json")
-    argv = ([str(_LAUNCHER), "-H", host, *args] if host is not None
-            else [str(await _program()), *args])
+    if host is not None:
+        argv = [str(_LAUNCHER), "-H", host, *args]
+    elif launcher:
+        argv = [str(_LAUNCHER), *args]
+    else:
+        argv = [str(await _program()), *args]
     proc = await asyncio.create_subprocess_exec(
         *argv, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE, env=os.environ.copy())
@@ -307,21 +311,27 @@ async def cli(*args: Any, timeout: float | None = DEFAULT_TIMEOUT, host: str | N
         argv[boundary:boundary] = ["--scope", scope_value] + (["--lease", lease_value] if lease_value is not None else []) + (["--window-ref", json.dumps(ref)] if ref is not None else [])
     try:
         code, data, warnings = (None, None, [])
-        try:
-            selected = _transport().resolve_target("computer-use", host=_host(host) if host is not None else _target_host.get())
-        except ValueError as exc:
-            raise ComputerUseError(str(exc), 2, command) from exc
-        if selected == "local":
-            if command in {"version", "capabilities", "--capabilities", "element", "target-close", "release", "disconnect"}:
-                code, data, warnings = await _one_shot(argv, timeout, host="local")
-            elif _USE_SERVE:
-                code, data, warnings = await _server.call(argv, timeout)
-            if data is None:
-                if _USE_SERVE:
-                    raise ComputerUseError("常驻进程中断，执行结果未知，未自动重试；先取态确认", None, command, host=selected, outcome="unknown")
-                code, data, warnings = await _one_shot(argv, timeout)
+        if command in {"hosts", "use", "pin"}:
+            if host is not None:
+                raise ValueError(f"{command} 不接受 host= 参数")
+            selected = "local"
+            code, data, warnings = await _one_shot(argv, timeout, launcher=True)
         else:
-            code, data, warnings = await _one_shot(argv, timeout, host=selected)
+            try:
+                selected = _transport().resolve_target("computer-use", host=_host(host) if host is not None else _target_host.get())
+            except ValueError as exc:
+                raise ComputerUseError(str(exc), 2, command) from exc
+            if selected == "local":
+                if command in {"version", "capabilities", "--capabilities", "element", "target-close", "release", "disconnect"}:
+                    code, data, warnings = await _one_shot(argv, timeout, host="local")
+                elif _USE_SERVE:
+                    code, data, warnings = await _server.call(argv, timeout)
+                if data is None:
+                    if _USE_SERVE:
+                        raise ComputerUseError("常驻进程中断，执行结果未知，未自动重试；先取态确认", None, command, host=selected, outcome="unknown")
+                    code, data, warnings = await _one_shot(argv, timeout)
+            else:
+                code, data, warnings = await _one_shot(argv, timeout, host=selected)
     except asyncio.TimeoutError:
         raise ComputerUseError(f"computer-use {command} 超过 {timeout} 秒没返回；已停止本机等待进程，但目标动作结果未知，远端进程可能继续。未自动重试，先 snap 核对",
                             None, command, host=selected, outcome="unknown") from None

@@ -108,6 +108,27 @@ class Targets(Case):
         self.assertEqual(finder.host, "beta")
         self.assertEqual([call[:2] for call in self.calls()], [["-H", "beta"], ["-H", "beta"]])
 
+    def test_target_control_commands_use_launcher_without_serve_or_host(self):
+        self.reply({"ok": True, "tool": "computer-use", "target": "local", "hosts": ["local", "beta"]})
+        with mock.patch.object(computer_use, "_USE_SERVE", True), mock.patch.object(computer_use._server, "call", mock.AsyncMock(side_effect=AssertionError("目标管理不能走常驻服务"))), mock.patch.object(computer_use, "_LAUNCHER", self.stub):
+            hosts = self.run_(computer_use.cli("hosts"))
+            use = self.run_(computer_use.cli("use", "beta"))
+            clear = self.run_(computer_use.cli("use", "--clear"))
+            pin = self.run_(computer_use.cli("pin"))
+            with self.assertRaises(ValueError):
+                self.run_(computer_use.cli("hosts", host="beta"))
+        self.assertEqual(hosts["hosts"], ["local", "beta"])
+        self.assertEqual(use["target"], "local")
+        self.assertEqual(clear["target"], "local")
+        self.assertEqual(pin["target"], "local")
+        self.target.resolve_target.assert_not_called()
+        self.assertEqual(self.calls(), [
+            ["hosts", "--json"],
+            ["use", "beta", "--json"],
+            ["use", "--clear", "--json"],
+            ["pin", "--json"],
+        ])
+
 
 class Boundaries(Case):
     def test_actual_swift_flags_are_literal_text(self):
