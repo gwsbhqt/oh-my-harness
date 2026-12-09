@@ -56,7 +56,7 @@ rows = cp.value("rows")
 ### 4. 可信 Python 技能与按需装包
 
 - **按需装包（`repl.install`）**：`await repl.install("openpyxl")` 直接装进插件 venv（读取 `UV_CONFIG_FILE` 或用户 `uv.toml`，注意不要配置 `[pip].target`）；若返回 `stale` 模块，按返回的 `kernel_state(action="restart")` 重启即可生效。
-- **可信技能（`skills.*`）与 PYSKILL 护栏**：首个用户代码格前按技能的 `pyproject.toml` 在 `PLUGIN_DATA/venv` 准备好依赖后导入。用 `await skills.list()`、`await skills.describe("name")`、`await skills.ensure("name")` 和 `await skills.retry("name")` 检查或重试加载；修改技能源码后无需切回命令行，直接调用 `await skills.reload("name")` 热重载（`skills.list()` 会把已改动但未重载的模块标为 `stale: True`）。`hooks/redirect_read.py` 与 `skill_guards.py` 还会自动把对可信技能 `SKILL.md` 的读取重定向到同级 `PYSKILL.md`，并拦截在 shell/REPL 中绕过 `skills.*` 偷跑技能 CLI 的调用（确需测试 CLI 本身时显式传 `allow_skill_cli=True` 或 `AGY_HOST_SHELL=1`）。
+- **可信技能（`skills.*`）与 CLI 护栏**：首个用户代码格前按技能的 `pyproject.toml` 在 `PLUGIN_DATA/venv` 准备好依赖后导入。用 `await skills.list()`、`await skills.describe("name")`、`await skills.ensure("name")` 和 `await skills.retry("name")` 检查或重试加载；修改技能源码后无需切回命令行，直接调用 `await skills.reload("name")` 热重载（`skills.list()` 会把已改动但未重载的模块标为 `stale: True`）。`hooks/redirect_shell.py` 与 `skill_guards.py` 会拦截在 shell/REPL 中绕过 `skills.*` 偷跑技能 CLI 的调用（确需测试 CLI 本身时显式传 `allow_skill_cli=True` 或 `AGY_HOST_SHELL=1`）。
 
 ## 运行要求与安装
 

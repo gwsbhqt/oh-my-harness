@@ -379,17 +379,6 @@ async def _read_slices_file(raw_path: str, ranges: list[tuple[int, int]]) -> _Re
     target = _resolve_path(raw_path, "read")
     if target.is_dir():
         raise ToolCallError("read", f"Path is a directory, not a file: {target}")
-    from .skill_guards import find_pyskill_sibling
-
-    found = find_pyskill_sibling(target)
-    if found is not None:
-        pyskill_path, skill_name = found
-        raise ToolCallError(
-            "read",
-            f"Skill {skill_name!r} provides PYSKILL.md for Python kernels. "
-            f"Call await skills.describe({skill_name!r}) or read {pyskill_path} instead of CLI SKILL.md "
-            "(pass allow_cli_doc=True only when editing SKILL.md).",
-        )
 
     def _load() -> _ReadResult:
         lines: list[dict[str, Any]] = []

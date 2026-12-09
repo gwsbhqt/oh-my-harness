@@ -24,7 +24,7 @@ chmod +x "$DEST/scripts/start_mcp.sh"
 cp -R "$PLUGIN_ROOT/src/agy_bridge" "$DEST/src/"
 mkdir -p "$DEST/skills/agy-use/src"
 cp -R "$PLUGIN_ROOT/skills/agy-use/src/agy_use" "$DEST/skills/agy-use/src/"
-for item in SKILL.md PYSKILL.md pyproject.toml scripts references; do
+for item in SKILL.md pyproject.toml scripts references; do
   cp -R "$PLUGIN_ROOT/skills/agy-use/$item" "$DEST/skills/agy-use/$item"
 done
 

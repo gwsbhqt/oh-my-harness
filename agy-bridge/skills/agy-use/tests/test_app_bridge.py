@@ -1517,13 +1517,12 @@ class AppBridgeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(drain_fail["uncertain"])
         self.assertEqual(drain_fail["error_code"], "bridge-disconnected")
 
-    def test_skill_and_pyskill_are_isomorphic_and_sidecar_valid(self) -> None:
-        def skeleton(text: str) -> str:
-            return re.sub(r"```[^\n]*\n.*?```", "```CODE```", text, flags=re.DOTALL)
-
+    def test_single_skill_doc_and_sidecar_valid(self) -> None:
         s_doc = (SKILL / "SKILL.md").read_text(encoding="utf-8")
-        p_doc = (SKILL / "PYSKILL.md").read_text(encoding="utf-8")
-        self.assertEqual(skeleton(s_doc), skeleton(p_doc))
+        self.assertFalse((SKILL / "PYSKILL.md").exists())
+        self.assertIn("skills.agy_use.health", s_doc)
+        self.assertIn("agy-use health", s_doc)
+        self.assertNotIn("PYSKILL.md", s_doc)
         sidecar = json.loads((PLUGIN_ROOT / "sidecars" / "app-bridge" / "sidecar.json").read_text(encoding="utf-8"))
         self.assertEqual(sidecar["command"], "python3")
         self.assertEqual(sidecar["args"], ["bridge.py"])

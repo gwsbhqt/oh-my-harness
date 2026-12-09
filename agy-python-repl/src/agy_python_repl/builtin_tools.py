@@ -804,18 +804,6 @@ async def _read_impl(payload: dict[str, Any]) -> _ReadResult:
     target = _resolve_path(payload.get("file_path"), "read")
     if target.is_dir():
         raise ToolCallError("read", f"Path is a directory, not a file: {target}")
-    if not allow_cli_doc:
-        from .skill_guards import find_pyskill_sibling
-
-        found = find_pyskill_sibling(target)
-        if found is not None:
-            pyskill_path, skill_name = found
-            raise ToolCallError(
-                "read",
-                f"Skill {skill_name!r} provides PYSKILL.md for Python kernels. "
-                f"Call await skills.describe({skill_name!r}) or read {pyskill_path} instead of CLI SKILL.md "
-                "(pass allow_cli_doc=True only when editing SKILL.md).",
-            )
     offset = payload.get("offset", 1)
     limit = payload.get("limit", _MAX_READ_LIMIT)
     if type(offset) is not int or offset < 1:
@@ -1410,7 +1398,7 @@ def _pyskill_commands_from_ns(skills_ns: Any) -> dict[str, str]:
         if not isinstance(entry, dict):
             continue
         doc_path = str(entry.get("doc_path") or "")
-        if Path(doc_path).name != "PYSKILL.md":
+        if Path(doc_path).name not in ("SKILL.md", "PYSKILL.md"):
             continue
         name = entry.get("name")
         if isinstance(name, str) and name:

@@ -59,19 +59,5 @@
         ]
       }
     ]
-  },
-  "agy-python-repl-skill-read-redirect": {
-    "PreToolUse": [
-      {
-        "matcher": "^read_file$",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 ./hooks/redirect_read.py",
-            "timeout": 5
-          }
-        ]
-      }
-    ]
   }
 }

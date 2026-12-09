@@ -41,7 +41,7 @@ def _skills_guidance(work_dir: str | None) -> str:
     if not commands:
         return ""
     names = ", ".join(sorted(set(commands.values())))
-    return f"Python skills (use skills.<name>, see PYSKILL.md): {names}."
+    return f"Python skills (use skills.<name>, see SKILL.md): {names}."
 
 
 def _guidance_key(conversation: str, _skills_msg: str = "") -> str:

@@ -56,7 +56,7 @@ rows = cp.value("rows")
 ### 4. Trusted Python skills & `repl.install`
 
 - **On-demand packages (`repl.install`)**: `await repl.install("openpyxl")` installs into `PLUGIN_DATA/venv` (honoring `UV_CONFIG_FILE` or user `uv.toml`; avoid source configs setting `[pip].target`). Call `kernel_state(action="restart")` if `stale` modules are reported.
-- **Trusted skills (`skills.*`) & PYSKILL guards**: prepares declared `pyproject.toml` dependencies before the first user cell. Use `await skills.list()`, `await skills.describe("name")`, `await skills.ensure("name")`, and `await skills.retry("name")`; after editing a skill's Python source mid-session, call `await skills.reload("name")` to hot-reload it (`skills.list()` marks edited modules as `stale: True`). `hooks/redirect_read.py` and `skill_guards.py` also redirect `SKILL.md` reads for Python skills to sibling `PYSKILL.md` and block CLI bypasses in shell/REPL `bash()` unless `allow_skill_cli=True` or `AGY_HOST_SHELL=1` is explicitly passed to test the CLI itself.
+- **Trusted skills (`skills.*`) & CLI guards**: prepares declared `pyproject.toml` dependencies before the first user cell. Use `await skills.list()`, `await skills.describe("name")`, `await skills.ensure("name")`, and `await skills.retry("name")`; after editing a skill's Python source mid-session, call `await skills.reload("name")` to hot-reload it (`skills.list()` marks edited modules as `stale: True`). `hooks/redirect_shell.py` and `skill_guards.py` block CLI bypasses in shell/REPL `bash()` unless `allow_skill_cli=True` or `AGY_HOST_SHELL=1` is explicitly passed to test the CLI itself.
 
 ## Requirements and install
 

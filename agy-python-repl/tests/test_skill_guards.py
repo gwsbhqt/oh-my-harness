@@ -32,7 +32,6 @@ def _load_hook(name: str):
     return mod
 
 
-REDIRECT_READ = _load_hook("redirect_read.py")
 REDIRECT_SHELL = _load_hook("redirect_shell.py")
 
 
@@ -71,23 +70,19 @@ class SkillGuardUnitTests(unittest.TestCase):
         self.assertEqual(found, {"demo-tool": "demo_tool", "legacy-tool": "legacy_tool", "proj-tool": "proj_tool"})
         self.assertNotIn("cli-only", found)
 
-    def test_hooks_json_registers_read_redirect(self) -> None:
+    def test_hooks_json_omits_removed_read_redirect(self) -> None:
         config = json.loads((ROOT / "hooks.json").read_text(encoding="utf-8"))
-        self.assertIn("agy-python-repl-skill-read-redirect", config)
-        entry = config["agy-python-repl-skill-read-redirect"]["PreToolUse"][0]
-        self.assertEqual(entry["matcher"], "^read_file$")
-        self.assertEqual(entry["hooks"][0]["command"], "python3 ./hooks/redirect_read.py")
+        self.assertNotIn("agy-python-repl-skill-read-redirect", config)
+        self.assertFalse((ROOT / "hooks" / "redirect_read.py").exists())
 
-    def test_redirect_read_allows_skill_md_without_forcing_pyskill_redirect(self) -> None:
+    def test_find_pyskill_sibling_stays_noop_in_single_doc_mode(self) -> None:
         for target in (
             self.pyskill / "SKILL.md",
             self.legacy_skill / "SKILL.md",
             self.cli_only / "SKILL.md",
             self.pyskill / "src" / "demo_tool" / "__init__.py",
         ):
-            payload = {"conversationId": "conv-1", "toolCall": {"name": "read_file", "args": {"Path": str(target)}}}
             self.assertIsNone(find_pyskill_sibling(target))
-            self.assertEqual(REDIRECT_READ.handle(payload), {"decision": "allow"})
 
     def test_redirect_shell_denies_pyskill_cli_unless_host_env_set(self) -> None:
         with patch.dict(os.environ, {"AGY_PYTHON_REPL_SKILL_ROOTS": str(self.skills_root)}):
@@ -198,6 +193,10 @@ class ReplSkillGuardsTests(unittest.IsolatedAsyncioTestCase):
                 described = await manager.run_code("(await skills.describe('single-tool'))['documentation']", cwd=root)
                 self.assertEqual(described["status"], "ok")
                 self.assertIn("Single SKILL", described["result"])
+
+                blocked_single = await manager.run_code("await bash('single-tool status')", cwd=root)
+                self.assertEqual(blocked_single["status"], "error")
+                self.assertIn("skills.single_tool", blocked_single["error"]["evalue"])
 
                 blocked = await manager.run_code("await bash('fixture-tool status')", cwd=root)
                 self.assertEqual(blocked["status"], "error")

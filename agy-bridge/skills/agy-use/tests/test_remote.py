@@ -273,14 +273,13 @@ class LauncherAndDocContractTests(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
             self.assertTrue(json.loads(res.stdout)["ok"])
 
-    def test_skill_and_pyskill_are_isomorphic(self) -> None:
+    def test_single_skill_doc_covers_python_and_cli(self) -> None:
         skill_text = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
-        pyskill_text = (SKILL_DIR / "PYSKILL.md").read_text(encoding="utf-8")
-        strip = lambda text: re.sub(r"```[a-zA-Z0-9_-]*\n.*?\n```", "```CODE```", text, flags=re.S)
-        self.assertEqual(strip(skill_text), strip(pyskill_text))
-        self.assertIn("skills.agy_use.sessions", pyskill_text)
-        self.assertIn("host=", pyskill_text)
-        self.assertNotIn("await bash(", pyskill_text)
+        self.assertFalse((SKILL_DIR / "PYSKILL.md").exists())
+        self.assertIn("skills.agy_use.sessions", skill_text)
+        self.assertIn("agy-use -H alpha sessions", skill_text)
+        self.assertIn("host=", skill_text)
+        self.assertNotIn("await bash(", skill_text)
 
 
 if __name__ == "__main__":

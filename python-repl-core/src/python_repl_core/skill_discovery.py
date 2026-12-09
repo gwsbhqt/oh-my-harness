@@ -81,6 +81,7 @@ def _normalize_import_name(name: str) -> str | None:
 
 def _discover_entry(directory: Path, fallback_name: str, is_project: bool) -> SkillEntry | None:
     standard = directory / "SKILL.md"
+    legacy = directory / "PYSKILL.md"
     document = standard
     name = fallback_name
     description = ""
@@ -89,32 +90,21 @@ def _discover_entry(directory: Path, fallback_name: str, is_project: bool) -> Sk
         try:
             standard.lstat()
         except FileNotFoundError:
-            return None
-        metadata = _read_metadata(standard)
+            try:
+                legacy.lstat()
+            except FileNotFoundError:
+                return None
+            document = legacy
+        metadata = _read_metadata(document)
         if isinstance(metadata.get("name"), str) and metadata["name"]:
             name = metadata["name"]
         description = _description(metadata)
     except (OSError, ValueError) as exc:
-        error = f"{standard}: {exc}"
+        error = f"{document}: {exc}"
 
     import_name = _normalize_import_name(name)
     if not import_name or not _has_python_package(directory, import_name):
         return None
-    if error is None:
-        document = directory / "PYSKILL.md"
-        try:
-            # A dangling symlink, a directory or a denied read is an error on the selected document.
-            try:
-                document.lstat()
-            except FileNotFoundError:
-                document = standard
-            else:
-                metadata = _read_metadata(document)
-            if "name" in metadata and metadata["name"] != name:
-                raise ValueError(f"name must remain {name!r}")
-            description = _description(metadata)
-        except (OSError, ValueError) as exc:
-            error = f"{document}: {exc}"
     return SkillEntry(name=name, import_name=import_name, directory=str(directory), source_root=str(directory / "src"),
                       description=description, doc_path=str(document), is_project=is_project, document_error=error)
 

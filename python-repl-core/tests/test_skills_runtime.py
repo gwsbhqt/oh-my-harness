@@ -306,7 +306,6 @@ class SkillsImportGuardTests(unittest.TestCase):
         legacy = skills_root / "legacy-doc"
         (legacy / "src" / "legacy_doc").mkdir(parents=True)
         (legacy / "src" / "legacy_doc" / "__init__.py").write_text("OK = True\n", encoding="utf-8")
-        (legacy / "SKILL.md").write_text("---\nname: legacy-doc\ndescription: CLI\n---\n# cli\n", encoding="utf-8")
         (legacy / "PYSKILL.md").write_text("---\nname: legacy-doc\ndescription: Legacy py\n---\n# py\n", encoding="utf-8")
 
         cli_only = skills_root / "cli-only"

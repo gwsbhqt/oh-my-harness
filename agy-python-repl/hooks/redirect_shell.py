@@ -291,7 +291,7 @@ def handle(payload: dict) -> dict:
             "decision": "deny",
             "reason": (
                 f"Blocked by repl: '{cli_name}' is available as Python skill skills.{import_name} in {RUN_CODE_TOOL}. "
-                f"Call skills.{import_name} directly (use await skills.describe({cli_name!r}) for PYSKILL docs, "
+                f"Call skills.{import_name} directly (use await skills.describe({cli_name!r}) for SKILL.md docs, "
                 f"or await skills.reload({cli_name!r}) after editing source). "
                 "Set AGY_HOST_SHELL=1 only when testing the CLI binary itself or running a >150s host-shell task."
             ),

@@ -306,9 +306,9 @@ class _SkillsNamespace:
         if isinstance(doc_path, str) and doc_path:
             return Path(doc_path)
         directory = Path(entry["directory"])
-        pyskill = directory / "PYSKILL.md"
-        # Preserve PYSKILL.md fallback only while transitional skills still ship a separate file.
-        return pyskill if pyskill.is_file() else directory / "SKILL.md"
+        standard = directory / "SKILL.md"
+        # Prefer single-doc SKILL.md; fall back to PYSKILL.md only if SKILL.md is absent.
+        return standard if standard.is_file() else directory / "PYSKILL.md"
 
     async def describe(self, import_name: str) -> dict[str, Any]:
         entry = self._lookup(import_name)
