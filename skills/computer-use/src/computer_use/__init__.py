@@ -48,7 +48,7 @@ _APP_COMMANDS = {"snap", "shot", "click", "type", "key", "paste", "set", "act", 
 
 def _normalize_window(window):
     if not isinstance(window, dict):
-        raise TypeError("window 需要包含 id/pid/startedAt 的字典")
+        raise TypeError("window 需要包含 id/pid/startedAt 的字典（先调 windows(app) 从返回列表取窗口字典）")
     ref = {"id": _integer(window.get("id"), "window.id"), "pid": _integer(window.get("pid"), "window.pid"),
            "startedAt": _number(window.get("startedAt"), "window.startedAt", positive=True)}
     if window.get("bundleId"):
@@ -85,7 +85,7 @@ def _with_host(function):
         window_token = _window_ref.set(_normalize_window(window)) if isinstance(window, dict) else None
         if window is not None and not isinstance(window, dict):
             if "window" not in inspect.signature(function).parameters:
-                raise TypeError("window 需要稳定窗口字典")
+                raise TypeError("window 需要稳定窗口字典（包含 id/pid/startedAt，先调 windows(app) 获取）")
             kwargs["window"] = window
         try:
             return await function(*args, **kwargs)
@@ -337,6 +337,8 @@ async def cli(*args: Any, timeout: float | None = DEFAULT_TIMEOUT, host: str | N
                             None, command, host=selected, outcome="unknown") from None
     if not data or not data.get("ok"):
         message = (data or {}).get("error") or "; ".join(warnings) or "未知错误"
+        if "正由任务" in message and "持有" in message and "owner_status" not in message:
+            message = f"{message}（可用 owner_status(app) 查看持有者，或传入原任务的 scope/lease，或先由原任务 release / 经授权 recover）"
         raise ComputerUseError(message, (data or {}).get("code", code), command, data=data, host=selected, outcome=(data or {}).get("outcome"))
     data = dict(data)
     data.pop("ok", None)
@@ -1072,7 +1074,7 @@ def _bind(function):
             if numbered:
                 kwargs.setdefault("snapshot", self.snapshot)
                 if kwargs["snapshot"] is None:
-                    raise ComputerUseError("App 编号动作需要先 snap 取得快照凭证", 4, function.__name__, host=self.host)
+                    raise ComputerUseError("App 编号动作需要先 snap 取得快照凭证（先 await app.snap() 再操作编号）", 4, function.__name__, host=self.host)
             lease_token = _task_lease.set(self.lease if self.lease is not None else _task_lease.get())
             observation_token = _observed_ownership.set(None)
             try:

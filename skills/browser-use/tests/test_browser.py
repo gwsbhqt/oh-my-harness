@@ -385,3 +385,13 @@ def test_dsh_discovers_new_tools_and_forwards_optional_params(monkeypatch):
     click.assert_awaited_once_with({"tabId": "t1", "ref": "e1", "futureOpt": "yes"})
     assert asyncio.run(browser.custom_dsh_tool(foo=123)) == {"items": ["a"]}
     custom.assert_awaited_once_with({"foo": 123})
+
+
+def test_unknown_tool_suggestions():
+    b = Browser("chrome")
+    with pytest.raises(AttributeError, match="Did you mean:.*page_snapshot"):
+        getattr(b, "page_text")
+    with pytest.raises(AttributeError, match="Did you mean:.*page_evaluate"):
+        getattr(b, "page_eval")
+    with pytest.raises(BrowserError, match="Did you mean:.*page_evaluate"):
+        asyncio.run(b.call("page_eval"))

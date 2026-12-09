@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
+import difflib
 import os
 from contextlib import AsyncExitStack
 from copy import deepcopy
@@ -41,6 +42,36 @@ class _ToolsAccessor:
 
 
 _REF_KEYS = ("ref", "sourceRef", "targetRef")
+
+
+_TOOL_ALIASES = {
+    "page_text": ("page_snapshot", "page_read"),
+    "get_text": ("page_snapshot", "page_read"),
+    "text": ("page_snapshot", "page_read"),
+    "page_eval": ("page_evaluate",),
+    "eval": ("page_evaluate",),
+    "evaluate": ("page_evaluate",),
+    "click": ("page_click",),
+    "fill": ("page_fill",),
+    "type": ("page_fill",),
+    "screenshot": ("page_screenshot", "debug_full_page_screenshot"),
+    "open": ("tab_open", "page_navigate"),
+    "goto": ("tab_open", "page_navigate"),
+    "navigate": ("tab_open", "page_navigate"),
+    "tabs": ("tab_list",),
+}
+
+
+def _suggest_tools(name: str, known: set[str]) -> list[str]:
+    """Return up to 4 valid browser tool suggestions for an unknown tool name."""
+    candidates: list[str] = []
+    for alias in _TOOL_ALIASES.get(name, ()):
+        if alias in known and alias not in candidates:
+            candidates.append(alias)
+    for match in difflib.get_close_matches(name, sorted(known), n=4, cutoff=0.5):
+        if match not in candidates:
+            candidates.append(match)
+    return candidates[:4]
 
 
 def _normalize_ref_args(arguments: dict) -> dict:
@@ -121,9 +152,12 @@ class Browser:
         return set(SCHEMAS)
 
     def __getattr__(self, name):
-        if name in self._known_tool_names():
+        known = self._known_tool_names()
+        if name in known:
             return partial(self.call, name)
-        raise AttributeError(name)
+        suggestions = _suggest_tools(name, known)
+        hint = f". Did you mean: {', '.join(suggestions)}?" if suggestions else ""
+        raise AttributeError(f"Browser has no tool {name!r}{hint}")
 
     def __dir__(self):
         return sorted(set(super().__dir__()) | self._known_tool_names())
@@ -259,7 +293,9 @@ class Browser:
         arguments = _normalize_ref_args(arguments)
         if self._chrome is not None or name in DEBUG_SCHEMAS or name in FILE_TOOLS:
             if name not in SCHEMAS:
-                raise BrowserError("unknown_tool", f"Unknown browser tool {name}")
+                suggestions = _suggest_tools(name, set(SCHEMAS))
+                hint = f". Did you mean: {', '.join(suggestions)}?" if suggestions else ""
+                raise BrowserError("unknown_tool", f"Unknown browser tool {name}{hint}")
             validate(arguments, SCHEMAS[name], name)
         tab = arguments.get("tabId")
         if not isinstance(tab, str):

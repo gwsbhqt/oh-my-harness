@@ -620,6 +620,18 @@ class Build(unittest.TestCase):
     def test_source_change_changes_the_quick_key(self):
         self.assertNotEqual(build._quick_key(b"a"), build._quick_key(b"b"))
 
+    def test_actionable_error_hints(self):
+        with self.assertRaisesRegex(TypeError, "windows\\(app\\)"):
+            computer_use._normalize_window("bad")
+        with self.assertRaisesRegex(TypeError, "windows\\(app\\)"):
+            asyncio.run(computer_use.click("Calculator", 1, window=123))
+        app = computer_use.App("Calculator")
+        with self.assertRaisesRegex(computer_use.ComputerUseError, "await app\\.snap\\(\\)"):
+            asyncio.run(app.click(1))
+        with mock.patch.object(computer_use._server, "call", new=mock.AsyncMock(return_value=(4, {"ok": False, "code": 4, "error": "应用正由任务『all』持有"}, []))), mock.patch.object(computer_use, "_USE_SERVE", True):
+            with self.assertRaisesRegex(computer_use.ComputerUseError, "owner_status\\(app\\)"):
+                asyncio.run(computer_use.cli("snap", ["Calculator"]))
+
 
 if __name__ == "__main__":
     unittest.main()
