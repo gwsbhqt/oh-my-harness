@@ -44,6 +44,8 @@ from monitor_core.models import (
     OutputLine,
     RESTART_POLICIES,
     TERMINAL_STATUSES,
+    WAKING_DELIVERY_MODES,
+    validate_monitor_persistence,
 )
 from monitor_core.stream import (
     IncrementalLineReader,
@@ -68,6 +70,7 @@ __all__ = [
     "TERMINAL_STATUSES",
     "TRUNCATED_SUFFIX",
     "UNTRUSTED_DATA_NOTE",
+    "WAKING_DELIVERY_MODES",
     "append_inbox",
     "build_remote_ssh_argv",
     "cap_monitor_output_receipt",
@@ -94,4 +97,5 @@ __all__ = [
     "truncate_line",
     "truncate_utf8_bytes",
     "update_config_dict",
+    "validate_monitor_persistence",
 ]

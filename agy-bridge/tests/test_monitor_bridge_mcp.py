@@ -392,6 +392,11 @@ class MonitorBridgeAndMCPTests(unittest.IsolatedAsyncioTestCase):
                     tools = {t.name: t for t in (await client.list_tools()).tools}
                     for name in ("monitor", "monitor_output", "monitor_kill", "monitor_list", "monitor_control", "monitor_config"):
                         self.assertIn(name, tools)
+                    # Tool and parameter descriptions must warn against persistent=False deadlocks.
+                    self.assertIn("persistent=True", tools["monitor"].description or "")
+                    self.assertIn("NEVER", tools["monitor"].description or "")
+                    pers_desc = tools["monitor"].inputSchema["properties"]["persistent"]["description"]
+                    self.assertIn("NEVER", pers_desc)
                     # Hidden routing/conversation fields must stay out of advertised schemas.
                     self.assertNotIn("conversation_id", tools["monitor"].inputSchema["properties"])
                     for name in ("monitor_output", "monitor_kill", "monitor_list", "monitor_control", "monitor_config"):
@@ -497,10 +502,69 @@ class MonitorBridgeAndMCPTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(by_id[mon_id]["status"], "idle_stopped")
                     self.assertEqual(by_id[reply_ma.structuredContent["id"]]["status"], "running")
 
-                    # idle_stopped notice appears in inbox on next PreInvocation.
+                    # idle_stopped notice appears in inbox on next PreInvocation and stderr log.
                     self.assertTrue(has_inbox(self.data, CONV_A))
                     idle_inv = self._run_hook("PreInvocation", {"conversationId": CONV_A})
                     self.assertIn("idle_stopped", idle_inv["injectSteps"][0]["systemMessage"]["systemMessage"])
+                    idle_out = await call_monitor_bridge_async(
+                        "monitor_output", {"monitor_id": mon_id, "include_stderr": True}, socket_path=self.sock_path,
+                    )
+                    self.assertEqual(idle_out["monitor"]["stop_reason"], "idle_stopped")
+                    self.assertTrue(any("idle_stopped:" in s for s in idle_out["stderr"]))
+
+                    # 5. PreToolUse + MCP + Sidecar reject persistent=False with waking delivery or explicit notify_on_exit='always'.
+                    for bad_args in (
+                        {"command": "sleep 10", "persistent": False},
+                        {"command": "sleep 10", "persistent": False, "delivery": "steer", "notify_on_exit": "always"},
+                        {"command": "sleep 10", "persistent": False, "delivery": "followup"},
+                        {"command": "sleep 10", "persistent": False, "delivery": "inject", "notify_on_exit": "always"},
+                    ):
+                        bad_call = {"id": f"bad-{len(bad_args)}", "name": f"mcp_{SERVER_NAME}_monitor", "args": bad_args}
+                        pre_bad = self._run_hook("PreToolUse", {
+                            "conversationId": CONV_A,
+                            "stepIdx": 4,
+                            "workspacePaths": [str(self.ws_a)],
+                            "toolCall": bad_call,
+                        })
+                        self.assertEqual(pre_bad["decision"], "deny", bad_args)
+                        self.assertIn("persistent=True", pre_bad["reason"])
+
+                    # Sidecar monitor_start directly rejects invalid persistent=False combinations too.
+                    bad_sidecar = await call_monitor_bridge_async(
+                        "monitor_start",
+                        {"conversation_id": CONV_A, "command": "sleep 10", "persistent": False, "delivery": "steer", "notify_on_exit": "always"},
+                        socket_path=self.sock_path,
+                    )
+                    self.assertFalse(bad_sidecar["ok"])
+                    self.assertEqual(bad_sidecar["error_code"], "invalid-argument")
+
+                    # Updating an active non-persistent monitor to steer/followup is rejected, and idle_stopped wakes if waking.
+                    ephem_args = {"command": "sleep 10", "persistent": False, "delivery": "inject"}
+                    ephem_call = {"id": "ephem-2", "name": f"mcp_{SERVER_NAME}_monitor", "args": ephem_args}
+                    self.assertEqual(
+                        self._run_hook("PreToolUse", {"conversationId": CONV_A, "stepIdx": 5, "workspacePaths": [str(self.ws_a)], "toolCall": ephem_call}),
+                        {"decision": "allow"},
+                    )
+                    ephem_2 = await client.call_tool("monitor", ephem_args)
+                    self.assertTrue(ephem_2.structuredContent["ok"], ephem_2.content)
+                    self._run_hook("PostToolUse", {"conversationId": CONV_A, "stepIdx": 5, "toolCall": ephem_call})
+                    ephem_2_id = ephem_2.structuredContent["id"]
+
+                    ctrl_args = {"monitor_id": ephem_2_id, "action": "update", "delivery": "steer"}
+                    ctrl_call = {"id": "ctrl-bad", "name": f"mcp_{SERVER_NAME}_monitor_control", "args": ctrl_args}
+                    self.assertEqual(
+                        self._run_hook("PreToolUse", {"conversationId": CONV_A, "stepIdx": 6, "toolCall": ctrl_call}),
+                        {"decision": "allow"},
+                    )
+                    bad_ctrl = await client.call_tool("monitor_control", ctrl_args)
+                    self.assertFalse(bad_ctrl.structuredContent["ok"])
+                    self.assertEqual(bad_ctrl.structuredContent["error_code"], "invalid-argument")
+                    self._run_hook("PostToolUse", {"conversationId": CONV_A, "stepIdx": 6, "toolCall": ctrl_call})
+
+                    # Defense-in-depth: if a waking non-persistent monitor hits Stop, sidecar sends waking idle_stopped notice.
+                    srv.monitors._runtimes[ephem_2_id].state.spec.delivery = "steer"
+                    await asyncio.to_thread(self._run_hook, "Stop", {"conversationId": CONV_A, "fullyIdle": True})
+                    await _wait_until(lambda: any("event=idle_stopped" in d["prompt"] for d in self._read_deliveries()))
             finally:
                 await self._stop_bridge(srv, task)
 
@@ -515,6 +579,11 @@ class MonitorBridgeAndMCPTests(unittest.IsolatedAsyncioTestCase):
                 out = await client.call_tool("monitor_output", {"monitor_id": mon_id})
                 self.assertFalse(out.isError, out.content)
                 self.assertEqual([r["text"] for r in out.structuredContent["lines"]], ["inproc-1"])
+                bad_inproc = await client.call_tool(
+                    "monitor", {"command": "sleep 10", "persistent": False, "delivery": "steer", "notify_on_exit": "always"},
+                )
+                self.assertFalse(bad_inproc.structuredContent["ok"])
+                self.assertEqual(bad_inproc.structuredContent["error_code"], "invalid-argument")
                 killed = await client.call_tool("monitor_kill", {"monitor_id": mon_id})
                 self.assertEqual(killed.structuredContent["monitor"]["status"], "killed")
 

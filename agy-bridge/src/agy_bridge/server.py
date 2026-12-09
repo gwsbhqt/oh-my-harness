@@ -23,12 +23,14 @@ from agy_bridge.session_routing import (
 from monitor_core import (
     MonitorManager,
     cap_monitor_output_receipt,
+    load_config,
     render_monitor_config,
     render_monitor_control,
     render_monitor_kill,
     render_monitor_list,
     render_monitor_output,
     render_monitor_start,
+    validate_monitor_persistence,
 )
 
 ToolReply = Annotated[CallToolResult, dict[str, Any]]
@@ -170,22 +172,25 @@ def _reply(receipt: dict[str, Any], text: str) -> CallToolResult:
     title="Monitor Command",
     description=(
         "Start a long-running background command whose stdout lines are streamed into this conversation "
-        "without polling loops. Stderr is captured to a separate log file."
+        "without polling loops. Stderr is captured to a separate log file. "
+        "Defaults to persistent=True so monitors survive across turns; NEVER pass persistent=False for "
+        "tasks awaiting post-turn wakeup (delivery='steer'/'followup' or notify_on_exit='always'), as "
+        "the Stop hook terminates persistent=False monitors as soon as the turn becomes idle."
     ),
 )
 async def monitor(
     command: Annotated[str, Field(description="Shell command executed with bash -c; stdout lines are streamed to this conversation.")],
     description: Annotated[str | SkipJsonSchema[None], Field(description="Short human-readable label for notices and monitor_list.")] = None,
     workdir: Annotated[str | SkipJsonSchema[None], Field(description="Optional working directory; defaults to the conversation workspace.")] = None,
-    persistent: Annotated[bool | SkipJsonSchema[None], Field(description="Keep running after the turn goes idle; set false to stop on idle.", json_schema_extra={"default": True})] = None,
+    persistent: Annotated[bool | SkipJsonSchema[None], Field(description="Keep running after the turn goes idle (default True). NEVER set false for tasks awaiting post-turn wakeup (delivery='steer'/'followup' or notify_on_exit='always'); Stop kills persistent=false on idle. Only valid with delivery='inject' for strictly intra-turn watches.", json_schema_extra={"default": True})] = None,
     timeout_ms: Annotated[int | SkipJsonSchema[None], Field(description="Optional maximum total lifetime in milliseconds (0 disables timeout).", json_schema_extra={"default": 0})] = None,
     restart: Annotated[Literal["never", "on-failure", "always"] | SkipJsonSchema[None], Field(description="Automatic restart policy on process exit.", json_schema_extra={"default": "never"})] = None,
-    delivery: Annotated[Literal["steer", "inject", "followup"] | SkipJsonSchema[None], Field(description="Delivery mode: steer (wake), inject (non-waking inbox), or followup (wait until idle).", json_schema_extra={"default": "steer"})] = None,
+    delivery: Annotated[Literal["steer", "inject", "followup"] | SkipJsonSchema[None], Field(description="Delivery mode: steer (wake; requires persistent=True), inject (non-waking inbox), or followup (wait until idle; requires persistent=True).", json_schema_extra={"default": "steer"})] = None,
     ignore_stdout_lines: Annotated[list[str] | SkipJsonSchema[None], Field(description="Exact stdout lines excluded from automatic notices (still retained in monitor_output).")] = None,
     ignore_stdout_patterns: Annotated[list[str] | SkipJsonSchema[None], Field(description="Regex patterns for stdout lines excluded from automatic notices.")] = None,
     match_stdout_patterns: Annotated[list[str] | SkipJsonSchema[None], Field(description="If provided, only stdout lines matching at least one regex trigger automatic notices.")] = None,
     coalesce_ms: Annotated[int | SkipJsonSchema[None], Field(description="Batching window in milliseconds before delivering queued lines.", json_schema_extra={"default": 200})] = None,
-    notify_on_exit: Annotated[Literal["always", "abnormal", "never"] | SkipJsonSchema[None], Field(description="When to emit an exit notice.", json_schema_extra={"default": "always"})] = None,
+    notify_on_exit: Annotated[Literal["always", "abnormal", "never"] | SkipJsonSchema[None], Field(description="When to emit an exit notice. Explicit 'always' requires persistent=True.", json_schema_extra={"default": "always"})] = None,
     quiet: Annotated[bool | SkipJsonSchema[None], Field(description="Suppress automatic stdout line delivery while still recording history.", json_schema_extra={"default": False})] = None,
     host: Annotated[str | SkipJsonSchema[None], Field(description="Optional SSH host alias to run the command remotely.")] = None,
     allow_duplicate: Annotated[bool | SkipJsonSchema[None], Field(description="Allow starting even if an active monitor already runs the same command.", json_schema_extra={"default": True})] = None,
@@ -209,12 +214,28 @@ async def monitor(
         "allow_duplicate": allow_duplicate,
         "conversation_id": conversation_id,
     }
+    data_dir = _data_dir()
     conv_id, work_dir = resolve_monitor_context(
-        _data_dir(),
+        data_dir,
         "monitor",
         raw_args,
         managed=_conversation_service,
     )
+    eff_persistent = True if persistent is None else persistent
+    if isinstance(eff_persistent, bool) and not eff_persistent:
+        try:
+            default_delivery = load_config(data_dir).delivery
+        except (OSError, ValueError):
+            default_delivery = "steer"
+        persistence_err = validate_monitor_persistence(
+            persistent=eff_persistent,
+            delivery=delivery,
+            notify_on_exit=notify_on_exit,
+            default_delivery=default_delivery,
+        )
+        if persistence_err:
+            receipt = {"ok": False, "error_code": "invalid-argument", "error": persistence_err}
+            return _reply(receipt, render_monitor_start(receipt))
     receipt = await _call_monitor("monitor_start", {
         "conversation_id": conv_id,
         "command": command,

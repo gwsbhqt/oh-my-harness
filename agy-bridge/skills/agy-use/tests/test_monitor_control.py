@@ -122,6 +122,9 @@ class MonitorValidationTests(unittest.IsolatedAsyncioTestCase):
             agy_use.monitor_start("11111111", command="echo ok", notify_on_exit="bogus"),
             agy_use.monitor_start("11111111", command="echo ok", timeout_ms=-1),
             agy_use.monitor_start("11111111", command="echo ok", persistent="yes"),  # type: ignore[arg-type]
+            agy_use.monitor_start("11111111", command="echo ok", persistent=False, delivery="steer"),
+            agy_use.monitor_start("11111111", command="echo ok", persistent=False, delivery="followup"),
+            agy_use.monitor_start("11111111", command="echo ok", persistent=False, delivery="inject", notify_on_exit="always"),
             agy_use.monitor_start("11111111", command="echo ok", host=""),
             agy_use.monitor_start("11111111", command="echo ok", host="alpha", local=True),
             agy_use.monitor_list(conversation_id=""),

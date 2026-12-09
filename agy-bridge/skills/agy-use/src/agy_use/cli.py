@@ -275,7 +275,7 @@ def _build_parser() -> argparse.ArgumentParser:
     ms.add_argument("--command", required=True, help="要持续监听的 shell 命令")
     ms.add_argument("--workdir", default=argparse.SUPPRESS, help="绝对工作目录")
     ms.add_argument("--label", default=argparse.SUPPRESS, help="可读名称标签")
-    ms.add_argument("--no-persistent", dest="persistent", action="store_false", default=argparse.SUPPRESS, help="会话结束轮次后不跨轮保留")
+    ms.add_argument("--no-persistent", dest="persistent", action="store_false", default=argparse.SUPPRESS, help="回合空闲即终止（仅限 delivery='inject' 的单轮内监听，等唤醒任务严禁使用）")
     ms.add_argument("--timeout-ms", type=int, default=argparse.SUPPRESS, help="超时毫秒数（0 表示不超时）")
     ms.add_argument("--restart", choices=("never", "on-failure", "always"), default=argparse.SUPPRESS, help="重启策略")
     ms.add_argument("--delivery", choices=("steer", "inject", "followup"), default=argparse.SUPPRESS, help="通知投递模式")

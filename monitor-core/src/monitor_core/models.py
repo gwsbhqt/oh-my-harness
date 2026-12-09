@@ -13,6 +13,7 @@ DELIVERY_MODES = ("steer", "inject", "followup")
 RESTART_POLICIES = ("never", "on-failure", "always")
 NOTIFY_ON_EXIT_MODES = ("always", "abnormal", "never")
 
+WAKING_DELIVERY_MODES = frozenset({"steer", "followup"})
 ACTIVE_STATUSES = frozenset({"starting", "running", "restarting"})
 TERMINAL_STATUSES = frozenset({
     "stopped",
@@ -172,4 +173,34 @@ class MonitorState:
             "started_at": self.started_at,
             "finished_at": self.finished_at,
             "last_line_at": self.last_line_at,
+            "stop_reason": self.stop_reason,
+            "kill_reason": self.kill_reason,
         }
+
+
+def validate_monitor_persistence(
+    *,
+    persistent: bool,
+    delivery: str | None,
+    notify_on_exit: str | None,
+    default_delivery: str = "steer",
+) -> str | None:
+    """Return an error message if persistent=False conflicts with waking or exit-notice options."""
+    if persistent:
+        return None
+    eff_delivery = default_delivery if delivery is None else delivery
+    if eff_delivery in WAKING_DELIVERY_MODES:
+        return (
+            f"persistent=False cannot be used with delivery={eff_delivery!r}: "
+            "the Stop hook terminates non-persistent monitors on idle before cross-turn wakeup can occur. "
+            "Keep persistent=True (default) for background tasks waiting for wakeup after the turn ends, "
+            "or use delivery='inject' (with notify_on_exit='abnormal'/'never') for intra-turn watches."
+        )
+    if notify_on_exit == "always":
+        return (
+            "persistent=False cannot be used with notify_on_exit='always': "
+            "the Stop hook terminates non-persistent monitors on idle and suppresses normal exit notices. "
+            "Keep persistent=True (default) to receive exit notifications after the turn ends, "
+            "or use delivery='inject' with notify_on_exit='abnormal'/'never'."
+        )
+    return None

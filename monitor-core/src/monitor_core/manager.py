@@ -39,6 +39,8 @@ from monitor_core.models import (
     NOTIFY_ON_EXIT_MODES,
     OutputLine,
     RESTART_POLICIES,
+    WAKING_DELIVERY_MODES,
+    validate_monitor_persistence,
 )
 from monitor_core.stream import (
     IncrementalLineReader,
@@ -196,6 +198,14 @@ class MonitorManager:
             )
         if not isinstance(persistent, bool) or not isinstance(quiet, bool) or not isinstance(allow_duplicate, bool):
             return _err("invalid-argument", "persistent, quiet, and allow_duplicate must be booleans")
+        persistence_err = validate_monitor_persistence(
+            persistent=persistent,
+            delivery=eff_delivery,
+            notify_on_exit=notify_on_exit,
+            default_delivery=self._config.delivery,
+        )
+        if persistence_err:
+            return _err("invalid-argument", persistence_err)
 
         if env is not None:
             if not isinstance(env, dict) or not all(
@@ -846,6 +856,12 @@ class MonitorManager:
             code = "invalid-regex" if "regex" in str(exc).lower() else "invalid-argument"
             return _err(code, str(exc))
 
+        if delivery is not None and not state.spec.persistent and delivery in WAKING_DELIVERY_MODES:
+            return _err(
+                "invalid-argument",
+                f"Cannot set delivery={delivery!r} on non-persistent monitor {monitor_id} (persistent=False): "
+                "the Stop hook terminates it on idle before cross-turn wakeup.",
+            )
         if action in ("pause", "resume") and state.status not in ACTIVE_STATUSES:
             return _err("monitor-not-active", f"Monitor {monitor_id} is not active (status={state.status})")
 
@@ -914,6 +930,22 @@ class MonitorManager:
         self._config = reset_monitor_config(self.data_dir)
         return {"ok": True, "config": config_to_dict(self._config)}
 
+    def _append_idle_stopped_log(self, state: MonitorState) -> None:
+        line = (
+            f"{self._notice_prefix} idle_stopped: terminated non-persistent monitor {state.spec.id} "
+            f"on conversation idle (delivery={state.spec.delivery}, exit_code={state.exit_code}). "
+            "Use persistent=True (default) for tasks awaiting cross-turn wakeup.\n"
+        )
+        try:
+            state.log_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            fd = os.open(state.log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            try:
+                os.write(fd, line.encode("utf-8"))
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
+
     async def on_conversation_idle(self, conversation_id: str) -> dict[str, Any]:
         targets = [
             rt for rt in self._runtimes.values()
@@ -925,26 +957,38 @@ class MonitorManager:
         for rt in targets:
             state = rt.state
             was_running = state.status in ACTIVE_STATUSES
+            waking_delivery = state.spec.delivery in WAKING_DELIVERY_MODES and self._deliver_fn is not None
+            drain_force_inbox = not (state.spec.delivery == "steer" and self._deliver_fn is not None)
             state.suppress_restart = True
             state.suppress_exit_notice = True
             state.stop_reason = "idle_stopped"
-            rt.force_inbox_flush = True
+            state.kill_reason = "Stopped non-persistent monitor on conversation idle (persistent=False)"
+            rt.force_inbox_flush = drain_force_inbox
             rt.wake_event.set()
             rt.queue_event.set()
             if rt.proc is not None and rt.proc.returncode is None:
                 await terminate_process_group(rt.proc, self._config.grace_ms)
             if rt.run_task is not None:
                 await asyncio.gather(rt.run_task, return_exceptions=True)
-            await self._drain_pending_batches(rt, force_inbox=True)
+            await self._drain_pending_batches(rt, force_inbox=drain_force_inbox)
             if was_running:
+                self._append_idle_stopped_log(state)
                 title, body = format_idle_stopped_notice(
                     state.spec.id,
                     state.spec.label,
+                    exit_code=state.exit_code,
+                    delivery=state.spec.delivery,
                     lines_total=state.total_lines,
                     log_path=str(state.log_path),
                     notice_prefix=self._notice_prefix,
                 )
-                await self._deliver_notice(rt, "idle_stopped", title, body, "inject", force_inbox=True)
+                delivered = False
+                if waking_delivery:
+                    delivered = await self._deliver_notice(
+                        rt, "idle_stopped", title, body, "steer", force_inbox=False,
+                    )
+                if not delivered:
+                    await self._deliver_notice(rt, "idle_stopped", title, body, "inject", force_inbox=True)
             state.status = "idle_stopped"
             if state.finished_at is None:
                 state.finished_at = time.time()

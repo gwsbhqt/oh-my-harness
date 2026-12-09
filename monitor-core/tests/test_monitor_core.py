@@ -719,6 +719,7 @@ class MonitorCoreAsyncTests(unittest.IsolatedAsyncioTestCase):
                 conversation_id="c-idle",
                 command="python3 -u -c \"import time; print('ephem-line', flush=True); time.sleep(20)\"",
                 persistent=False,
+                delivery="inject",
                 restart="always",
             )
             pers = await mgr.start(
@@ -730,6 +731,12 @@ class MonitorCoreAsyncTests(unittest.IsolatedAsyncioTestCase):
             idle_res = await mgr.on_conversation_idle("c-idle")
             self.assertTrue(idle_res["ok"])
             self.assertEqual(idle_res["stopped"], [ephem["id"]])
+
+            ephem_out = await mgr.output(ephem["id"], include_stderr=True)
+            self.assertEqual(ephem_out["monitor"]["status"], "idle_stopped")
+            self.assertEqual(ephem_out["monitor"]["stop_reason"], "idle_stopped")
+            self.assertIn("persistent=False", ephem_out["monitor"]["kill_reason"])
+            self.assertTrue(any("idle_stopped:" in s for s in ephem_out["stderr"]))
 
             entries = drain_inbox(tmp_path, "c-idle")
             texts = "\n".join(e["text"] for e in entries)
@@ -1034,6 +1041,75 @@ class MonitorCoreAsyncTests(unittest.IsolatedAsyncioTestCase):
             len(capped["lines"][0]["text"].encode("utf-8")) + err_bytes,
             MONITOR_OUTPUT_MAX_BYTES,
         )
+
+    async def test_persistence_validation_and_waking_idle_stopped_notice(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp_path = Path(td)
+            delivered: list[tuple[str, str, str, str]] = []
+
+            async def deliver(cid: str, title: str, body: str, mode: str) -> dict:
+                delivered.append((cid, title, body, mode))
+                return {"ok": True}
+
+            mgr = MonitorManager(tmp_path, deliver_fn=deliver)
+
+            bad_cases = [
+                {"persistent": False},
+                {"persistent": False, "delivery": "steer"},
+                {"persistent": False, "delivery": "followup"},
+                {"persistent": False, "delivery": "steer", "notify_on_exit": "always"},
+                {"persistent": False, "delivery": "inject", "notify_on_exit": "always"},
+            ]
+            for kwargs in bad_cases:
+                res = await mgr.start(conversation_id="c-val", command="sleep 10", **kwargs)
+                self.assertFalse(res["ok"], kwargs)
+                self.assertEqual(res["error_code"], "invalid-argument", kwargs)
+                self.assertIn("persistent=True", res["error"])
+
+            ok_inj = await mgr.start(
+                conversation_id="c-val",
+                command="sleep 10",
+                persistent=False,
+                delivery="inject",
+                notify_on_exit="abnormal",
+            )
+            self.assertTrue(ok_inj["ok"], ok_inj)
+            mon_id = ok_inj["id"]
+
+            for bad_mode in ("steer", "followup"):
+                ctrl = await mgr.control(mon_id, action="update", delivery=bad_mode)
+                self.assertFalse(ctrl["ok"], bad_mode)
+                self.assertEqual(ctrl["error_code"], "invalid-argument")
+
+            # Defense-in-depth: if a waking non-persistent runtime is ever present on idle,
+            # on_conversation_idle wakes via steer instead of silently swallowing into inbox.
+            rt = mgr._runtimes[mon_id]
+            rt.state.spec.delivery = "steer"
+            idle_res = await mgr.on_conversation_idle("c-val")
+            self.assertEqual(idle_res["stopped"], [mon_id])
+            self.assertTrue(any("event=idle_stopped" in body and mode == "steer" for _, _, body, mode in delivered))
+            self.assertFalse(has_inbox(tmp_path, "c-val"))
+
+            # If deliver_fn fails on idle_stopped, it falls back to inbox so notice is never lost.
+            delivered.clear()
+            ok_inj2 = await mgr.start(
+                conversation_id="c-val",
+                command="sleep 10",
+                persistent=False,
+                delivery="inject",
+            )
+            mon_id2 = ok_inj2["id"]
+            mgr._runtimes[mon_id2].state.spec.delivery = "followup"
+
+            async def failing_deliver(cid: str, title: str, body: str, mode: str) -> dict:
+                raise RuntimeError("delivery unavailable")
+
+            mgr._deliver_fn = failing_deliver
+            await mgr.on_conversation_idle("c-val")
+            self.assertTrue(has_inbox(tmp_path, "c-val"))
+            entries = drain_inbox(tmp_path, "c-val")
+            self.assertTrue(any("event=idle_stopped" in e["text"] for e in entries))
+            await mgr.shutdown()
 
 
 if __name__ == "__main__":

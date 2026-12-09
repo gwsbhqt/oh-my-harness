@@ -218,20 +218,27 @@ def format_idle_stopped_notice(
     monitor_id: str,
     label: str,
     *,
+    exit_code: int | None = None,
+    delivery: str | None = None,
     lines_total: int = 0,
     log_path: str = "",
     notice_prefix: str = DEFAULT_NOTICE_PREFIX,
 ) -> tuple[str, str]:
-    """Format a non-waking notice for a non-persistent monitor stopped on idle."""
+    """Format a notice for a non-persistent monitor stopped on conversation idle."""
     header = _header_kv([
         ("id", monitor_id),
         ("label", label),
         ("event", "idle_stopped"),
+        ("exit_code", exit_code),
+        ("delivery", delivery),
         ("lines", lines_total),
     ], notice_prefix=notice_prefix)
     parts = [
         header,
-        "Stopped non-persistent monitor because the conversation became idle.",
+        (
+            "Stopped non-persistent monitor (persistent=False) because the conversation became idle. "
+            "Use persistent=True (default) for background tasks awaiting post-turn wakeup."
+        ),
     ]
     if log_path:
         parts.append(f"Stderr log: {log_path}")
@@ -321,10 +328,11 @@ def render_monitor_list(receipt: dict[str, Any]) -> str:
         flag_str = f" [{', '.join(flags)}]" if flags else ""
         host_str = f" host={mon['host']}" if mon.get("host") else ""
         exit_str = f" exit={mon['exit_code']}" if mon.get("exit_code") is not None else ""
+        reason_str = f" reason={mon['kill_reason']!r}" if mon.get("kill_reason") else ""
         rows.append(
             f"- {mon.get('id')} ({mon.get('label')}): status={mon.get('status')}{exit_str} "
             f"lines={mon.get('lines')} restarts={mon.get('restarts')} "
-            f"delivery={mon.get('delivery')}{host_str}{flag_str}"
+            f"delivery={mon.get('delivery')}{host_str}{flag_str}{reason_str}"
         )
     return "\n".join(rows)
 
@@ -335,9 +343,11 @@ def render_monitor_output(receipt: dict[str, Any]) -> str:
     mon = receipt.get("monitor") or {}
     lines = receipt.get("lines") or []
     stderr = receipt.get("stderr") or []
+    exit_str = f", exit_code={mon['exit_code']}" if mon.get("exit_code") is not None else ""
+    reason_str = f", reason={mon['kill_reason']!r}" if mon.get("kill_reason") else ""
     parts = [
-        f"Monitor {mon.get('id')} ({mon.get('label')}): status={mon.get('status')}, "
-        f"total_lines={receipt.get('total_lines', 0)}, returned={len(lines)}."
+        f"Monitor {mon.get('id')} ({mon.get('label')}): status={mon.get('status')}{exit_str}, "
+        f"total_lines={receipt.get('total_lines', 0)}, returned={len(lines)}{reason_str}."
     ]
     if receipt.get("omitted_lines"):
         parts.append(

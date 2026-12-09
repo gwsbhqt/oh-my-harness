@@ -43,6 +43,7 @@ def handle(payload: dict, event: str) -> dict:
     if src_dir not in sys.path:
         sys.path.insert(0, src_dir)
     from agy_bridge.session_routing import (
+        SessionRoutingError,
         data_dir_from_env,
         discard_conversation_calls,
         extract_bridge_call,
@@ -58,7 +59,7 @@ def handle(payload: dict, event: str) -> dict:
         try:
             from agy_bridge.client import call_monitor_bridge_sync
 
-            call_monitor_bridge_sync("monitor_conversation_idle", {"conversation_id": conv_id}, timeout=2.0)
+            call_monitor_bridge_sync("monitor_conversation_idle", {"conversation_id": conv_id}, timeout=4.0)
         except Exception:
             pass
         return {}
@@ -67,10 +68,26 @@ def handle(payload: dict, event: str) -> dict:
         return {"decision": "allow"} if not event else {}
     tool, args, deferred, call_id = extracted
     conversation = require_conversation_id(payload.get("conversationId"))
+    data_dir = data_dir_from_env()
     if event == "--post-tool-use":
-        finish_call(data_dir_from_env(), tool, args, conversation, call_id)
+        finish_call(data_dir, tool, args, conversation, call_id)
         return {}
-    updates = register_call(data_dir_from_env(), tool, args, conversation, call_id, workspace=resolve_workspace(payload))
+    if tool == "monitor" and args.get("persistent") is False:
+        from monitor_core import load_config, validate_monitor_persistence
+
+        try:
+            default_delivery = load_config(data_dir).delivery
+        except (OSError, ValueError):
+            default_delivery = "steer"
+        persistence_err = validate_monitor_persistence(
+            persistent=False,
+            delivery=args.get("delivery"),
+            notify_on_exit=args.get("notify_on_exit"),
+            default_delivery=default_delivery,
+        )
+        if persistence_err:
+            raise SessionRoutingError(persistence_err)
+    updates = register_call(data_dir, tool, args, conversation, call_id, workspace=resolve_workspace(payload))
     if updates:
         return {"decision": "allow", "overwrite": {"Arguments": {**args, **updates}} if deferred else updates}
     return {"decision": "allow"}

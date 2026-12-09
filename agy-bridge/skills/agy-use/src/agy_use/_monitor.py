@@ -146,6 +146,15 @@ async def monitor_start(
     match_patterns = _optional_str_list(match_stdout_patterns, "match_stdout_patterns")
     _optional_nonneg_int(coalesce_ms, "coalesce_ms")
     _optional_enum(notify_on_exit, _NOTIFY_ON_EXIT_MODES, "notify_on_exit")
+    if not persistent:
+        if delivery in ("steer", "followup"):
+            raise ValueError(
+                f"persistent=False 不能与 delivery={delivery!r} 同时使用：回合空闲后 Stop 钩子会终止进程导致死锁；请保持 persistent=True"
+            )
+        if notify_on_exit == "always":
+            raise ValueError(
+                "persistent=False 不能与 notify_on_exit='always' 同时使用：回合空闲后 Stop 钩子会终止进程并抑制普通退出通知；请保持 persistent=True"
+            )
     _require_bool(quiet, "quiet")
     clean_exec_host = _require_non_empty_str(exec_host, "exec_host") if exec_host is not None else None
     _require_bool(allow_duplicate, "allow_duplicate")
