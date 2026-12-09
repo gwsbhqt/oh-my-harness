@@ -1,6 +1,6 @@
 # Maintaining shot-sheet
 
-Read the component README and both skill documents before changing an entry point. Keep `SKILL.md` and `PYSKILL.md` identical outside corresponding code examples. The five public functions are synchronous, and the CLI dispatches to the same functions through the sibling `skills/_shared/agentkit/cli.py`.
+Read the component README and `SKILL.md` before changing an entry point. Keep `SKILL.md` examples consistent across Python (`skills.shot_sheet`) and CLI (`shot-sheet`). The five public functions are synchronous, and the CLI dispatches to the same functions through the sibling `skills/_shared/agentkit/cli.py`.
 
 Preserve input order, timestamp selection, dimension limits, real error reporting, and output collision behavior. Document the difference between media overwrite protection and the image functions that replace their output. Do not infer visual correctness from a file existing or a process exiting successfully.
 

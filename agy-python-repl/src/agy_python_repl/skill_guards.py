@@ -1,4 +1,4 @@
-"""Pure-stdlib PYSKILL discovery and CLI/read guard helpers for hooks and REPL tools."""
+"""Pure-stdlib Python skill discovery and CLI/read guard helpers for hooks and REPL tools."""
 
 from __future__ import annotations
 
@@ -109,7 +109,7 @@ def discover_pyskill_commands(
     *,
     roots: Sequence[Path] | None = None,
 ) -> dict[str, str]:
-    """Return {cli_name: import_name} for discovered skills that provide PYSKILL.md + Python src."""
+    """Return {cli_name: import_name} for discovered skills that provide SKILL.md (or transitional PYSKILL.md) + Python src."""
     commands: dict[str, str] = {}
     search_roots = list(roots) if roots is not None else default_skill_roots(workspace)
     for root in search_roots:
@@ -125,12 +125,14 @@ def discover_pyskill_commands(
             try:
                 if not entry.is_dir():
                     continue
-                pyskill = entry / "PYSKILL.md"
-                if not pyskill.is_file():
+                skill_doc = entry / "SKILL.md"
+                legacy_doc = entry / "PYSKILL.md"
+                doc = skill_doc if skill_doc.is_file() else (legacy_doc if legacy_doc.is_file() else None)
+                if doc is None:
                     continue
             except OSError:
                 continue
-            skill_name = _read_skill_name(pyskill, entry.name)
+            skill_name = _read_skill_name(doc, entry.name)
             import_name = skill_name.replace("-", "_")
             if not import_name.isidentifier() or keyword.iskeyword(import_name):
                 continue
@@ -143,28 +145,12 @@ def discover_pyskill_commands(
     return commands
 
 
+discover_skill_commands = discover_pyskill_commands
+
+
 def find_pyskill_sibling(path_value: str | Path) -> tuple[Path, str] | None:
-    """If path_value points to SKILL.md alongside a PYSKILL.md sibling, return (pyskill_path, skill_name)."""
-    if not isinstance(path_value, (str, Path)):
-        return None
-    raw = str(path_value).strip()
-    if not raw:
-        return None
-    candidate = Path(raw).expanduser()
-    if candidate.name != "SKILL.md":
-        return None
-    sibling = candidate.with_name("PYSKILL.md")
-    try:
-        if not sibling.is_file():
-            return None
-    except OSError:
-        return None
-    try:
-        fallback = candidate.resolve().parent.name or candidate.parent.name
-    except OSError:
-        fallback = candidate.parent.name
-    skill_name = _read_skill_name(sibling, fallback)
-    return sibling, skill_name
+    """Single-document SKILL.md mode no longer intercepts or redirects SKILL.md reads to PYSKILL.md."""
+    return None
 
 
 def detect_pyskill_cli_invocation(command: str, skill_commands: dict[str, str]) -> tuple[str, str] | None:

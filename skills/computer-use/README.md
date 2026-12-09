@@ -19,7 +19,7 @@
 仅支持 macOS。需要 Python 3.12+ 与带有可用 `swift` 编译器的 Xcode Command Line Tools。原生执行程序会在目标机按当前架构编译并缓存在 `${XDG_CACHE_HOME:-~/.cache}/computer-use/build`，不要跨机器或跨架构复制缓存二进制。
 
 - **命令行安装**：`uv tool install ./skills/computer-use`（wheel 会打包 Swift 源码、启动器及共享路由代码）；从源码目录运行需保留同级的 `skills/_shared` 并把 `scripts/computer-use` 加入 `PATH`。
-- **Agent 入口**：将本目录放入宿主技能搜索路径。Python 技能内核读 [PYSKILL.md](PYSKILL.md)（`skills.computer_use`），命令行助手读 [SKILL.md](SKILL.md)。
+- **Agent 入口**：将本目录放入宿主技能搜索路径，统一读取 [SKILL.md](SKILL.md)（Python 内核调用 `skills.computer_use`，命令行助手调用 `computer-use`）。
 
 ```sh
 computer-use --local version --json

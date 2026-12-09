@@ -19,7 +19,7 @@ Writing a fictional checklist in TextEdit, editing two lines, and reading the wi
 macOS only. Requires Python 3.12+ and Xcode Command Line Tools with a working `swift` compiler. The Swift executor compiles locally on first use and caches at `${XDG_CACHE_HOME:-~/.cache}/computer-use/build`; do not copy cached binaries across machines or architectures.
 
 - **CLI install**: `uv tool install ./skills/computer-use` (the wheel bundles the Swift source, launcher, and shared routing code). Running directly from source requires the sibling `skills/_shared` directory and `scripts/computer-use` on `PATH`.
-- **Agent discovery**: Place this directory on the host's skill search path. Python skill kernels read [PYSKILL.md](PYSKILL.md) (`skills.computer_use`); CLI agents read [SKILL.md](SKILL.md).
+- **Agent discovery**: Place this directory on the host's skill search path; both Python skill kernels (`skills.computer_use`) and CLI agents (`computer-use`) read [SKILL.md](SKILL.md).
 
 ```sh
 computer-use --local version --json

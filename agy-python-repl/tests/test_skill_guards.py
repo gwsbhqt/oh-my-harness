@@ -1,4 +1,4 @@
-"""Tests for PYSKILL.md auto-redirect, CLI interception, session guidance, and skills.reload."""
+"""Tests for single-doc SKILL.md discovery, CLI interception, session guidance, and skills.reload."""
 
 from __future__ import annotations
 
@@ -47,9 +47,14 @@ class SkillGuardUnitTests(unittest.TestCase):
 
         self.pyskill = self.skills_root / "demo-tool"
         (self.pyskill / "src" / "demo_tool").mkdir(parents=True)
-        (self.pyskill / "SKILL.md").write_text("---\nname: demo-tool\ndescription: Demo\n---\nCLI\n", encoding="utf-8")
-        (self.pyskill / "PYSKILL.md").write_text("---\nname: demo-tool\ndescription: Demo\n---\nPY\n", encoding="utf-8")
+        (self.pyskill / "SKILL.md").write_text("---\nname: demo-tool\ndescription: Demo\n---\nPY & CLI\n", encoding="utf-8")
         (self.pyskill / "src" / "demo_tool" / "__init__.py").write_text("def ping(): return 'pong'\n", encoding="utf-8")
+
+        self.legacy_skill = self.skills_root / "legacy-tool"
+        (self.legacy_skill / "src" / "legacy_tool").mkdir(parents=True)
+        (self.legacy_skill / "SKILL.md").write_text("---\nname: legacy-tool\ndescription: Legacy\n---\nCLI\n", encoding="utf-8")
+        (self.legacy_skill / "PYSKILL.md").write_text("---\nname: legacy-tool\ndescription: Legacy\n---\nPY\n", encoding="utf-8")
+        (self.legacy_skill / "src" / "legacy_tool" / "__init__.py").write_text("def ping(): return 'legacy'\n", encoding="utf-8")
 
         self.cli_only = self.skills_root / "cli-only"
         self.cli_only.mkdir(parents=True)
@@ -57,13 +62,13 @@ class SkillGuardUnitTests(unittest.TestCase):
 
         self.proj_skill = self.ws / ".agents" / "skills" / "proj-tool"
         (self.proj_skill / "src").mkdir(parents=True)
-        (self.proj_skill / "PYSKILL.md").write_text("---\nname: proj-tool\ndescription: Proj\n---\nPY\n", encoding="utf-8")
+        (self.proj_skill / "SKILL.md").write_text("---\nname: proj-tool\ndescription: Proj\n---\nPY\n", encoding="utf-8")
         (self.proj_skill / "src" / "proj_tool.py").write_text("VALUE = 1\n", encoding="utf-8")
 
     def test_discover_pyskill_commands_only_picks_python_backed_skills(self) -> None:
         with patch.dict(os.environ, {"AGY_PYTHON_REPL_SKILL_ROOTS": ""}, clear=False):
             found = discover_pyskill_commands(roots=[self.skills_root, self.ws / ".agents" / "skills"])
-        self.assertEqual(found, {"demo-tool": "demo_tool", "proj-tool": "proj_tool"})
+        self.assertEqual(found, {"demo-tool": "demo_tool", "legacy-tool": "legacy_tool", "proj-tool": "proj_tool"})
         self.assertNotIn("cli-only", found)
 
     def test_hooks_json_registers_read_redirect(self) -> None:
@@ -73,26 +78,16 @@ class SkillGuardUnitTests(unittest.TestCase):
         self.assertEqual(entry["matcher"], "^read_file$")
         self.assertEqual(entry["hooks"][0]["command"], "python3 ./hooks/redirect_read.py")
 
-    def test_redirect_read_auto_overwrites_skill_md_to_pyskill_md(self) -> None:
-        payload = {
-            "conversationId": "conv-1",
-            "toolCall": {"name": "read_file", "args": {"Path": str(self.pyskill / "SKILL.md")}},
-        }
-        res = REDIRECT_READ.handle(payload)
-        self.assertEqual(res["decision"], "allow")
-        self.assertEqual(res["overwrite"], {"Path": str(self.pyskill / "PYSKILL.md")})
-
-        cli_payload = {
-            "conversationId": "conv-1",
-            "toolCall": {"name": "read_file", "args": {"Path": str(self.cli_only / "SKILL.md")}},
-        }
-        self.assertEqual(REDIRECT_READ.handle(cli_payload), {"decision": "allow"})
-
-        normal_payload = {
-            "conversationId": "conv-1",
-            "toolCall": {"name": "read_file", "args": {"Path": str(self.pyskill / "src" / "demo_tool" / "__init__.py")}},
-        }
-        self.assertEqual(REDIRECT_READ.handle(normal_payload), {"decision": "allow"})
+    def test_redirect_read_allows_skill_md_without_forcing_pyskill_redirect(self) -> None:
+        for target in (
+            self.pyskill / "SKILL.md",
+            self.legacy_skill / "SKILL.md",
+            self.cli_only / "SKILL.md",
+            self.pyskill / "src" / "demo_tool" / "__init__.py",
+        ):
+            payload = {"conversationId": "conv-1", "toolCall": {"name": "read_file", "args": {"Path": str(target)}}}
+            self.assertIsNone(find_pyskill_sibling(target))
+            self.assertEqual(REDIRECT_READ.handle(payload), {"decision": "allow"})
 
     def test_redirect_shell_denies_pyskill_cli_unless_host_env_set(self) -> None:
         with patch.dict(os.environ, {"AGY_PYTHON_REPL_SKILL_ROOTS": str(self.skills_root)}):
@@ -149,7 +144,7 @@ class SkillGuardUnitTests(unittest.TestCase):
         self.assertEqual(len(steps), 1)
         msg = steps[0]["systemMessage"]["systemMessage"]
         self.assertIn("demo_tool", msg)
-        self.assertIn("PYSKILL.md", msg)
+        self.assertIn("SKILL.md", msg)
 
         second = subprocess.run(
             [sys.executable, str(ROOT / "hooks" / "session_start.py"), "--pre-invocation"],
@@ -159,7 +154,7 @@ class SkillGuardUnitTests(unittest.TestCase):
 
         extra = self.skills_root / "extra-tool"
         (extra / "src" / "extra_tool").mkdir(parents=True)
-        (extra / "PYSKILL.md").write_text("---\nname: extra-tool\ndescription: Extra\n---\nPY\n", encoding="utf-8")
+        (extra / "SKILL.md").write_text("---\nname: extra-tool\ndescription: Extra\n---\nPY\n", encoding="utf-8")
         third = subprocess.run(
             [sys.executable, str(ROOT / "hooks" / "session_start.py"), "--pre-invocation"],
             input=payload, text=True, capture_output=True, env=env, check=True,
@@ -172,10 +167,16 @@ class ReplSkillGuardsTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
             skills_dir = root / "skills"
+            single = skills_dir / "single-tool"
+            single_pkg = single / "src" / "single_tool"
+            single_pkg.mkdir(parents=True)
+            (single / "SKILL.md").write_text("---\nname: single-tool\ndescription: Single\n---\nSingle SKILL\n", encoding="utf-8")
+            (single_pkg / "__init__.py").write_text("def ping(): return 'single'\n", encoding="utf-8")
+
             skill = skills_dir / "fixture-tool"
             pkg = skill / "src" / "fixture_tool"
             pkg.mkdir(parents=True)
-            (skill / "SKILL.md").write_text("---\nname: fixture-tool\ndescription: Fixture\n---\nCLI\n", encoding="utf-8")
+            (skill / "SKILL.md").write_text("---\nname: fixture-tool\ndescription: Fixture\n---\nPY & CLI\n", encoding="utf-8")
             (skill / "PYSKILL.md").write_text("---\nname: fixture-tool\ndescription: Fixture\n---\nPY\n", encoding="utf-8")
             mod_file = pkg / "__init__.py"
             mod_file.write_text("def ping(): return 'v1'\n", encoding="utf-8")
@@ -185,16 +186,19 @@ class ReplSkillGuardsTests(unittest.IsolatedAsyncioTestCase):
             (cli_only / "SKILL.md").write_text("---\nname: plain-cli\ndescription: Plain\n---\nCLI\n", encoding="utf-8")
 
             tools = create_builtin_tools()
-            with self.assertRaises(ToolCallError) as ctx:
-                await tools["read"](str(skill / "SKILL.md"))
-            self.assertIn("PYSKILL.md", str(ctx.exception))
-            allowed_doc = await tools["read"](str(skill / "SKILL.md"), allow_cli_doc=True)
-            self.assertIn("CLI", allowed_doc.text)
+            single_doc = await tools["read"](str(single / "SKILL.md"))
+            self.assertIn("Single SKILL", single_doc.text)
+            doc = await tools["read"](str(skill / "SKILL.md"))
+            self.assertIn("PY & CLI", doc.text)
             plain_doc = await tools["read"](str(cli_only / "SKILL.md"))
             self.assertIn("CLI", plain_doc.text)
 
             manager = KernelManager(data_dir=root / "data", skill_roots=[skills_dir], project_skill_roots=[])
             try:
+                described = await manager.run_code("(await skills.describe('single-tool'))['documentation']", cwd=root)
+                self.assertEqual(described["status"], "ok")
+                self.assertIn("Single SKILL", described["result"])
+
                 blocked = await manager.run_code("await bash('fixture-tool status')", cwd=root)
                 self.assertEqual(blocked["status"], "error")
                 self.assertIn("skills.fixture_tool", blocked["error"]["evalue"])

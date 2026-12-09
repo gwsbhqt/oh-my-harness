@@ -57,7 +57,7 @@ browser-use --browser cra session           # 通过 JSON 行保持连续会话
 browser-use --browser chrome --endpoint http://127.0.0.1:9222 mcp
 ```
 
-- 入口详情：[Python 使用入口](PYSKILL.md) · [命令行入口](SKILL.md)
+- 入口详情：[使用指南（Python / CLI）](SKILL.md)
 - 参考手册：[连接条件与旧版归档](references/common.md) · [工具和返回值](references/interfaces.md) · [命令行参考](references/cli.md)
 
 <a id="two-tabs"></a>

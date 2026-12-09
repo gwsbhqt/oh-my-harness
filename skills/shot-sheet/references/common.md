@@ -1,6 +1,6 @@
 # shot-sheet 共用规则
 
-适用于 [CLI 主说明](../SKILL.md) 与 [Python 主说明](../PYSKILL.md)。
+适用于 [主说明](../SKILL.md) 的 Python 与 CLI 入口。
 
 一次看两张以上截图，先拼一张审查图再打开。只处理本次授权的图片和输出路径，不覆盖他人的文件。
 

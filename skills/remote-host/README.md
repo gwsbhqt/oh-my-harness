@@ -17,7 +17,7 @@
 调用端支持 macOS，需要 Python 3.10+ 与系统 `ssh` 工具。Unix SSH 目标支持完整命令集（需预先装好目标解释器与对应工具）；Windows SSH 目标仅支持显式 PowerShell 载荷执行，不提供桌面或浏览器控制。
 
 - **安装 CLI**：`uv tool install ./skills/remote-host`（wheel 会打包共享库 `_shared/agentkit`）；源码直接运行需保持同级 `skills/_shared` 并把 `scripts/remote-host` 加入 `PATH`。
-- **Agent 入口**：将本目录放入宿主技能搜索路径。Python 技能内核读 [PYSKILL.md](PYSKILL.md)（`skills.remote_host`），命令行助手读 [SKILL.md](SKILL.md)。
+- **Agent 入口**：将本目录放入宿主技能搜索路径，统一读取 [SKILL.md](SKILL.md)（Python 内核调用 `skills.remote_host`，命令行助手调用 `remote-host`）。
 
 ```sh
 remote-host hosts

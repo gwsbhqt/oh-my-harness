@@ -1,6 +1,6 @@
 # computer-use 完整接口参考
 
-网页内容优先 browser-use；本参考保留 computer-use 的原生操作和辅助功能网页能力。带 Python 内核直接用 `skills.computer_use`，Python 常用入口见 [PYSKILL.md](../PYSKILL.md)，授权和归属见 [共用规则](common.md)，无内核命令集中在 [CLI 参考](cli.md)。
+网页内容优先 browser-use；本参考保留 computer-use 的原生操作和辅助功能网页能力。带 Python 内核直接用 `skills.computer_use`，常用入口见 [SKILL.md](../SKILL.md)，授权和归属见 [共用规则](common.md)，无内核命令集中在 [CLI 参考](cli.md)。
 
 ## 选择机器
 

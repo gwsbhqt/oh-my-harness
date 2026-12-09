@@ -57,7 +57,7 @@ browser-use --browser cra session           # JSON-lines persistent session
 browser-use --browser chrome --endpoint http://127.0.0.1:9222 mcp
 ```
 
-- Entry guides: [Python guide](PYSKILL.md) · [CLI guide](SKILL.md)
+- Entry guide: [Python & CLI guide](SKILL.md)
 - References: [Connection & archive notes](references/common.md) · [Tool contract](references/interfaces.md) · [CLI reference](references/cli.md)
 
 <a id="two-tabs"></a>

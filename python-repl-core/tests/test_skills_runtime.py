@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, call, patch
 from python_repl_core import panel_preview
 from python_repl_core.introspect import measure_size
 from python_repl_core.preview import preview
+from python_repl_core.skill_discovery import discover_python_skills
 from python_repl_core.skill_listing import SkillList, SkillPage
 from python_repl_core.skills_runtime import _SkillsNamespace, install_skills_import_guard
 
@@ -60,7 +61,7 @@ class SkillsImportGuardTests(unittest.TestCase):
         sub.mkdir(parents=True)
         (pkg / "__init__.py").write_text("ANSWER = 42\n", encoding="utf-8")
         (sub / "__init__.py").write_text("VALUE = 99\n", encoding="utf-8")
-        (self.root / "fixture-reader" / "PYSKILL.md").write_text("# fixture-reader\n", encoding="utf-8")
+        (self.root / "fixture-reader" / "SKILL.md").write_text("# fixture-reader\n", encoding="utf-8")
 
         self.skills_ns = _SkillsNamespace()
         report = preload(self.skills_ns, [
@@ -70,7 +71,7 @@ class SkillsImportGuardTests(unittest.TestCase):
                 "description": "Fixture",
                 "directory": str(self.root / "fixture-reader"),
                 "source_root": str(self.root / "fixture-reader" / "src"),
-                "doc_path": str(self.root / "fixture-reader" / "PYSKILL.md"),
+                "doc_path": str(self.root / "fixture-reader" / "SKILL.md"),
                 "is_project": False,
             }
         ])
@@ -205,7 +206,7 @@ class SkillsImportGuardTests(unittest.TestCase):
             **first,
             "directory": str(other),
             "source_root": str(other / "src"),
-            "doc_path": str(other / "PYSKILL.md"),
+            "doc_path": str(other / "SKILL.md"),
         }
         duplicate = _SkillsNamespace()
         preload(duplicate, [first, second])
@@ -223,7 +224,7 @@ class SkillsImportGuardTests(unittest.TestCase):
         pkg_dir = self.root / "reloadable-reader"
         pkg = pkg_dir / "src" / "reloadable_reader"
         pkg.mkdir(parents=True, exist_ok=True)
-        (pkg_dir / "PYSKILL.md").write_text("# reloadable-reader\n", encoding="utf-8")
+        (pkg_dir / "SKILL.md").write_text("# reloadable-reader\n", encoding="utf-8")
         init_file = pkg / "__init__.py"
         sub_file = pkg / "_helper.py"
         sub_file.write_text("VALUE = 1\n", encoding="utf-8")
@@ -234,7 +235,7 @@ class SkillsImportGuardTests(unittest.TestCase):
             "description": "Reloadable",
             "directory": str(pkg_dir),
             "source_root": str(pkg_dir / "src"),
-            "doc_path": str(pkg_dir / "PYSKILL.md"),
+            "doc_path": str(pkg_dir / "SKILL.md"),
             "is_project": False,
         }
         first_ns = _SkillsNamespace()
@@ -269,7 +270,7 @@ class SkillsImportGuardTests(unittest.TestCase):
         pkg_dir = self.root / "shared-reader"
         pkg = pkg_dir / "src" / "shared_reader"
         pkg.mkdir(parents=True, exist_ok=True)
-        (pkg_dir / "PYSKILL.md").write_text("# shared-reader\n", encoding="utf-8")
+        (pkg_dir / "SKILL.md").write_text("# shared-reader\n", encoding="utf-8")
         (pkg / "__init__.py").write_text(
             "import sys\nfrom pathlib import Path\n"
             "sys.path.insert(0, str(Path(__file__).resolve().parents[3] / '_shared_core' / 'src'))\n"
@@ -283,7 +284,7 @@ class SkillsImportGuardTests(unittest.TestCase):
             "description": "Shared",
             "directory": str(pkg_dir),
             "source_root": str(pkg_dir / "src"),
-            "doc_path": str(pkg_dir / "PYSKILL.md"),
+            "doc_path": str(pkg_dir / "SKILL.md"),
             "is_project": False,
         }
         ns = _SkillsNamespace()
@@ -294,6 +295,47 @@ class SkillsImportGuardTests(unittest.TestCase):
         self.assertEqual(reloaded["status"], "reloaded")
         self.assertIn("shared_core", reloaded["reloaded_modules"])
         self.assertEqual(ns.shared_reader.tag(), "h2")
+
+    def test_discovery_and_describe_support_single_skill_md_and_legacy_pyskill_fallback(self) -> None:
+        skills_root = self.root / "discovered"
+        single = skills_root / "single-doc"
+        (single / "src" / "single_doc").mkdir(parents=True)
+        (single / "src" / "single_doc" / "__init__.py").write_text("OK = True\n", encoding="utf-8")
+        (single / "SKILL.md").write_text("---\nname: single-doc\ndescription: Single doc skill\n---\n# single-doc\n", encoding="utf-8")
+
+        legacy = skills_root / "legacy-doc"
+        (legacy / "src" / "legacy_doc").mkdir(parents=True)
+        (legacy / "src" / "legacy_doc" / "__init__.py").write_text("OK = True\n", encoding="utf-8")
+        (legacy / "SKILL.md").write_text("---\nname: legacy-doc\ndescription: CLI\n---\n# cli\n", encoding="utf-8")
+        (legacy / "PYSKILL.md").write_text("---\nname: legacy-doc\ndescription: Legacy py\n---\n# py\n", encoding="utf-8")
+
+        cli_only = skills_root / "cli-only"
+        cli_only.mkdir(parents=True)
+        (cli_only / "SKILL.md").write_text("---\nname: cli-only\ndescription: CLI only\n---\n# cli\n", encoding="utf-8")
+
+        discovered = {e.name: e for e in discover_python_skills(skill_roots=[skills_root])}
+        self.assertEqual(set(discovered), {"single-doc", "legacy-doc"})
+        self.assertEqual(discovered["single-doc"].doc_path, str(single / "SKILL.md"))
+        self.assertEqual(discovered["legacy-doc"].doc_path, str(legacy / "PYSKILL.md"))
+
+        ns = _SkillsNamespace()
+        preload(ns, [
+            {
+                "name": e.name,
+                "import_name": e.import_name,
+                "description": e.description,
+                "directory": e.directory,
+                "source_root": e.source_root,
+                "is_project": e.is_project,
+            }
+            for e in discovered.values()
+        ])
+        single_doc = asyncio.run(ns.describe("single-doc"))
+        self.assertEqual(single_doc["doc_path"], str(single / "SKILL.md"))
+        self.assertIn("# single-doc", single_doc["documentation"])
+        legacy_doc = asyncio.run(ns.describe("legacy-doc"))
+        self.assertEqual(legacy_doc["doc_path"], str(legacy / "PYSKILL.md"))
+        self.assertIn("# py", legacy_doc["documentation"])
 
 
 if __name__ == "__main__":

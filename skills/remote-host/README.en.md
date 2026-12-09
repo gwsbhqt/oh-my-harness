@@ -17,7 +17,7 @@ A read-only SSH execution whose receipt and digest were checked independently:
 macOS calling host with Python 3.10+ and system `ssh`. Unix destinations support the full command set (using pre-installed interpreters and tools); Windows SSH targets support explicit PowerShell payload execution only, with no desktop or browser automation.
 
 - **Install CLI**: `uv tool install ./skills/remote-host` (the wheel bundles `_shared/agentkit`). Running from source requires the sibling `skills/_shared` directory and `scripts/remote-host` on `PATH`.
-- **Agent discovery**: Expose this directory via the host's skill search path. Python kernels read [PYSKILL.md](PYSKILL.md) (`skills.remote_host`); CLI agents read [SKILL.md](SKILL.md).
+- **Agent discovery**: Expose this directory via the host's skill search path; both Python kernels (`skills.remote_host`) and CLI agents (`remote-host`) read [SKILL.md](SKILL.md).
 
 ```sh
 remote-host hosts

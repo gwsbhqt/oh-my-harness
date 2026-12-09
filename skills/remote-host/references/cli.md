@@ -1,6 +1,6 @@
 # remote-host CLI 参数参考
 
-本页维护 `remote-host` 的详细 CLI 参数和示例，日常流程见 [CLI 主说明](../SKILL.md)。带 Python 内核时读 [Python 主说明](../PYSKILL.md)，直接调用 `skills.remote_host`；调用失败先查原因，不用 CLI 绕过。授权、机器和任务归属、未知结果及收尾共用 [操作规则](common.md)。
+本页维护 `remote-host` 的详细 CLI 参数和示例，日常流程见 [主说明](../SKILL.md)；带 Python 内核时直接调用 `skills.remote_host`，调用失败先查原因，不用 CLI 绕过。授权、机器和任务归属、未知结果及收尾共用 [操作规则](common.md)。
 
 ## 入口与共用参数
 

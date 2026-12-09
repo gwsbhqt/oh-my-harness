@@ -300,12 +300,22 @@ class _SkillsNamespace:
             "exports": exports[:40],
         }
 
+    @staticmethod
+    def _resolve_doc_path(entry: dict[str, Any]) -> Path:
+        doc_path = entry.get("doc_path")
+        if isinstance(doc_path, str) and doc_path:
+            return Path(doc_path)
+        directory = Path(entry["directory"])
+        pyskill = directory / "PYSKILL.md"
+        # Preserve PYSKILL.md fallback only while transitional skills still ship a separate file.
+        return pyskill if pyskill.is_file() else directory / "SKILL.md"
+
     async def describe(self, import_name: str) -> dict[str, Any]:
         entry = self._lookup(import_name)
         key = entry["import_name"]
         if key in self._failed:
             raise KeyError(self._failure(key, import_name))
-        document = Path(entry["doc_path"])
+        document = self._resolve_doc_path(entry)
         try:
             doc = document.read_text(encoding="utf-8-sig")
         except (OSError, UnicodeError) as exc:
@@ -314,7 +324,7 @@ class _SkillsNamespace:
             "import_name": entry["import_name"],
             "name": entry["name"],
             "directory": entry["directory"],
-            "doc_path": entry["doc_path"],
+            "doc_path": str(document),
             "documentation": doc,
         })
 

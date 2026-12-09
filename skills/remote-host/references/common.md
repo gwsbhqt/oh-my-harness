@@ -1,6 +1,6 @@
 # remote-host 共用操作规则
 
-[CLI 主说明](../SKILL.md) 与 [Python 主说明](../PYSKILL.md) 共用本页；操作前读取，规则只在这里维护。
+[主说明](../SKILL.md)（Python 与 CLI 入口）共用本页；操作前读取，规则只在这里维护。
 
 ## 机器与执行
 

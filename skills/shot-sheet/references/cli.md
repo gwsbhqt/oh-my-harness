@@ -1,6 +1,6 @@
 # shot-sheet 命令行
 
-日常流程见 [CLI 主说明](../SKILL.md)，Python 调用见 [Python 主说明](../PYSKILL.md)。结果和验收统一见 [共用规则](common.md)。
+日常流程与 Python 调用见 [主说明](../SKILL.md)。结果和验收统一见 [共用规则](common.md)。
 
 正式命令是 `shot-sheet`。安装方式见 [README](../README.md)；未安装时从仓库根目录运行 `uv run --script skills/shot-sheet/scripts/shot-sheet`。命令复用 `sheet`、`compare`、`annotate`、`extract_frames` 和 `media_sheet` 函数。普通参数用完整连字符选项，图片、框和注释列表用 JSON：
 

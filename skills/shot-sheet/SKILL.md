@@ -5,7 +5,7 @@ description: 从 GIF 或视频按时间抽帧并拼图，也可拼多张截图�
 
 # shot-sheet
 
-有 Python 技能内核的 agent 读取 [PYSKILL.md](PYSKILL.md)，直接调用 `skills.shot_sheet` 完整下划线入口；无内核的 agent 读取 [SKILL.md](SKILL.md)，使用正式命令行入口。只有未提供 PYSKILL.md 时才读取 SKILL.md；读取、格式、导入或调用错误必须先报告并处理，不得换说明、shell、subprocess 或临时脚本绕过接口。两份说明属于同一正式技能，只在示例调用方式上不同。`skills` 是内核里已绑定的对象，`skills.shot_sheet` 是它的属性；有内核时不要在代码里写 `import skills.shot_sheet`（技能不是 Python 包，会报 `ModuleNotFoundError: ... 'skills' is not a package`），直接在代码里用 `skills.shot_sheet.函数(...)` 调用。
+有 Python 技能内核时直接调用 `skills.shot_sheet` 完整下划线入口；无内核时使用正式命令行 `shot-sheet`。读取、格式、导入或调用错误必须先报告并处理，不得换说明、shell、subprocess 或临时脚本绕过接口。`skills` 是内核里已绑定的对象，`skills.shot_sheet` 是它的属性；有内核时不要在代码里写 `import skills.shot_sheet`（技能不是 Python 包，会报 `ModuleNotFoundError: ... 'skills' is not a package`），直接在代码里用 `skills.shot_sheet.函数(...)` 调用。
 
 开始前阅读 [共用规则](references/common.md)。完整选项见 [命令参数参考](references/cli.md)，函数签名见 [函数参数参考](src/shot_sheet/__init__.py)。
 
@@ -17,11 +17,18 @@ Antigravity 的 Python 内核会在加载本技能前准备 Pillow。准备失�
 
 本地 GIF 可直接处理；视频需要安装 `ffmpeg` 和 `ffprobe`（macOS 可用 `brew install ffmpeg`），格式支持取决于本机 FFmpeg，素材须有可读取的时长。直接生成拼图时，默认将全长均分为 8 段并取每段中点；可调整起止时间、帧数、列数、每格尺寸和成品长边。图上标注请求的采样时间，视频画面取该时刻正在显示的实际帧。小画面默认等比放大，可用 `upscale` 关闭。
 
-```bash
-shot-sheet media-sheet --source demo.mp4 --out review-sheet.png --count 8 --start 0 --end 12 --title "演示视频审查" --cols 4 --cell '[600,380]' --max-edge 3900
+```python
+result = skills.shot_sheet.media_sheet(
+    "demo.mp4", "review-sheet.png", count=8, start=0, end=12,
+    title="演示视频审查", cols=4, cell=(600, 380), max_edge=3900,
+)
+frames = skills.shot_sheet.extract_frames(
+    "demo.mp4", "frames", times=[1.0, 3.5, 8.0], frame_max_edge=1600,
+)
 ```
 
 ```bash
+shot-sheet media-sheet --source demo.mp4 --out review-sheet.png --count 8 --start 0 --end 12 --title "演示视频审查" --cols 4 --cell '[600,380]' --max-edge 3900
 shot-sheet extract-frames --source demo.mp4 --out-dir frames --times '[1.0,3.5,8.0]' --frame-max-edge 1600
 ```
 
@@ -33,6 +40,15 @@ shot-sheet extract-frames --source demo.mp4 --out-dir frames --times '[1.0,3.5,8
 
 每张图给路径、标题，也可带灰色来源行。主标题、来源说明、列数与末行余白的说明按实际任务填写。默认标题在图片上方；需要把标题放到图片下方时，给 `sheet` 显式传 `label_position="below"`（命令行用 `--label-position below`），编号和来源行一起下移，图片顺序、整体尺寸和脚注都不变。
 
+```python
+result = skills.shot_sheet.sheet(
+    panels=[("shots/01.png", "组件库 · 1/2", "components.html?sheet=1"),
+            ("shots/02.png", "组件库 · 2/2", "components.html?sheet=2")],
+    out="review-sheet.png", title="项目名 — 方案名", subtitle="本次组件库截图",
+    cols=2, notes=[("设计语言", "像一本做得很细的账本……")],
+)
+```
+
 ```bash
 shot-sheet sheet --panels '[["shots/01.png","组件库 · 1/2","components.html?sheet=1"],["shots/02.png","组件库 · 2/2","components.html?sheet=2"]]' --out review-sheet.png --title "项目名 — 方案名" --subtitle "本次组件库截图" --cols 2 --notes '[["设计语言","像一本做得很细的账本……"]]'
 ```
@@ -41,6 +57,12 @@ shot-sheet sheet --panels '[["shots/01.png","组件库 · 1/2","components.html?
 
 每行一对图片，使用相同页面的改前与改后截图；对比标题与两侧标签可以调整。
 
+```python
+result = skills.shot_sheet.compare(
+    pairs=[("before/01.png", "after/01.png", "总览页")], out="compare.png", title="改版对比",
+)
+```
+
 ```bash
 shot-sheet compare --input '{"pairs":[["before/01.png","after/01.png","总览页"]],"out":"compare.png","title":"改版对比"}'
 ```
@@ -48,6 +70,12 @@ shot-sheet compare --input '{"pairs":[["before/01.png","after/01.png","总览页
 ## 编号红框
 
 框按图片正常显示的方向取横坐标、纵坐标、宽和高，也支持 0 到 1 的相对比例。编号起点和线宽可调整。
+
+```python
+result = skills.shot_sheet.annotate(
+    "page.png", [(120, 300, 400, 200), (0.5, 0.1, 0.3, 0.2)], out="annotated.png",
+)
+```
 
 ```bash
 shot-sheet annotate --image page.png --boxes '[[120,300,400,200],[0.5,0.1,0.3,0.2]]' --out annotated.png

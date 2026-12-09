@@ -24,7 +24,7 @@ uv run --project skills/shot-sheet shot-sheet --help
 uv run --script skills/shot-sheet/scripts/shot-sheet --help
 ```
 
-Expose this directory on the agent's skill search path: Python kernels read [PYSKILL.md](PYSKILL.md) (`skills.shot_sheet`, with Pillow 10+ provisioned automatically); CLI agents read [SKILL.md](SKILL.md). Standalone Python projects can `import shot_sheet`.
+Expose this directory on the agent's skill search path; both Python kernels (`skills.shot_sheet`, with Pillow 10+ provisioned automatically) and CLI agents (`shot-sheet`) read [SKILL.md](SKILL.md). Standalone Python projects can `import shot_sheet`.
 
 ## Operations
 

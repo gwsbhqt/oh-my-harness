@@ -24,7 +24,7 @@ uv run --project skills/shot-sheet shot-sheet --help
 uv run --script skills/shot-sheet/scripts/shot-sheet --help
 ```
 
-Agent 使用时将其加入宿主技能路径：Python 内核读 [PYSKILL.md](PYSKILL.md) 并调用 `skills.shot_sheet`（Antigravity 的 Python 内核会自动准备 Pillow 10+）；命令行助手读 [SKILL.md](SKILL.md)。普通 Python 项目安装后可直接 `import shot_sheet`。
+Agent 使用时将其加入宿主技能路径，统一读取 [SKILL.md](SKILL.md)：Python 内核调用 `skills.shot_sheet`（Antigravity 的 Python 内核会自动准备 Pillow 10+），命令行助手调用 `shot-sheet`。普通 Python 项目安装后可直接 `import shot_sheet`。
 
 ## 常用操作
 

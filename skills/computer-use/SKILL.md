@@ -5,13 +5,20 @@ description: "操作 macOS 原生应用、浏览器外壳和网页外浮层。Cr
 
 # computer-use（macOS 桌面控制）
 
-有 Python 技能内核时读取 [PYSKILL.md](PYSKILL.md)，直接使用 `skills.computer_use` 的完整下划线入口，不另起模块别名；无内核时读取 [SKILL.md](SKILL.md)，使用正式 CLI。入口、读取、依赖或调用出错必须保留错误并查明原因，不得换接口绕过。
+有 Python 技能内核时直接调用 `skills.computer_use` 完整下划线入口（不另起模块别名）；无内核时使用正式 CLI `computer-use`。入口、读取、依赖或调用出错必须保留错误并查明原因，不得换接口绕过。
 
 固定机器、任务和应用，取态后操作并重新验证。操作前读 [共用规则](references/common.md)，其中的 [安全分档](references/common.md#安全分档) 同时适用于 browser-use。机器选择、应用归属、前台影响、未知结果、密码与释放只在该页维护。
 
 ## 安装、权限与选机
 
 目标机需要 macOS、Python 3 和 Swift 编译环境及辅助功能权限，截图另需屏幕录制权限。首次实际调用按源码编译并缓存；缺权限直接报告。日常先固定真实目标；仅在首次部署、环境变化或相关失败时查看版本、实现能力和当前权限，不顺手申请新权限。
+
+```python
+version = await skills.computer_use.version(host="local")
+capabilities = await skills.computer_use.capabilities(host="local")
+permissions = await skills.computer_use.perms(host="local")
+# 机器列表无专用函数，管理入口为 await skills.computer_use.cli("hosts")。
+```
 
 ```bash
 computer-use --local version --json
@@ -29,14 +36,29 @@ computer-use hosts
 
 锁屏后辅助功能操作和截图都会停摆。先用唤醒接口走正常的显示唤醒：它只声明用户活动和短暂阻止显示器睡眠，可选发一个非文本按键，不输密码、不改锁屏设置。返回的 `state` 是 `desktop` 才能继续操作；`loginwindow` 表示仍需要身份验证，立即停并报告；`asleep` 表示显示器没醒。
 
+```python
+state = await skills.computer_use.wake(hold=3)
+state["state"]  # desktop / loginwindow / asleep / unknown
+```
+
 ```bash
 computer-use --local wake --hold 3 --json
-# desktop / loginwindow / asleep / unknown
 ```
 
 ## 固定应用与任务
 
 下面的 task-a 换成本任务唯一名称。非浏览器第一次取态登记应用归属；共享浏览器固定任务窗口，后续沿用同一窗口引用。计算器及 Seven 仅演示接口或用于部署验收，不是业务任务的前置步骤；ID 必须来自当前完整观察。
+
+```python
+calculator = skills.computer_use.app("计算器", host="local", scope="task-a")
+snapshot = await calculator.snap()
+snapshot.table()
+snapshot.one(id="Seven")
+await calculator.click(id="Seven")
+verified = await calculator.snap()
+verified.table()
+# app 是同步工厂；App 编号动作自动携带最近完整快照凭证。
+```
 
 ```bash
 computer-use --local snap 计算器 --scope task-a --json
@@ -51,6 +73,14 @@ ID 优先，其次唯一标签，最后编号；ID 来自开发者，不是编�
 
 Cra、Chrome 等共享浏览器复用同一实例、用户 profile 和登录状态，真人与各任务各用独立窗口。先发现窗口，再明确选择本任务创建的那一个；不要按标题认领真人窗口。ref 的 id 是 CGWindowID，不能用浏览器调试协议或 AppleScript 的窗口编号替代。首次完整 snap 也会固定返回的稳定引用；之后每个动作都带它。窗口消失、进程重启、身份不唯一即拒绝，不按同名同位置找替代窗口。
 
+```python
+found = await skills.computer_use.windows("Cra", host="local", scope="task-a")
+# TASK_WINDOW_REF 从 found["windows"] 中选择本任务新建窗口的完整字典。
+browser = skills.computer_use.app("Cra", host="local", scope="task-a", window=TASK_WINDOW_REF)
+await browser.snap(max=800)
+await browser.release()  # 无需 lease，不关闭窗口。
+```
+
 ```bash
 computer-use --local windows Cra --scope task-a --json
 # WINDOW_REF 是上一步本任务窗口的完整 JSON 字典。
@@ -61,6 +91,15 @@ computer-use --local snap Cra --window-ref "$WINDOW_REF" --scope task-a --max 80
 ## 输入、菜单与等待
 
 浏览器键盘、粘贴和菜单选择必须由目标窗口实际获得前台焦点，工具不会自动激活；换行须显式允许。菜单先列出，再逐层读取后点击；等待明确文字出现或消失，不猜固定延时。截图按需开启，不把读取元素成功当作截图成功。
+
+```python
+# 仅在已观察到的输入框确实获得焦点后输入。
+await calculator.type_text("7")
+menus = await calculator.menu()
+await calculator.wait("7")
+screenshot = await calculator.snap(shot=True)
+# 换行另传 allow_newline=True；也可用 await calculator.shot()。
+```
 
 ```bash
 # 仅在已观察到的输入框确实获得焦点后输入；文本放 -- 后。
@@ -87,6 +126,15 @@ computer-use --local snap 计算器 --shot --scope task-a --json
 
 以下应用归属流程仅适用于非浏览器。浏览器没有长期 owner 或 lease，App.release() 只结束当前绑定，不关窗口。示例把计算器从 task-a 交给明确的 task-b，再由新任务观察、释放。释放后需要再次操作时必须明确取得归属，不能靠取态悄悄抢回。每次交接后的持有凭证都不同，下例 LEASE 必须换成该步实际返回的当前凭证。
 
+```python
+await calculator.handoff("task-b")
+next_calculator = skills.computer_use.app("计算器", host="local", scope="task-b")
+await next_calculator.snap()
+await next_calculator.release()
+await next_calculator.claim()
+await next_calculator.release()
+```
+
 ```bash
 computer-use --local owner 计算器 status --scope task-a --json
 computer-use --local owner 计算器 handoff --scope task-a --lease LEASE --to task-b --json
@@ -104,6 +152,12 @@ computer-use --local owner 计算器 release --scope task-b --lease LEASE --json
 
 用 browser-use 在 Cra 或 Chrome 的任务标签里核对登录页。computer-use 负责网页外的 1Password 浮层，填充后回到原标签读取登录结果。浮层处理与账号选择见[共用规则](references/common.md#密码浮层与身份确认)，页面定位见[浏览器技能](../browser-use/README.md)。
 
+```python
+# 仅在网页已授权、账号框已点击且浮层已观察到后调用。
+filled = await skills.computer_use.autofill("Chrome", host="local", scope="task-a", window=TASK_WINDOW_REF)
+# 多个账号先确定后再传 account=；登录结果由 browser-use 读取原页面。
+```
+
 ```bash
 # 仅在网页已授权、账号框已点击且浮层已观察到后调用。
 computer-use --local autofill Chrome --window-ref "$WINDOW_REF" --scope task-a --json
@@ -114,12 +168,23 @@ computer-use --local autofill Chrome --window-ref "$WINDOW_REF" --scope task-a -
 
 browser-use 连接调用方指定、已开启调试的 Chrome 实例。若单独处理 Chrome 原生远程调试授权框，先确认这是获准操作的实例，再显式调用下面的 computer-use 操作。它核对应用身份、远程调试字样、唯一的「允许」按钮及前台窗口。关闭提示后，用同一实例核对连接。Cra 的 MCP 授权 sheet 由同一入口处理：识别 `Let “X” use Cra?` 与唯一的 Allow / Don’t Allow，AX 直接按下，不抢前台焦点。browser-use 连接 Cra 时已自动调用此能力，无需手动确认。
 
+```python
+# 仅在单独处理已授权浏览器的原生授权提示时调用；app 传 "Google Chrome" 或 "Cra"。
+approved = await skills.computer_use.approve_debugging("Cra", watch=30)
+```
+
 ```bash
 # 仅在单独处理已授权浏览器的原生授权提示时调用；app 传 "Google Chrome" 或 "Cra"。
 computer-use --local approve-debug Cra --watch 30 --json
 ```
 
 ## 收尾与故障
+
+```python
+# 非浏览器沿用原 App 释放应用归属。
+await calculator.release()
+# 其他持有应用均应在各自任务的 finally 中用原 App 释放。
+```
 
 ```bash
 # 非浏览器使用当前持有凭证释放应用归属。

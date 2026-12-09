@@ -2,7 +2,7 @@
 
 有 Python 内核时直接用 `skills.computer_use`，权限先查 `await skills.computer_use.perms(host="local")`，应用用 `skills.computer_use.app(..., host=...)` 固定目标。以下 computer-use 命令行诊断例子仅供无内核传统 agent，完整参数见 [CLI 参考](cli.md)。
 
-按当前问题读取对应章节。常用路径见 [CLI 主说明](../SKILL.md) 与 [Python 主说明](../PYSKILL.md)，安全和归属规则见 [共用规则](common.md)，完整参数见 [接口参考](interfaces.md)。
+按当前问题读取对应章节。常用路径见 [主说明](../SKILL.md)，安全和归属规则见 [共用规则](common.md)，完整参数见 [接口参考](interfaces.md)。
 
 ## 安全网：它会主动拦住你点错
 

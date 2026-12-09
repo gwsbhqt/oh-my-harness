@@ -62,7 +62,7 @@ def release_artifacts(tmp_path_factory):
 def test_release_contents_include_docs_adapter_and_license(release_artifacts):
     with tarfile.open(release_artifacts["sdist"]) as archive:
         names = {"/".join(PurePosixPath(m.name).parts[1:]) for m in archive.getmembers()}
-    assert {"SKILL.md", "PYSKILL.md", "README.md", "README.en.md", "LICENSE", "AGENTS.md",
+    assert {"SKILL.md", "README.md", "README.en.md", "LICENSE", "AGENTS.md",
             "references/common.md", "references/cli.md", "scripts/shot-sheet",
             "src/shot_sheet/_cli_adapter.py", "tests/test_shot_sheet.py", "tests/render_fixture.py"} <= names
     assert not any("__pycache__" in name or name.endswith(".pyc") or name == "local-note.txt"

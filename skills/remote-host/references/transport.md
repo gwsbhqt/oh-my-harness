@@ -1,6 +1,6 @@
 # 共用远程边界
 
-本页保留跨技能远程传输、部署、产物和回执限制。Python 日常调用先读 [Python 主说明](../PYSKILL.md) 和 [共用操作规则](common.md) 和 [Python 接口](python.md)，CLI 语法在 [命令参考](cli.md)。
+本页保留跨技能远程传输、部署、产物和回执限制。Python 日常调用先读 [主说明](../SKILL.md)、[共用操作规则](common.md) 和 [Python 接口](python.md)，CLI 语法在 [命令参考](cli.md)。
 
 
 `remote-host`、`computer-use`、`agy-use` 使用同一套真实 SSH 与脚本暂存。每个工具只读写自己的默认目标，不会改其他工具的 pin。

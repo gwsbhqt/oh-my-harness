@@ -1,6 +1,6 @@
 # remote-host Python 接口
 
-带 Python 内核必须直接用 `skills.remote_host`，不另起模块别名。以下签名取自源码，缺省值的符号以源码定义为准。Python 日常流程见 [Python 主说明](../PYSKILL.md)，操作授权、结果核对和收尾以 [共用规则](common.md) 为准。
+带 Python 内核必须直接用 `skills.remote_host`，不另起模块别名。以下签名取自源码，缺省值的符号以源码定义为准。日常流程见 [主说明](../SKILL.md)，操作授权、结果核对和收尾以 [共用规则](common.md) 为准。
 
 - `await skills.remote_host.cli(*args, input=None, timeout=DEFAULT_TIMEOUT, quiet=False)`
 - `skills.remote_host.reverse_proxy(*, host, local_proxy, timeout=30)`：返回异步上下文；可 `await open()` / `await close()`，详见 [跨网络代理](hosts-and-proxy.md#跨网络借用本机-http-代理)。
