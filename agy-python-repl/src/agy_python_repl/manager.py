@@ -27,6 +27,11 @@ from python_repl_core.snapshot_store import (
     SnapshotPair, compact_snapshot, filter_actionable_skipped, read_manifest, reset_snapshot, resolve_snapshot,
     try_publish_prepared_snapshot,
 )
+from python_repl_core.storage_gc import (
+    DEFAULT_LOCK_TTL_DAYS, DEFAULT_OVERFLOW_TTL_DAYS, DEFAULT_SNAPSHOT_TTL_DAYS, StateDirRule,
+    delete_snapshot_files as core_delete_snapshot_files, gc_storage as core_gc_storage,
+    snapshot_disk_usage as core_snapshot_disk_usage, try_lock_storage as core_try_lock_storage,
+)
 
 from .bootstrap import REUSE_HINT_MIME, SKILL_RETRY_MIME, SNAPSHOT_BUILTINS
 from .display import OVERFLOW_TEXT_BYTES, SUMMARY_BYTES, render_run_code, summarize_restored_names
@@ -418,10 +423,12 @@ class KernelManager:
         heavy_snapshot_ms: float = 50.0,
         auto_snapshot_debounce_s: float = 15.0,
         idle_timeout_s: float | None = 1800.0,
-        snapshot_ttl_days: float = 14.0,
+        snapshot_ttl_days: float = DEFAULT_SNAPSHOT_TTL_DAYS,
         max_snapshot_disk_bytes: int = 512 * 1024 * 1024,
-        overflow_ttl_days: float = 3.0,
+        overflow_ttl_days: float = DEFAULT_OVERFLOW_TTL_DAYS,
         max_overflow_disk_bytes: int = 64 * 1024 * 1024,
+        lock_ttl_days: float = DEFAULT_LOCK_TTL_DAYS,
+        routing_ttl_days: float = 14.0,
     ) -> None:
         self.data_dir = (data_dir or _default_data_dir()).absolute()
         self._explicit_vendor_dir = vendor_dir is not None
@@ -445,6 +452,8 @@ class KernelManager:
         self.max_snapshot_disk_bytes = max_snapshot_disk_bytes
         self.overflow_ttl_days = overflow_ttl_days
         self.max_overflow_disk_bytes = max_overflow_disk_bytes
+        self.lock_ttl_days = lock_ttl_days
+        self.routing_ttl_days = routing_ttl_days
 
         self._kernels: dict[str, ManagedKernel] = {}
         self._locks: dict[str, asyncio.Lock] = {}
@@ -1117,163 +1126,45 @@ class KernelManager:
         return reclaimed
 
     def _try_lock_storage(self, storage: Path) -> BinaryIO | None:
-        lock_path = self.data_dir / "locks" / storage.with_suffix(".lock")
-        lock_path.parent.mkdir(parents=True, exist_ok=True)
-        handle = lock_path.open("a+b")
-        try:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            handle.close()
-            return None
-        except BaseException:
-            handle.close()
-            raise
-        return handle
+        return core_try_lock_storage(self.data_dir, storage)
 
     @staticmethod
     def _snapshot_disk_usage(snap_path: Path, man_path: Path) -> tuple[int, float]:
-        total = 0
-        newest = 0.0
-        for p in (snap_path, man_path, snap_path.with_suffix(".name")):
-            try:
-                info = p.lstat()
-            except OSError:
-                continue
-            if not os.path.islink(p):
-                total += info.st_size
-            newest = max(newest, info.st_mtime)
-        store = snap_path.parent / (".snapshot-" + hashlib.sha256(snap_path.name.encode("utf-8")).hexdigest())
-        if store.is_dir():
-            for child in store.rglob("*"):
-                try:
-                    info = child.lstat()
-                except OSError:
-                    continue
-                if not os.path.islink(child) and child.is_file():
-                    total += info.st_size
-                newest = max(newest, info.st_mtime)
-        return total, newest
+        return core_snapshot_disk_usage(snap_path, man_path)
 
     @staticmethod
     def _delete_snapshot_files(storage: Path, snap_path: Path, man_path: Path) -> None:
-        reset_snapshot(snap_path, man_path)
-        if storage.parent != Path("."):
-            snap_path.with_suffix(".name").unlink(missing_ok=True)
+        core_delete_snapshot_files(storage, snap_path, man_path)
 
     def gc_storage(self) -> dict[str, int]:
-        """Compact and evict expired/excess unlocked snapshots, overflow captures, and stale routing receipts."""
-        now = time.time()
-        snapshots_deleted = 0
-        overflow_deleted = 0
-        routing_deleted = 0
-        active_storages = {k.storage for k in self._kernels.values()}
-
-        snapshots_dir = self.data_dir / "snapshots"
-        candidates: list[Path] = []
-        seen: set[Path] = set()
-        if snapshots_dir.is_dir():
-            for base, prefix in ((snapshots_dir, Path(".")), (snapshots_dir / NAMED_DIR, Path(NAMED_DIR))):
-                if not base.is_dir():
-                    continue
-                for entry in base.iterdir():
-                    name = entry.name
-                    if name.endswith(".dill"):
-                        stem = name.removesuffix(".dill")
-                    elif name.endswith(".manifest.json"):
-                        stem = name.removesuffix(".manifest.json")
-                    else:
-                        continue
-                    storage = stem if prefix == Path(".") else prefix / stem
-                    storage_path = Path(storage)
-                    if storage_path not in seen:
-                        seen.add(storage_path)
-                        candidates.append(storage_path)
-
-        survivors: list[tuple[float, int, Path, Path, Path]] = []
-        ttl_s = max(0.0, self.snapshot_ttl_days) * 86400.0
-        for storage in candidates:
-            if storage in active_storages:
-                continue
-            lock_handle = self._try_lock_storage(storage)
-            if lock_handle is None:
-                continue
-            try:
-                snap_path, man_path = snapshot_paths(self.data_dir, storage)
-                compact_snapshot(snap_path, man_path)
-                size_bytes, mtime = self._snapshot_disk_usage(snap_path, man_path)
-                if size_bytes == 0 and not snap_path.exists() and not man_path.exists():
-                    continue
-                if mtime and (now - mtime) > ttl_s:
-                    self._delete_snapshot_files(storage, snap_path, man_path)
-                    snapshots_deleted += 1
-                else:
-                    survivors.append((mtime, size_bytes, storage, snap_path, man_path))
-            finally:
-                lock_handle.close()
-
-        survivors.sort(key=lambda row: row[0])
-        total_snap_bytes = sum(row[1] for row in survivors)
-        for _mtime, size_bytes, storage, snap_path, man_path in survivors:
-            if total_snap_bytes <= self.max_snapshot_disk_bytes:
-                break
-            if storage in active_storages:
-                continue
-            lock_handle = self._try_lock_storage(storage)
-            if lock_handle is None:
-                continue
-            try:
-                self._delete_snapshot_files(storage, snap_path, man_path)
-                snapshots_deleted += 1
-                total_snap_bytes -= size_bytes
-            finally:
-                lock_handle.close()
-
-        overflow_dir = self.data_dir / "overflow"
-        if overflow_dir.is_dir():
-            ov_ttl = max(0.0, self.overflow_ttl_days) * 86400.0
-            ov_files: list[tuple[float, int, Path]] = []
-            for p in overflow_dir.rglob("*"):
-                if p.is_file() and not p.is_symlink():
-                    try:
-                        info = p.stat()
-                    except OSError:
-                        continue
-                    if (now - info.st_mtime) > ov_ttl:
-                        with suppress(OSError):
-                            p.unlink()
-                            overflow_deleted += 1
-                    else:
-                        ov_files.append((info.st_mtime, info.st_size, p))
-            ov_files.sort(key=lambda row: row[0])
-            total_ov_bytes = sum(row[1] for row in ov_files)
-            for _mt, sz, p in ov_files:
-                if total_ov_bytes <= self.max_overflow_disk_bytes:
-                    break
-                with suppress(OSError):
-                    p.unlink()
-                    overflow_deleted += 1
-                    total_ov_bytes -= sz
-            for d in sorted((p for p in overflow_dir.rglob("*") if p.is_dir()), reverse=True):
-                with suppress(OSError):
-                    d.rmdir()
-
-        stale_routing_s = 30.0 * 86400.0
-        for folder in (self.data_dir / "routing-guidance", self.data_dir / "session-routing" / "workspaces"):
-            if not folder.is_dir():
-                continue
-            for p in folder.iterdir():
-                if p.is_file():
-                    try:
-                        if (now - p.stat().st_mtime) > stale_routing_s:
-                            p.unlink()
-                            routing_deleted += 1
-                    except OSError:
-                        continue
-
+        """Compact and evict expired/excess unlocked snapshots, overflow captures, locks, and AGY routing files."""
+        result = core_gc_storage(
+            self.data_dir,
+            active_storages={k.storage for k in self._kernels.values()},
+            snapshot_ttl_days=self.snapshot_ttl_days,
+            max_snapshot_disk_bytes=self.max_snapshot_disk_bytes,
+            overflow_ttl_days=self.overflow_ttl_days,
+            max_overflow_disk_bytes=self.max_overflow_disk_bytes,
+            lock_ttl_days=self.lock_ttl_days,
+            named_dir=NAMED_DIR,
+            extra_dirs=(
+                StateDirRule(
+                    path=self.data_dir / "routing-guidance",
+                    ttl_days=self.routing_ttl_days,
+                    key="routing-guidance",
+                ),
+                StateDirRule(
+                    path=self.data_dir / "session-routing" / "workspaces",
+                    ttl_days=self.routing_ttl_days,
+                    key="session-routing-workspaces",
+                ),
+            ),
+        )
         return {
-            "snapshots_deleted": snapshots_deleted,
-            "overflow_deleted": overflow_deleted,
-            "routing_deleted": routing_deleted,
+            "snapshots_deleted": result["snapshots_deleted"],
+            "overflow_deleted": result["overflow_deleted"],
+            "locks_deleted": result["locks_deleted"],
+            "routing_deleted": result["extra_deleted"],
         }
 
     def start_maintenance(self, *, idle_interval_s: float = 60.0, gc_interval_s: float = 3600.0) -> None:

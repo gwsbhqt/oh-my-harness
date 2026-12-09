@@ -5,7 +5,6 @@ import asyncio
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -43,7 +42,7 @@ def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
 
 
 def resolve_notify_target(spec: str, *, env: dict[str, str] | None = None) -> tuple[str, str]:
-    """Parse --notify target into (kind, target_id) where kind is 'agy' or 'dsh'."""
+    """Parse --notify target into ('agy', target_id)."""
     if not isinstance(spec, str) or not spec.strip():
         raise ValueError("notify 目标不能为空")
     raw = spec.strip()
@@ -52,23 +51,15 @@ def resolve_notify_target(spec: str, *, env: dict[str, str] | None = None) -> tu
         agy_cid = (environ.get("ANTIGRAVITY_CONVERSATION_ID") or "").strip()
         if agy_cid:
             return ("agy", agy_cid)
-        dsh_sid = (environ.get("DSH_SESSION_ID") or "").strip()
-        if dsh_sid:
-            return ("dsh", dsh_sid)
         raise ValueError(
-            "notify='self' 需要 ANTIGRAVITY_CONVERSATION_ID 或 DSH_SESSION_ID 环境变量；"
-            "在 REPL 内核或会话外请显式传入 agy:<UUID> 或 dsh:<会话ID>"
+            "notify='self' 需要 ANTIGRAVITY_CONVERSATION_ID 环境变量；"
+            "在 REPL 内核或会话外请显式传入 agy:<UUID>"
         )
     if raw.startswith("agy:"):
         target = raw[4:].strip()
         if not target:
             raise ValueError("notify='agy:' 缺少会话编号")
         return ("agy", target)
-    if raw.startswith("dsh:"):
-        target = raw[4:].strip()
-        if not target:
-            raise ValueError("notify='dsh:' 缺少会话编号")
-        return ("dsh", target)
     return ("agy", raw)
 
 
@@ -107,37 +98,11 @@ async def _deliver_agy(target_id: str, message: str, *, socket_path: str | Path 
     )
 
 
-async def _deliver_dsh(target_id: str, message: str) -> dict[str, Any]:
-    dsh_bin = shutil.which("dsh-use") or str(Path.home() / ".local/bin/dsh-use")
-    proc = await asyncio.create_subprocess_exec(
-        dsh_bin,
-        "--local",
-        "send",
-        target_id,
-        message,
-        "--json",
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout=30)
-    out = out_b.decode("utf-8", "ignore").strip()
-    err = err_b.decode("utf-8", "ignore").strip()
-    if out:
-        try:
-            data = json.loads(out)
-            if isinstance(data, dict):
-                return data
-        except json.JSONDecodeError:
-            pass
-    return {"ok": proc.returncode == 0, "exit_code": proc.returncode, "stdout": out[-400:], "stderr": err[-400:]}
-
-
 async def _run_notify_worker(
     watch_file: Path,
     *,
     wait_fn: Callable[..., Any] | None = None,
     deliver_agy_fn: Callable[..., Any] | None = None,
-    deliver_dsh_fn: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
     state = json.loads(watch_file.read_text(encoding="utf-8"))
     state["phase"] = "waiting"
@@ -180,16 +145,11 @@ async def _run_notify_worker(
     _write_json_atomic(watch_file, state)
 
     notice = _format_notice(state["watch_id"], state["source_conversation_id"], waited, source_host=source_host)
-    kind = state["notify_kind"]
     target = state["notify_target"]
     local_socket = None if source_host else state.get("socket_path")
     try:
-        if kind == "dsh":
-            dsh_fn = deliver_dsh_fn or _deliver_dsh
-            delivery = await dsh_fn(target, notice)
-        else:
-            agy_fn = deliver_agy_fn or (lambda tid, msg: _deliver_agy(tid, msg, socket_path=local_socket))
-            delivery = await agy_fn(target, notice)
+        agy_fn = deliver_agy_fn or (lambda tid, msg: _deliver_agy(tid, msg, socket_path=local_socket))
+        delivery = await agy_fn(target, notice)
     except Exception as exc:
         delivery = {"ok": False, "error": str(exc)}
 

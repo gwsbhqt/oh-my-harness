@@ -1,4 +1,4 @@
-"""Machine selection shared by remote-host, computer-use, dsh-use and clash-use, and forwarding computer-use/dsh-use/clash-use commands to the same tool on that machine."""
+"""Machine selection shared by remote-host, computer-use, agy-use, and clash-use, and forwarding commands to the same tool on that machine."""
 
 import argparse
 import contextlib
@@ -10,7 +10,7 @@ import sys
 
 from . import pins, ssh
 
-TOOLS = ("remote-host", "computer-use", "dsh-use", "clash-use", "agy-use")
+TOOLS = ("remote-host", "computer-use", "clash-use", "agy-use")
 
 
 def resolve_target(tool: str, host: str | None = None) -> str:
@@ -105,7 +105,6 @@ _BOOLEAN_OPTIONS = {
 }
 
 _TOOL_TEXT_SLOTS = {
-    "dsh-use": {"send": (2,), "chat": (2,), "notice": (2,), "new": (2,), "rename": (2,), "answer": (2,)},
     "agy-use": {"send": (2,), "new": (1,), "rename": (2,)},
     "computer-use": {"type": (2,), "paste": (2,), "clip": (1,), "set": (3,), "selecttext": (3,)},
 }
@@ -199,15 +198,10 @@ def route(tool: str, argv: list[str]) -> tuple[list[str], str | None, int | None
 def command_script(tool, args, require=()):
     """Stage a quoted argv payload that runs the same tool on the remote machine after a capability handshake; ``require`` adds capabilities the remote entry must declare."""
     body = ssh.path_line() + "\n"
-    if tool == "dsh-use":
-        body += "unset DSH_SESSION_ID\n"
-        source = os.environ.get("DSH_SHELL") or ("1" if os.environ.get("DSH_SESSION_ID") else None)
-        if source:
-            body += "export DSH_SHELL=" + shlex.quote(source) + "\n"
     body += (f'__remote_host_tool="$HOME/.local/bin/{tool}"\n'
              + f'[ -x "$__remote_host_tool" ] || {{ echo "{tool}: remote tool missing: $__remote_host_tool" >&2; exit 127; }}\n'
              + '__remote_host_cap=$("$__remote_host_tool" --capabilities --json) || { echo "远端工具不支持能力检查，未执行命令" >&2; exit 78; }\n'
-             + 'printf "%s" "$__remote_host_cap" | python3 -c ' + shlex.quote('import json, sys\ntry:\n d=json.load(sys.stdin)\n required={"local-routing"}\n if sys.argv[1]=="dsh-use": required.add("task-outcomes")\n if len(sys.argv)>2 and sys.argv[2]=="restart": required.add("restart-receipts")\n required.update(sys.argv[3:])\n if sys.argv[1]=="computer-use": required.update(("snapshot-token","snapshot-status"))\n if not isinstance(d,dict) or d.get("ok") is not True or d.get("tool")!=sys.argv[1] or d.get("protocol")!=1:\n  raise ValueError("protocol mismatch")\n features=d.get("features",[])\n if not isinstance(features,list) or not all(isinstance(x,str) for x in features) or not required.issubset(features):\n  raise ValueError("missing capabilities")\nexcept Exception:\n print("远端工具入口过旧或能力协议不匹配，请更新入口和共用连接代码；未执行命令",file=sys.stderr)\n sys.exit(78)\n') + ' ' + shlex.quote(tool) + ' ' + shlex.quote("restart" if tool == "dsh-use" and args and args[0] == "restart" else "command") + ''.join(' ' + shlex.quote(f) for f in require) + ' || exit $?\n'
+             + 'printf "%s" "$__remote_host_cap" | python3 -c ' + shlex.quote('import json, sys\ntry:\n d=json.load(sys.stdin)\n required={"local-routing"}\n required.update(sys.argv[2:])\n if sys.argv[1]=="computer-use": required.update(("snapshot-token","snapshot-status"))\n if not isinstance(d,dict) or d.get("ok") is not True or d.get("tool")!=sys.argv[1] or d.get("protocol")!=1:\n  raise ValueError("protocol mismatch")\n features=d.get("features",[])\n if not isinstance(features,list) or not all(isinstance(x,str) for x in features) or not required.issubset(features):\n  raise ValueError("missing capabilities")\nexcept Exception:\n print("远端工具入口过旧或能力协议不匹配，请更新入口和共用连接代码；未执行命令",file=sys.stderr)\n sys.exit(78)\n') + ' ' + shlex.quote(tool) + ''.join(' ' + shlex.quote(f) for f in require) + ' || exit $?\n'
              + 'exec "$__remote_host_tool" ' + shlex.join(["--local", *args]))
     path = "~/.cache/remote-host/tool.$$.sh"
     return (ssh.PRELUDE + "mkdir -p ~/.cache/remote-host || exit $?\n"
@@ -215,26 +209,18 @@ def command_script(tool, args, require=()):
             + f"sh {path} < /dev/null\n__remote_host_rc=$?\nrm -f {path}\nexit $__remote_host_rc\n")
 
 
-from .adapters import _computer_use_capture, _fetch_shot, _write_stdout, _remote_restart, _remote_notify, notify_self
+from .adapters import _computer_use_capture, _fetch_shot, _write_stdout
 
 
 def _wants_json(args, tool="computer-use"):
     words = args[:args.index("--")] if "--" in args else args
-    if tool != "dsh-use" or not words or words[0] != "answer":
-        return "--json" in words
-    for i, word in enumerate(words):
-        if word != "--json":
-            continue
-        following = words[i + 1] if i + 1 < len(words) else ""
-        if not following.lstrip().startswith(("{", "[")):
-            return True
-    return False
+    return "--json" in words
 
 
 def _error(tool, message, code, as_json):
     if as_json:
         error = ({"ok": False, "error": {"code": str(code), "message": message}}
-                 if tool in ("dsh-use", "clash-use", "agy-use") else {"ok": False, "error": message, "code": code})
+                 if tool in ("clash-use", "agy-use") else {"ok": False, "error": message, "code": code})
         print(json.dumps(error, ensure_ascii=False))
     print(f"{tool}: {message}", file=sys.stderr)
 
@@ -243,25 +229,13 @@ def dispatch(tool: str, argv: list[str]) -> tuple[list[str], int | None]:
     """Consume target controls; None means local, otherwise the completed exit code."""
     args = list(argv)
     try:
-        if tool not in ("computer-use", "dsh-use", "clash-use", "agy-use"):
+        if tool not in ("computer-use", "clash-use", "agy-use"):
             raise ValueError(f"unsupported tool {tool!r}; remote-host routes through route()")
         args, host, local = _extract(argv, tool)
         if local and host is not None and host != "local":
             raise ValueError(f"{tool}: --local conflicts with -H/--host {host!r}")
         if args and args[0] in ("use", "pin", "hosts"):
             return args, _control(tool, args, host)
-        if tool == "dsh-use" and args and args[0] == "restart-watch":
-            parser = argparse.ArgumentParser(prog="dsh-use restart-watch")
-            parser.add_argument("watch_id")
-            parser.add_argument("--json", action="store_true")
-            parsed = parser.parse_args(args[1:])
-            from .notifications import read_watch
-            status = read_watch(parsed.watch_id)
-            if parsed.json:
-                print(json.dumps({"ok":True,"status":status.get("phase"),"data":status}, ensure_ascii=False))
-            else:
-                print(f"远端重启通知状态：{status.get('phase')}\n{status.get('message', '')}")
-            return args, 0
         target = "local" if local else resolve_target(tool, host)
         if target == "local":
             return args, None
@@ -272,19 +246,13 @@ def dispatch(tool: str, argv: list[str]) -> tuple[list[str], int | None]:
             computer_use_command = next((x for x in args if not x.startswith("-")), None)
             if tool == "computer-use" and computer_use_command == "serve":
                 raise ValueError("remote computer-use serve does not support a bidirectional stdin stream; use one-shot commands")
-            if tool == "dsh-use" and computer_use_command == "restart" and "--detach" in args and os.environ.get("DSH_SESSION_ID"):
-                code = _remote_restart(target, args, os.environ["DSH_SESSION_ID"])
-            elif tool == "dsh-use" and computer_use_command in ("send", "new", "chat") and notify_self(args):
-                code = _remote_notify(target, args, os.environ.get("DSH_SESSION_ID"))
-            elif tool == "computer-use" and computer_use_command in ("snap", "shot") and not any(x in args for x in ("-h", "--help")):
+            if tool == "computer-use" and computer_use_command in ("snap", "shot") and not any(x in args for x in ("-h", "--help")):
                 code = _computer_use_capture(target, args)
             else:
                 if _wants_json(args, tool):
                     done = ssh.run_remote(target, command_script(tool, args), capture="stdout")
                     code = done.returncode
-                    if done.stdout and tool == "dsh-use":
-                        _write_stdout(done.stdout)
-                    elif done.stdout:
+                    if done.stdout:
                         try:
                             json.loads(done.stdout)
                         except (ValueError, UnicodeDecodeError):
@@ -292,7 +260,7 @@ def dispatch(tool: str, argv: list[str]) -> tuple[list[str], int | None]:
                             _error(tool, "remote --json output is not valid JSON", code, True)
                         else:
                             _write_stdout(done.stdout)
-                    elif code or tool != "dsh-use":
+                    else:
                         code = code or 2
                         _error(tool, "remote command failed" if done.returncode else "remote --json output is empty", code, True)
                 else:

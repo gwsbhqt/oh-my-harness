@@ -1,4 +1,4 @@
-"""Real ssh calls shared by remote-host, computer-use and dsh-use: options, PATH prelude, payload staging, LAN proxy, failure hints."""
+"""Real ssh calls shared by remote-host, computer-use, agy-use, and clash-use: options, PATH prelude, payload staging, LAN proxy, failure hints."""
 
 import ipaddress
 import os

@@ -51,7 +51,7 @@ class TargetCase(unittest.TestCase):
 class Pins(TargetCase):
     def test_defaults_and_old_remote_host_pin(self):
         self.assertEqual(target.resolve_target("computer-use"), "local")
-        self.assertEqual(target.resolve_target("dsh-use"), "local")
+        self.assertEqual(target.resolve_target("agy-use"), "local")
         with self.assertRaises(ValueError):
             target.resolve_target("remote-host")
         pins.write_pin({"host": "alpha", "hosts": {"alpha": {"cwd": "~/work"}}}, "remote-host")
@@ -87,7 +87,7 @@ class Pins(TargetCase):
         remote.assert_not_called()
 
     def test_control_commands_support_clean_structured_json(self):
-        for tool in ("computer-use", "dsh-use"):
+        for tool in ("computer-use", "agy-use"):
             for action in ("use", "pin"):
                 result = self.call(tool, action, "alpha", "--json")
                 self.assertEqual(result[1], 0)
@@ -113,15 +113,15 @@ class Pins(TargetCase):
     def test_each_tool_changes_only_its_own_pin(self):
         pins.write_pin({"host": "alpha"}, "remote-host")
         self.assertEqual(self.call("computer-use", "use", "beta")[1], 0)
-        self.assertEqual(self.call("dsh-use", "pin", "alpha")[1], 0)
+        self.assertEqual(self.call("agy-use", "pin", "alpha")[1], 0)
         self.assertEqual(target.resolve_target("computer-use"), "beta")
-        self.assertEqual(target.resolve_target("dsh-use"), "alpha")
+        self.assertEqual(target.resolve_target("agy-use"), "alpha")
         self.call("computer-use", "use", "local")
         self.assertEqual(target.resolve_target("computer-use"), "local")
         self.assertEqual(pins.read_pin("remote-host")["host"], "alpha")
-        self.assertEqual(target.resolve_target("dsh-use"), "alpha")
-        self.call("dsh-use", "use", "--clear")
-        self.assertEqual(target.resolve_target("dsh-use"), "local")
+        self.assertEqual(target.resolve_target("agy-use"), "alpha")
+        self.call("agy-use", "use", "--clear")
+        self.assertEqual(target.resolve_target("agy-use"), "local")
         self.assertEqual(pins.read_pin("remote-host")["host"], "alpha")
 
     def test_use_pin_alias_and_unknown_host_leave_state_unchanged(self):
@@ -153,8 +153,8 @@ class Pins(TargetCase):
 class Routing(TargetCase):
     def test_prefix_host_and_arguments_preserve_whitespace(self):
         with mock.patch.object(ssh, "run_remote", return_value=17) as run:
-            cleaned, code, out, err = self.call("dsh-use", "-H", "alpha", "message", "id", "a b; $(oops)")
-        self.assertEqual(cleaned, ["message", "id", "a b; $(oops)"])
+            cleaned, code, out, err = self.call("agy-use", "-H", "alpha", "send", "id", "a b; $(oops)")
+        self.assertEqual(cleaned, ["send", "id", "a b; $(oops)"])
         self.assertEqual(code, 17)
         self.assertEqual(out, "")
         self.assertIn("target alpha", err)
@@ -163,8 +163,8 @@ class Routing(TargetCase):
 
     def test_flags_embedded_in_text_and_after_separator_are_not_consumed(self):
         text = "say -H alpha and --host beta"
-        args = ["--local", "message", "id", text, "--", "--host", "-H"]
-        cleaned, code, _, _ = self.call("dsh-use", *args)
+        args = ["--local", "send", "id", text, "--", "--host", "-H"]
+        cleaned, code, _, _ = self.call("agy-use", *args)
         self.assertEqual(code, None)
         self.assertEqual(cleaned, args[1:])
 
@@ -180,7 +180,7 @@ class Routing(TargetCase):
         self.assertIn("--local type Finder --local", run.call_args.args[1])
 
     def test_json_transport_and_unknown_alias_errors_are_objects(self):
-        for tool in ("computer-use", "dsh-use"):
+        for tool in ("computer-use", "agy-use"):
             result = self.call(tool, "-H", "missing", "status", "--json")
             self.assertFalse(json.loads(result[2])["ok"])
             self.assertNotEqual(result[1], 0)
@@ -208,72 +208,6 @@ class Routing(TargetCase):
                 self.assertNotEqual(self.call("computer-use", *args)[1], 0)
         run.assert_not_called()
 
-    def test_dsh_answer_json_payload_is_not_output_json_flag(self):
-        payload = '{"answers":[{"id":"one","value":"yes"}]}'
-        for args in (["answer", "session", "--json", payload],
-                     ["answer", "session", "--json=" + payload],
-                     ["answer", "session", "--json", "[]"]):
-            self.assertFalse(target._wants_json(args, "dsh-use"))
-            with mock.patch.object(ssh, "run_remote", return_value=0) as run:
-                self.assertEqual(self.call("dsh-use", "-H", "alpha", *args)[1], 0)
-            self.assertEqual(run.call_args.kwargs, {})
-        args = ["answer", "session", "--json", payload, "--json"]
-        self.assertTrue(target._wants_json(args, "dsh-use"))
-        with mock.patch.object(ssh, "run_remote", return_value=self.result(data=b"business reply\n")):
-            result = self.call("dsh-use", "-H", "alpha", *args)
-        self.assertEqual(result[1], 0)
-        self.assertEqual(result[2], "business reply\n")
-
-    def test_remote_serve_is_rejected_without_running_empty_stdin(self):
-        with mock.patch.object(ssh, "run_remote") as run:
-            result = self.call("computer-use", "-H", "alpha", "serve", "--json")
-        self.assertEqual(result[1], 2)
-        self.assertIn("bidirectional", json.loads(result[2])["error"])
-        run.assert_not_called()
-        self.assertIsNone(self.call("computer-use", "serve")[1])
-
-    def test_remote_restart_receipt_starts_local_watch_without_reusing_remote_session(self):
-        import uuid
-        request_id = str(uuid.uuid4())
-        origin = "session-" + str(uuid.uuid4())
-        receipt = {"ok":True,"status":"queued","data":{"requestId":request_id}}
-        with mock.patch.dict(os.environ, {"DSH_SESSION_ID":origin}), mock.patch.object(ssh,"run_remote",return_value=self.result(data=json.dumps(receipt).encode())), mock.patch("agentkit.remote.notifications.start_restart_watch",return_value={"watchId":request_id,"pid":12,"statePath":"/fixture"}) as start, mock.patch("agentkit.remote.notifications.capture_ssh_target",return_value={"fixture":"original"}):
-            result = self.call("dsh-use","-H","alpha","restart","--when-idle","--detach","--json")
-        self.assertEqual(result[1],0)
-        self.assertTrue(json.loads(result[2])["watchStarted"])
-        start.assert_called_once_with("alpha",request_id,origin,ssh_snapshot={"fixture":"original"})
-
-    def test_remote_restart_watch_failure_retains_sent_receipt(self):
-        import uuid
-        receipt = {"ok":True,"status":"queued","data":{"requestId":str(uuid.uuid4())}}
-        with mock.patch.dict(os.environ, {"DSH_SESSION_ID":"session-"+str(uuid.uuid4())}), mock.patch.object(ssh,"run_remote",return_value=self.result(data=json.dumps(receipt).encode())) as execute, mock.patch("agentkit.remote.notifications.start_restart_watch",side_effect=OSError("fixture spawn error")), mock.patch("agentkit.remote.notifications.capture_ssh_target",return_value={"fixture":"original"}):
-            result = self.call("dsh-use","-H","alpha","restart","--when-idle","--detach","--json")
-        self.assertEqual(result[1],1)
-        data=json.loads(result[2])
-        self.assertFalse(data["watchStarted"])
-        self.assertEqual(data["data"],receipt["data"])
-        self.assertIn("fixture spawn",data["watchError"])
-        self.assertEqual(execute.call_count,1)
-
-    def test_remote_restart_from_subagent_skips_watch_and_succeeds(self):
-        import uuid
-        request_id = str(uuid.uuid4())
-        receipt = {"ok":True,"status":"queued","data":{"requestId":request_id}}
-        with mock.patch.dict(os.environ, {"DSH_SESSION_ID":str(uuid.uuid4())}), mock.patch.object(ssh,"run_remote",return_value=self.result(data=json.dumps(receipt).encode())) as execute, mock.patch("agentkit.remote.notifications.start_restart_watch") as start, mock.patch("agentkit.remote.notifications.capture_ssh_target",return_value={"fixture":"original"}):
-            result = self.call("dsh-use","-H","alpha","restart","--when-idle","--detach","--json")
-        self.assertEqual(result[1],0)
-        data=json.loads(result[2])
-        self.assertFalse(data["watchStarted"])
-        self.assertIn(f"restart-status --request-id {request_id}",data["watchSkipped"])
-        start.assert_not_called()
-        self.assertEqual(execute.call_count,1)
-
-    def test_remote_restart_without_origin_session_is_not_given_fake_notification(self):
-        with mock.patch.dict(os.environ, {"DSH_SESSION_ID":""}), mock.patch.object(ssh, "run_remote", return_value=self.result(data=b'{"ok":true}')):
-            result = self.call("dsh-use", "-H", "alpha", "restart", "--when-idle", "--detach", "--json")
-        self.assertEqual(result[1], 0)
-        self.assertNotIn("watchStarted", json.loads(result[2]))
-
     def test_generic_json_is_passed_through_not_guessed(self):
         with mock.patch.object(ssh, "run_remote", return_value=self.result(data=b'{"apps":[]}')) as run:
             result = self.call("computer-use", "-H", "alpha", "apps", "--json")
@@ -291,7 +225,7 @@ class Routing(TargetCase):
         config.write_text("Host blocked\n HostName 127.0.0.1\n Port 1\n BatchMode yes\n ConnectTimeout 1\n")
         with mock.patch.object(ssh, "remote_argv", side_effect=lambda host, command="bash -l -s":
                 ["ssh", "-F", str(config), host, command]), mock.patch.object(ssh, "ssh_hint", side_effect=lambda code, host: code):
-            self.assertEqual(self.call("dsh-use", "-H", "blocked", "status")[1], 255)
+            self.assertEqual(self.call("agy-use", "-H", "blocked", "health")[1], 255)
 
 
 
@@ -307,7 +241,7 @@ class Routing(TargetCase):
         self.assertEqual((args, host, local), (payload, "alpha", False))
 
     def test_misplaced_machine_options_refuse_before_local_execution(self):
-        for tool, command in (("dsh-use", "health"), ("dsh-use", "start"), ("computer-use", "apps")):
+        for tool, command in (("agy-use", "health"), ("agy-use", "sessions"), ("computer-use", "apps")):
             for words in (["-H", "alpha"], ["--host", "alpha"], ["--host=alpha"]):
                 result = self.call(tool, command, *words, "--json")
                 self.assertEqual(result[1], 2)
@@ -323,12 +257,11 @@ class Routing(TargetCase):
             ("computer-use", ["target-close", "app.example", "--authorized"]),
             ("computer-use", ["key", "Example", "Return", "--system"]),
             ("computer-use", ["click", "Example", "--id", "OK", "--require-focus"]),
-            ("dsh-use", ["wait", "session-a", "--settled"]),
-            ("dsh-use", ["new", "--if-idle"]),
-            ("dsh-use", ["new", "workspace-a", "msg", "--if-idle"]),
-            ("dsh-use", ["notice", "session-a", "hi", "--quiet"]),
-            ("dsh-use", ["notify", "hi", "--no-sound"]),
-            ("dsh-use", ["monitor", "session-a", "--command", "echo", "--cwd", "/tmp", "--restart"]),
+            ("agy-use", ["wait", "session-a", "--receipt-only"]),
+            ("agy-use", ["new", "msg", "--wait"]),
+            ("agy-use", ["get", "session-a", "--active-only"]),
+            ("agy-use", ["send", "session-a", "hi", "--wait-receipt"]),
+            ("agy-use", ["sessions", "--include-archived"]),
         )
         for tool, argv in cases:
             with self.subTest(tool=tool, argv=argv):
@@ -338,13 +271,12 @@ class Routing(TargetCase):
 
     def test_public_options_preserve_valid_values_and_messages(self):
         for argv in (
-            ["monitor", "session-a", "--command", "echo", "--cwd", "/tmp", "--restart", "on-failure"],
-            ["new", "--if-idle", "workspace-a", "-H"],
-            ["notice", "--quiet", "session-a", "-H"],
-            ["notify", "--title", "-H", "--body", "hello"],
+            ["send", "--wait", "session-a", "-H"],
+            ["new", "--wait", "-H"],
+            ["rename", "--wait", "session-a", "-H"],
         ):
             with self.subTest(argv=argv):
-                self.assertEqual(self.call("dsh-use", *argv)[:2], (argv, None))
+                self.assertEqual(self.call("agy-use", *argv)[:2], (argv, None))
 
     def test_context_values_before_command_do_not_break_payload_boundary(self):
         argv=["-i","py","-H","alpha","run","print", "-H","literal"]
@@ -356,7 +288,7 @@ class Routing(TargetCase):
         self.assertEqual(args,["run","-i","py","print","-H","literal"])
 
     def test_literal_routing_words_in_text_following_options_are_kept(self):
-        self.assertEqual(target._extract(["send","--now","session-aaaa","-H"],"dsh-use")[0], ["send","--now","session-aaaa","-H"])
+        self.assertEqual(target._extract(["send","--wait","session-aaaa","-H"],"agy-use")[0], ["send","--wait","session-aaaa","-H"])
         self.assertEqual(target._extract(["click","Finder","--label","--host"],"computer-use")[0], ["click","Finder","--label","--host"])
 
     def test_conflicting_machine_selections_refuse(self):
@@ -372,7 +304,7 @@ class Staging(TargetCase):
     def install_tool(self, tool, code=0):
         entry = self.home / ".local/bin" / tool
         entry.parent.mkdir(parents=True, exist_ok=True)
-        entry.write_text(f"#!{sys.executable}\nimport json, os, sys\nif '--capabilities' in sys.argv:\n print(json.dumps({{'ok':True,'tool':{tool!r},'protocol':1,'features':['local-routing','task-outcomes','snapshot-token','snapshot-status','restart-receipts']}}))\n sys.exit(0)\nprint(json.dumps({{'args':sys.argv[1:], 'shell':os.getenv('DSH_SHELL'), 'session':os.getenv('DSH_SESSION_ID')}}))\nsys.exit({code})\n")
+        entry.write_text(f"#!{sys.executable}\nimport json, os, sys\nif '--capabilities' in sys.argv:\n print(json.dumps({{'ok':True,'tool':{tool!r},'protocol':1,'features':['local-routing','task-outcomes','snapshot-token','snapshot-status','restart-receipts']}}))\n sys.exit(0)\nprint(json.dumps({{'args':sys.argv[1:]}}))\nsys.exit({code})\n")
         entry.chmod(0o755)
 
     def test_staged_argv_and_exit_are_lossless(self):
@@ -404,7 +336,7 @@ class Staging(TargetCase):
         self.assertIn("未执行命令".encode(), done.stderr)
 
     def test_wrong_tool_or_missing_feature_cannot_pass_handshake(self):
-        for peer in ({"ok":True,"tool":"dsh-use","protocol":1,"features":["local-routing"]},
+        for peer in ({"ok":True,"tool":"agy-use","protocol":1,"features":["local-routing"]},
                      {"ok":True,"tool":"computer-use","protocol":1,"features":["local-routing"]},
                      {"ok":True,"tool":"computer-use","protocol":9,"features":["local-routing","snapshot-token","snapshot-status"]}):
             self.install_tool("computer-use")
@@ -420,23 +352,6 @@ class Staging(TargetCase):
         self.assertEqual(done.returncode, 127)
         self.assertIn(b"remote tool missing", done.stderr)
         self.assertEqual(done.stdout, b"")
-
-    def test_dsh_shell_source_survives_but_session_does_not(self):
-        self.install_tool("dsh-use")
-        with mock.patch.dict(os.environ, {"DSH_SHELL": "dsh; literal", "DSH_SESSION_ID": "local-session"}):
-            done = self.local_script(target.command_script("dsh-use", ["restart", "--detach"]))
-        self.assertEqual(done.returncode, 0, done.stderr)
-        data = json.loads(done.stdout)
-        self.assertEqual(data["shell"], "dsh; literal")
-        self.assertIsNone(data["session"])
-
-
-    def test_dsh_session_alone_still_marks_remote_shell_source(self):
-        self.install_tool("dsh-use")
-        with mock.patch.dict(os.environ, {"DSH_SHELL": "", "DSH_SESSION_ID": "local-session"}):
-            done = self.local_script(target.command_script("dsh-use", ["restart"]))
-        self.assertEqual(json.loads(done.stdout)["shell"], "1")
-        self.assertIsNone(json.loads(done.stdout)["session"])
 
 
 class Screenshots(TargetCase):

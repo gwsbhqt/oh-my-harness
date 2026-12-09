@@ -184,16 +184,21 @@ class AgyPythonReplTests(unittest.IsolatedAsyncioTestCase):
         group = json.loads(config.read_text(encoding="utf-8"))["agy-python-repl-session"]["PreToolUse"][0]
         matcher = re.compile(group["matcher"])
         for name in (
-            "mcp_agy-python-repl_agy-python-repl_run_code",
-            "mcp_agy-python-repl_agy-python-repl_kernel_state",
-            "mcp_agy-python-repl_conversation_run_code",
-            "mcp_agy-python-repl_conversation_kernel_state",
             f"mcp_{SERVER_NAME}_run",
             f"mcp_{SERVER_NAME}_kernel_state",
             "call_mcp_tool",
         ):
             self.assertIsNotNone(matcher.search(name), name)
-        for name in ("mcp_other_run", "run", "run_command", "other_call_mcp_tool"):
+        for name in (
+            "mcp_agy-python-repl_agy-python-repl_run_code",
+            "mcp_agy-python-repl_agy-python-repl_kernel_state",
+            "mcp_agy-python-repl_conversation_run_code",
+            "mcp_agy-python-repl_conversation_kernel_state",
+            "mcp_other_run",
+            "run",
+            "run_command",
+            "other_call_mcp_tool",
+        ):
             self.assertIsNone(matcher.search(name), name)
 
     def test_session_binding_for_direct_and_deferred_repl_tools(self) -> None:

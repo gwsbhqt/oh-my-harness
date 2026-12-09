@@ -272,16 +272,21 @@ class SessionRoutingTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result.structuredContent["result"], str(count))
 
     def test_legacy_server_and_invalid_identity_are_denied_before_dispatch(self):
+        from agy_python_repl.session_routing import SessionRoutingError, extract_repl_call
+
         for deferred in (False, True):
             for tool, args in (("run", {"code": "total = 17"}), ("kernel_state", {"action": "reset"})):
                 payload = self.payload(CONV_A, 1, tool, args, deferred=deferred, server=LEGACY_SERVER_NAME)
-                decision = self.hook("PreToolUse", payload)
-                self.assertEqual(decision["decision"], "deny")
-                self.assertIn("Reload", decision["reason"])
+                with self.assertRaises(SessionRoutingError):
+                    extract_repl_call(payload)
+                # Hook matcher/fast-path ignores deprecated agy-python-repl_* servers.
+                self.assertEqual(self.hook("PreToolUse", payload), {"decision": "allow"})
                 decision = self.hook("PreToolUse", self.payload("default", 1, tool, args, deferred=deferred))
                 self.assertEqual(decision["decision"], "deny")
             legacy_call = self.payload(CONV_A, 1, "run_code", {"code": "total = 17"}, deferred=deferred, server=LEGACY_SERVER_NAME)
-            self.assertEqual(self.hook("PreToolUse", legacy_call)["decision"], "deny")
+            with self.assertRaises(SessionRoutingError):
+                extract_repl_call(legacy_call)
+            self.assertEqual(self.hook("PreToolUse", legacy_call), {"decision": "allow"})
             other = self.payload(None, 2, "run", {}, deferred=deferred, server="another-service")
             self.assertEqual(self.hook("PreToolUse", other), {"decision": "allow"})
         self.assertFalse(self.data.exists())

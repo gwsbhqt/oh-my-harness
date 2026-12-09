@@ -7,10 +7,9 @@ import json
 import sys
 from pathlib import Path
 
-_SERVERS = ("repl_py", "agy-python-repl_conversation", "agy-python-repl_agy-python-repl")
+_SERVERS = ("repl_py",)
 _SCOPED_TOOLS = (
     "run",
-    "run_code",
     "kernel_state",
     "monitor",
     "monitor_output",

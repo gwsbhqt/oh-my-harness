@@ -16,8 +16,8 @@ class Routing(unittest.TestCase):
         argv = ["-H", "alpha", "run", "curl", "-H", "Accept: application/json", "url"]
         self.assertEqual(target._extract(argv, "remote-host"), (argv[2:], "alpha", False))
         self.assertEqual(target._extract(["type", "Finder", "--host"], "computer-use"), (["type", "Finder", "--host"], None, False))
-        self.assertEqual(target._extract(["send", "id", "-H"], "dsh-use"), (["send", "id", "-H"], None, False))
-        for tool in ("computer-use", "dsh-use"):
+        self.assertEqual(target._extract(["send", "id", "-H"], "agy-use"), (["send", "id", "-H"], None, False))
+        for tool in ("computer-use", "agy-use"):
             with self.assertRaises(ValueError):
                 target._extract(["status", "-H", "alpha"], tool)
 

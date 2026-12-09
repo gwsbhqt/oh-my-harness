@@ -19,9 +19,7 @@ from agy_use._notify import _run_notify_worker, resolve_notify_target
 class NotifyTest(unittest.TestCase):
     def test_resolve_notify_target(self):
         self.assertEqual(resolve_notify_target("self", env={"ANTIGRAVITY_CONVERSATION_ID": "cid-1"}), ("agy", "cid-1"))
-        self.assertEqual(resolve_notify_target("self", env={"DSH_SESSION_ID": "sid-1"}), ("dsh", "sid-1"))
         self.assertEqual(resolve_notify_target("agy:cid-2", env={}), ("agy", "cid-2"))
-        self.assertEqual(resolve_notify_target("dsh:sid-2", env={}), ("dsh", "sid-2"))
         self.assertEqual(resolve_notify_target("cid-3", env={}), ("agy", "cid-3"))
         with self.assertRaises(ValueError):
             resolve_notify_target("self", env={})
@@ -65,7 +63,7 @@ class NotifyTest(unittest.TestCase):
             self.assertTrue(st["ok"])
             self.assertEqual(st["phase"], "delivered")
 
-    def test_worker_delivers_to_dsh_on_timeout(self):
+    def test_worker_delivers_to_agy_on_timeout(self):
         with tempfile.TemporaryDirectory() as td:
             state_dir = Path(td)
             wfile = state_dir / "notify-watches/w-002.json"
@@ -78,22 +76,22 @@ class NotifyTest(unittest.TestCase):
                 "since_step": 0,
                 "prompt": "slow work",
                 "allow_user_input": True,
-                "notify_kind": "dsh",
-                "notify_target": "dsh-sess-1",
+                "notify_kind": "agy",
+                "notify_target": "agy-sess-1",
             }))
             delivered = []
 
             async def fake_wait(_st):
                 return {"ok": False, "status": "timed_out", "timed_out": True, "error_code": "wait-timeout"}
 
-            async def fake_deliver_dsh(tid, msg):
+            async def fake_deliver_agy(tid, msg):
                 delivered.append((tid, msg))
                 return {"ok": True}
 
-            res = asyncio.run(_run_notify_worker(wfile, wait_fn=fake_wait, deliver_dsh_fn=fake_deliver_dsh))
+            res = asyncio.run(_run_notify_worker(wfile, wait_fn=fake_wait, deliver_agy_fn=fake_deliver_agy))
             self.assertTrue(res["ok"])
             self.assertEqual(res["phase"], "delivered")
-            self.assertEqual(delivered[0][0], "dsh-sess-1")
+            self.assertEqual(delivered[0][0], "agy-sess-1")
             self.assertIn("timed_out=True", delivered[0][1])
 
     def test_cross_host_send_and_new_resolve_notify_locally_and_spawn_with_source_host(self):

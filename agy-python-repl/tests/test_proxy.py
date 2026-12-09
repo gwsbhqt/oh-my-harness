@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import io
 import json
 import os
 import signal
@@ -12,6 +13,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -453,57 +455,59 @@ class StdioProxyTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(meta3["pid"], meta1["pid"])
                 self.assertEqual(meta3["generation"], 1)
 
-    def test_session_start_bootstrap_heal_triggers_once_and_respects_cooldown(self) -> None:
+    def test_session_start_has_no_bootstrap_heal_and_pre_invocation_noop_skips_skill_scan(self) -> None:
         hook_path = Path(agy_python_repl.__file__).resolve().parents[2] / "hooks" / "session_start.py"
         spec = importlib.util.spec_from_file_location("test_session_start_hook", hook_path)
         assert spec is not None and spec.loader is not None
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
 
+        self.assertFalse(hasattr(mod, "maybe_bootstrap_heal"))
+        self.assertFalse(hasattr(mod, "_detect_stale_non_proxy_server"))
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             data_dir = root / "data"
-            data_dir.mkdir()
-            log_file = root / "agy_calls.log"
-            fake_agy = root / "agy"
-            fake_agy.write_text(
-                f"#!/bin/sh\necho \"$*\" >> {str(log_file)!r}\n",
-                encoding="utf-8",
-            )
-            fake_agy.chmod(0o755)
-            (data_dir / "proxy.pid").write_text(json.dumps({"pid": 999999}), encoding="utf-8")
+            ws = root / "ws"
+            ws.mkdir()
+            conv_id = "conv-noop-1"
 
-            prev_env = {k: os.environ.get(k) for k in ("AGY_REPL_ENABLE_BOOTSTRAP_HEAL", "AGY_REPL_AGY_BIN", "AGY_REPL_DISABLE_BOOTSTRAP_HEAL")}
-            os.environ["AGY_REPL_ENABLE_BOOTSTRAP_HEAL"] = "1"
-            os.environ["AGY_REPL_AGY_BIN"] = str(fake_agy)
-            os.environ.pop("AGY_REPL_DISABLE_BOOTSTRAP_HEAL", None)
+            # Seed guidance receipt and workspace record.
+            self.assertTrue(mod._claim_guidance(data_dir, conv_id))
+            from agy_python_repl.session_routing import record_workspace
+            record_workspace(data_dir, conv_id, str(ws))
+
+            self.assertTrue(mod._pre_invocation_noop(data_dir, conv_id, str(ws)))
+
+            # Verify --pre-invocation noop exits before importing skill_guards or scanning skills.
+            payload = {"conversationId": conv_id, "workspacePaths": [str(ws)]}
+            saved_argv = sys.argv
+            saved_stdin = sys.stdin
+            saved_skill_guards = sys.modules.pop("agy_python_repl.skill_guards", None)
             try:
-                self.assertTrue(mod.maybe_bootstrap_heal(data_dir, cooldown_s=60.0))
-                self.assertFalse(mod.maybe_bootstrap_heal(data_dir, cooldown_s=60.0))
-
-                deadline = time.monotonic() + 3.0
-                while time.monotonic() < deadline:
-                    if log_file.exists() and len(log_file.read_text(encoding="utf-8").splitlines()) >= 2:
-                        break
-                    time.sleep(0.05)
-                lines = log_file.read_text(encoding="utf-8").splitlines()
-                self.assertEqual(lines, ["plugin disable repl", "plugin enable repl"])
-
-                (data_dir / "proxy.pid").write_text(json.dumps({"pid": os.getpid()}), encoding="utf-8")
-                self.assertFalse(mod.maybe_bootstrap_heal(data_dir, cooldown_s=0.0))
+                sys.argv = [str(hook_path), "--pre-invocation"]
+                sys.stdin = io.StringIO(json.dumps(payload))
+                out = io.StringIO()
+                with (
+                    patch.dict(os.environ, {"PLUGIN_DATA": str(data_dir)}),
+                    patch.object(mod, "_skills_guidance", side_effect=AssertionError("should not scan skills on noop")),
+                    patch("sys.stdout", out),
+                ):
+                    mod.main()
+                self.assertEqual(json.loads(out.getvalue()), {})
+                self.assertNotIn("agy_python_repl.skill_guards", sys.modules)
             finally:
-                for k, v in prev_env.items():
-                    if v is None:
-                        os.environ.pop(k, None)
-                    else:
-                        os.environ[k] = v
+                sys.argv = saved_argv
+                sys.stdin = saved_stdin
+                if saved_skill_guards is not None:
+                    sys.modules["agy_python_repl.skill_guards"] = saved_skill_guards
 
-    def test_worker_health_errored_and_stale_non_proxy_detection(self) -> None:
+    def test_worker_health_errored_detection(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             data_dir = root / "data"
             data_dir.mkdir()
-            proxy_mod = agy_python_repl_proxy = importlib.import_module("agy_python_repl.proxy")
+            proxy_mod = importlib.import_module("agy_python_repl.proxy")
             p = proxy_mod.StdioMcpProxy()
             p._data_dir = lambda: data_dir  # type: ignore[method-assign]
 
@@ -515,17 +519,3 @@ class StdioProxyTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(p._worker_health_errored())
             (data_dir / "server-health.json").write_text(json.dumps({"pid": 4242, "status": "ok"}), encoding="utf-8")
             self.assertFalse(p._worker_health_errored())
-
-        hook_path = Path(agy_python_repl.__file__).resolve().parents[2] / "hooks" / "session_start.py"
-        spec = importlib.util.spec_from_file_location("test_session_start_hook_stale", hook_path)
-        assert spec is not None and spec.loader is not None
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        orig_run = mod.subprocess.run
-        try:
-            mod.subprocess.run = lambda *a, **kw: type("R", (), {"returncode": 0, "stdout": "100 1 python -m agy_python_repl.server\n"})()
-            self.assertTrue(mod._detect_stale_non_proxy_server())
-            mod.subprocess.run = lambda *a, **kw: type("R", (), {"returncode": 0, "stdout": "100 1 python -m agy_python_repl.server\n101 1 python -m agy_python_repl.proxy\n"})()
-            self.assertFalse(mod._detect_stale_non_proxy_server())
-        finally:
-            mod.subprocess.run = orig_run

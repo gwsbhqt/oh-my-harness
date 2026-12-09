@@ -179,12 +179,29 @@ class ManagerLifecycleTests(unittest.IsolatedAsyncioTestCase):
         fresh_ov = ov_dir / "big.txt"
         fresh_ov.write_text("W" * 500, encoding="utf-8")
 
+        rg_dir = self.data / "routing-guidance"
+        rg_dir.mkdir(parents=True, exist_ok=True)
+        stale_rg = rg_dir / "old-guidance"
+        stale_rg.write_text("", encoding="utf-8")
+        os.utime(stale_rg, (stale_ts, stale_ts))
+        ws_dir = self.data / "session-routing" / "workspaces"
+        ws_dir.mkdir(parents=True, exist_ok=True)
+        stale_ws = ws_dir / "old.json"
+        stale_ws.write_text("{}", encoding="utf-8")
+        os.utime(stale_ws, (stale_ts, stale_ts))
+        manager.routing_ttl_days = 1.0
+        manager.lock_ttl_days = 1.0
+
         report = manager.gc_storage()
         self.assertGreaterEqual(report["snapshots_deleted"], 1)
         self.assertGreaterEqual(report["overflow_deleted"], 2)
+        self.assertEqual(report["routing_deleted"], 2)
+        self.assertIn("locks_deleted", report)
         self.assertFalse(snap_old.exists())
         self.assertFalse(stale_ov.exists())
         self.assertFalse(fresh_ov.exists())
+        self.assertFalse(stale_rg.exists())
+        self.assertFalse(stale_ws.exists())
         # Active locked kernel's snapshot must remain untouched.
         snap_active, man_active = snapshot_paths(self.data, Path("active"))
         self.assertTrue(snap_active.exists())
