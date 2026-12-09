@@ -8,16 +8,7 @@ import sys
 from pathlib import Path
 
 _SERVERS = ("repl_py",)
-_SCOPED_TOOLS = (
-    "run",
-    "kernel_state",
-    "monitor",
-    "monitor_output",
-    "monitor_kill",
-    "monitor_list",
-    "monitor_control",
-    "monitor_config",
-)
+_SCOPED_TOOLS = ("run", "kernel_state")
 _DIRECT_NAMES = frozenset(f"mcp_{s}_{t}" for s in _SERVERS for t in _SCOPED_TOOLS)
 
 
@@ -48,14 +39,7 @@ def handle(payload: dict, event: str) -> dict:
     )
 
     if event == "--sweep-conversation":
-        conv_id = require_conversation_id(payload.get("conversationId"))
-        discard_conversation_calls(data_dir_from_env(), conv_id)
-        try:
-            from agy_python_repl.monitor.client import call_monitor_bridge_sync
-
-            call_monitor_bridge_sync("monitor_conversation_idle", {"conversation_id": conv_id}, timeout=2.0)
-        except Exception:
-            pass
+        discard_conversation_calls(data_dir_from_env(), require_conversation_id(payload.get("conversationId")))
         return {}
     extracted = extract_repl_call(payload)
     if extracted is None:

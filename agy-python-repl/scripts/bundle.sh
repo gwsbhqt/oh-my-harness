@@ -17,17 +17,12 @@ for existing in "$DEST"/* "$DEST"/.[!.]* "$DEST"/..?*; do
 done
 
 cp "$REPO_ROOT/LICENSE" "$DEST/LICENSE"
-for item in plugin.json mcp_config.json pyproject.toml uv.lock README.md hooks.json rules ui hooks sidecars; do
+for item in plugin.json mcp_config.json pyproject.toml uv.lock README.md hooks.json rules ui hooks; do
   cp -R "$PLUGIN_ROOT/$item" "$DEST/$item"
 done
 mkdir -p "$DEST/scripts" "$DEST/src"
 cp "$PLUGIN_ROOT/scripts/start_mcp.sh" "$DEST/scripts/"
 cp -R "$PLUGIN_ROOT/src/agy_python_repl" "$DEST/src/"
-mkdir -p "$DEST/skills/agy-use/src"
-cp -R "$PLUGIN_ROOT/skills/agy-use/src/agy_use" "$DEST/skills/agy-use/src/"
-for item in SKILL.md PYSKILL.md pyproject.toml scripts references; do
-  cp -R "$PLUGIN_ROOT/skills/agy-use/$item" "$DEST/skills/agy-use/$item"
-done
 
 mkdir -p "$DEST/_bundled/vendor"
 cp -R "$REPO_ROOT/python-repl-core/src/python_repl_core" "$DEST/_bundled/python_repl_core"

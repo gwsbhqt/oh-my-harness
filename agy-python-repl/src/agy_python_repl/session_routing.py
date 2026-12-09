@@ -17,60 +17,7 @@ from typing import Any, Iterator
 
 PLUGIN_NAME = "repl"
 SERVER_NAME = "repl_py"
-SCOPED_TOOLS = (
-    "run",
-    "kernel_state",
-    "monitor",
-    "monitor_output",
-    "monitor_kill",
-    "monitor_list",
-    "monitor_control",
-    "monitor_config",
-)
-_MONITOR_KEY_FIELDS: dict[str, frozenset[str]] = {
-    "monitor": frozenset({
-        "command",
-        "description",
-        "persistent",
-        "timeout_ms",
-        "restart",
-        "delivery",
-        "ignore_stdout_lines",
-        "ignore_stdout_patterns",
-        "match_stdout_patterns",
-        "coalesce_ms",
-        "notify_on_exit",
-        "quiet",
-        "host",
-        "allow_duplicate",
-        "conversation_id",
-    }),
-    "monitor_output": frozenset({
-        "monitor_id",
-        "tail",
-        "since_seq",
-        "include_stderr",
-        "stderr_tail",
-        "filter_pattern",
-        "conversation_id",
-    }),
-    "monitor_kill": frozenset({"monitor_id", "reason", "conversation_id"}),
-    "monitor_list": frozenset({"include_finished", "conversation_id"}),
-    "monitor_control": frozenset({
-        "monitor_id",
-        "action",
-        "delivery",
-        "quiet",
-        "restart",
-        "ignore_stdout_lines",
-        "ignore_stdout_patterns",
-        "match_stdout_patterns",
-        "coalesce_ms",
-        "conversation_id",
-    }),
-    "monitor_config": frozenset({"action", "settings", "conversation_id"}),
-}
-MONITOR_TOOLS = frozenset(_MONITOR_KEY_FIELDS)
+SCOPED_TOOLS = ("run", "kernel_state")
 ROUTE_PREFIX = "agy-repl-call:"
 RELOAD_MESSAGE = (
     "Reload the Python REPL MCP server under Customizations → Installed → MCP Servers, "
@@ -143,27 +90,16 @@ def extract_repl_call(payload: dict[str, Any]) -> tuple[str, dict[str, Any], boo
     return tool, args, deferred, call_id
 
 
-def _route_carrier_key(tool: str) -> str:
-    return "workdir" if tool == "monitor" else "cwd"
-
-
 def call_key(tool: str, args: dict[str, Any]) -> str:
+    cwd = args.get("cwd") or None
     if tool == "run":
-        cwd = args.get("cwd") or None
         given = args.get("timeout_seconds")
         timeout = float(given) if given is not None else None
         if timeout is not None and not math.isfinite(timeout):
             raise ValueError("The timeout must be finite.")
         fields: Any = (tool, args["code"], timeout, cwd)
     elif tool == "kernel_state":
-        cwd = args.get("cwd") or None
         fields = (tool, args["action"], cwd)
-    elif tool in MONITOR_TOOLS:
-        carrier = _route_carrier_key(tool)
-        carrier_val = (args.get("workdir") or args.get("cwd") or None) if tool == "monitor" else (args.get("cwd") or None)
-        allowed = _MONITOR_KEY_FIELDS[tool]
-        normalized = {k: v for k, v in args.items() if v is not None and k in allowed}
-        fields = (tool, carrier, carrier_val, normalized)
     else:
         raise ValueError("Unknown Python REPL tool.")
     return _sha256_hex(json.dumps(fields, separators=(",", ":"), sort_keys=True, ensure_ascii=False))
@@ -265,11 +201,7 @@ def register_call(data_dir: Path, tool: str, args: dict[str, Any], conversation:
                   *, workspace: str | None = None) -> dict[str, str]:
     """Return the PreToolUse overwrite; an unambiguous ordinary call needs none."""
     require_conversation_id(conversation)
-    carrier = _route_carrier_key(tool)
-    cwd = (args.get("workdir") if tool == "monitor" else args.get("cwd"))
-    if tool == "monitor" and cwd is None:
-        cwd = args.get("cwd")
-    requested_kernel = args.get("kernel")
+    cwd, requested_kernel = args.get("cwd"), args.get("kernel")
     if cwd is not None and not isinstance(cwd, str):
         raise SessionRoutingError("The Python REPL working directory must be a path.")
     if cwd and cwd.startswith(ROUTE_PREFIX):
@@ -278,7 +210,7 @@ def register_call(data_dir: Path, tool: str, args: dict[str, Any], conversation:
         raise SessionRoutingError("Use the exact name of the Python kernel to recover.")
     kernel = scope_kernel(requested_kernel, conversation)
     record_workspace(data_dir, conversation, workspace)
-    work_dir = cwd if (tool == "monitor" and args.get("host")) else (cwd or workspace or lookup_workspace(data_dir, conversation))
+    work_dir = cwd or workspace or lookup_workspace(data_dir, conversation)
     signature = call_key(tool, args)
     token = secrets.token_hex(16)
     with _routes(data_dir) as db:
@@ -296,7 +228,7 @@ def register_call(data_dir: Path, tool: str, args: dict[str, Any], conversation:
                    (token, signature, conversation, call_id, kernel, requested_cwd, work_dir, plain, ambiguous_id)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                    (token, signature, conversation, call_id, kernel, cwd, work_dir, plain, repeated or not call_id))
-    return {} if plain else {carrier: ROUTE_PREFIX + token}
+    return {} if plain else {"cwd": ROUTE_PREFIX + token}
 
 
 def _route_token(cwd: object) -> str | None:
@@ -308,20 +240,10 @@ def _route_token(cwd: object) -> str | None:
     return token
 
 
-def _extract_route_token(tool: str, args: dict[str, Any]) -> str | None:
-    if tool == "monitor":
-        return _route_token(args.get("workdir")) or _route_token(args.get("cwd"))
-    return _route_token(args.get("cwd"))
-
-
 def _matches_call(row: sqlite3.Row | None, tool: str, args: dict[str, Any]) -> bool:
     if row is None:
         return False
-    carrier = _route_carrier_key(tool)
-    candidate = {**args, carrier: row["requested_cwd"]}
-    if tool == "monitor" and "cwd" in candidate and _route_token(candidate.get("cwd")) is not None:
-        candidate.pop("cwd", None)
-    if call_key(tool, candidate) != row["signature"]:
+    if call_key(tool, {**args, "cwd": row["requested_cwd"]}) != row["signature"]:
         return False
     named = args.get("kernel")
     return named is None or scope_kernel(named, row["conversation"]) == row["kernel"]
@@ -329,7 +251,7 @@ def _matches_call(row: sqlite3.Row | None, tool: str, args: dict[str, Any]) -> b
 
 def finish_call(data_dir: Path, tool: str, args: dict[str, Any], conversation: str, call_id: str) -> None:
     """Release exactly the registration the completed hook can identify."""
-    token = _extract_route_token(tool, args)
+    token = _route_token(args.get("cwd"))
     with _routes(data_dir) as db:
         if token is not None:
             row = db.execute("SELECT * FROM calls WHERE token = ? AND conversation = ? AND call_id = ? AND plain = 0",
@@ -408,43 +330,3 @@ def resolve_execution_context(data_dir: Path, tool: str, args: dict[str, Any], *
         raise SessionRoutingError("The Python REPL could not access the conversation route before execution.") from exc
 
 
-def resolve_monitor_context(
-    data_dir: Path,
-    tool: str,
-    args: dict[str, Any],
-    *,
-    managed: bool,
-) -> tuple[str, Path | None]:
-    if tool not in MONITOR_TOOLS:
-        raise SessionRoutingError(f"Unsupported monitor tool: {tool}")
-    workdir = args.get("workdir") if tool == "monitor" else args.get("cwd")
-    if tool == "monitor" and workdir is None:
-        workdir = args.get("cwd")
-    try:
-        if not managed:
-            require_standalone_directory(data_dir)
-            conv = args.get("conversation_id")
-            conv_id = conv.strip() if isinstance(conv, str) and conv.strip() else "default"
-            if workdir is not None and not isinstance(workdir, str):
-                raise SessionRoutingError("The Python REPL working directory must be a path.")
-            return conv_id, Path(workdir).expanduser() if workdir else None
-        token = _extract_route_token(tool, args)
-        with _routes(data_dir) as db:
-            if token is None:
-                row = db.execute(
-                    "SELECT * FROM calls WHERE signature = ? AND plain = 1 AND claimed = 0",
-                    (call_key(tool, args),),
-                ).fetchone()
-            else:
-                row = db.execute(
-                    "SELECT * FROM calls WHERE token = ? AND plain = 0 AND claimed = 0",
-                    (token,),
-                ).fetchone()
-            if not _matches_call(row, tool, args):
-                raise SessionRoutingError(
-                    f"No matching Python REPL conversation route. Retry from this conversation. {RELOAD_MESSAGE}"
-                )
-            db.execute("UPDATE calls SET claimed = 1 WHERE token = ?", (row["token"],))
-            return row["conversation"], Path(row["work_dir"]).expanduser() if row["work_dir"] else None
-    except OSError as exc:
-        raise SessionRoutingError("The Python REPL could not access the conversation route before execution.") from exc

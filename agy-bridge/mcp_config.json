@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "bridge": {
+      "command": "sh",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/start_mcp.sh",
+        "--conversation"
+      ],
+      "tools": {
+        "monitor": { "eager": true }
+      }
+    }
+  }
+}

@@ -22,7 +22,7 @@ In Antigravity's 48-turn long-horizon benchmark (latest [`round-005`](../benchma
 
 ### 1. Stateful kernels & conversation routing
 
-- **MCP server (`mcpServers.py` in `mcp_config.json`, tools `run` / `kernel_state` / `monitor` / `monitor_output` / `monitor_kill` / `monitor_list` / `monitor_control` / `monitor_config` / `open_kernel_panel`, server module `src/agy_python_repl/server.py`)**: launched via `scripts/start_mcp.sh --conversation`, provisioning a dedicated Python `3.14` environment in `PLUGIN_DATA/venv` (defaults to `~/.gemini/antigravity/plugin_data/repl`) via `uv`, and hosting the worker under a thin stdio proxy (`agy_python_repl.proxy`) that transparently hot-restarts on idle boundaries when source files change (preserving kernel state via snapshots).
+- **MCP server (`mcpServers.py` in `mcp_config.json`, tools `run` / `kernel_state` / `open_kernel_panel`, server module `src/agy_python_repl/server.py`)**: launched via `scripts/start_mcp.sh --conversation`, provisioning a dedicated Python `3.14` environment in `PLUGIN_DATA/venv` (defaults to `~/.gemini/antigravity/plugin_data/repl`) via `uv`, and hosting the worker under a thin stdio proxy (`agy_python_repl.proxy`) that transparently hot-restarts on idle boundaries when source files change (preserving kernel state via snapshots).
 - **Session binding (`hooks.json`)**: `agy-python-repl-session` supplies conversation identity and workspace root; missing or conflicting registrations are rejected before touching any kernel.
 - **Shell redirection & command guards (`agy-python-repl-shell-redirect` + `command_guards.py`)**: intercepts ordinary non-daemon `run_command` calls and routes them to `mcp_repl_py_run`, while enforcing three hard guards across both the hook and REPL `bash()`:
   - Raw `ssh` / `scp` bypasses are blocked and redirected to `skills.remote_host`.
@@ -58,19 +58,6 @@ rows = cp.value("rows")
 - **On-demand packages (`repl.install`)**: `await repl.install("openpyxl")` installs into `PLUGIN_DATA/venv` (honoring `UV_CONFIG_FILE` or user `uv.toml`; avoid source configs setting `[pip].target`). Call `kernel_state(action="restart")` if `stale` modules are reported.
 - **Trusted skills (`skills.*`) & PYSKILL guards**: prepares declared `pyproject.toml` dependencies before the first user cell. Use `await skills.list()`, `await skills.describe("name")`, `await skills.ensure("name")`, and `await skills.retry("name")`; after editing a skill's Python source mid-session, call `await skills.reload("name")` to hot-reload it (`skills.list()` marks edited modules as `stale: True`). `hooks/redirect_read.py` and `skill_guards.py` also redirect `SKILL.md` reads for Python skills to sibling `PYSKILL.md` and block CLI bypasses in shell/REPL `bash()` unless `allow_skill_cli=True` or `AGY_HOST_SHELL=1` is explicitly passed to test the CLI itself.
 
-### 5. Desktop sidecar (`repl/app-bridge`) & AGY Monitor
-
-Enable `repl/app-bridge` (`sidecars/app-bridge/bridge.py`) in Antigravity Sidecars settings to expose local desktop conversation control over a user-owned Unix socket (`AGY_USE_SOCKET`) for the bundled [`agy-use` skill](skills/agy-use/SKILL.md).
-
-For cross-host handoffs to DSH, pass `--notify self` in shell commands (`ANTIGRAVITY_CONVERSATION_ID`) or `notify="agy:<conversation_id>"` in Python so settled DSH completion delivers a status-only notice back via `bridge.sock`.
-
-**AGY Monitor background streaming**: `repl/app-bridge` also supervises background process monitors that push `stdout` lines from long-running commands (log tails, watchers, continuous builds, or remote SSH tails via `host`) back to the conversation without polling loops:
-
-- **MCP tools**: `monitor` starts a supervised process (`persistent`, `timeout_ms`, `restart` policies `never`/`on-failure`/`always`, `coalesce_ms` batching, `notify_on_exit`, `quiet`, `host`); `monitor_output` reads retained `stdout`/`stderr` without consuming delivery queues; `monitor_list` lists conversation monitors; `monitor_control` performs `pause`, `resume`, `update`, or `restart_now`; `monitor_kill` terminates the process group; `monitor_config` reads, updates, or resets global defaults (`PLUGIN_DATA/monitor/config.json`).
-- **Delivery modes (`delivery`)**: `steer` (default, wakes the conversation via the sidecar), `inject` (queues non-waking inbox notices flushed on the next `SessionStart`/`PreInvocation` hook), and `followup` (waits until `RUN_STATE_IDLE` before waking). All `[agy-monitor]` output payloads are wrapped as untrusted observed data.
-- **Line filtering & flood throttling**: supports exact suppression (`ignore_stdout_lines`), regex suppression (`ignore_stdout_patterns`), and allowlist matching (`match_stdout_patterns`). By default, exceeding `flood_max_notices=30` notices within `flood_window_ms=60000` transitions the monitor to `throttled` to pause auto-delivery while continuing to capture full history and stderr logs (`PLUGIN_DATA/monitor/logs/`) for `monitor_output`.
-- **Restart survival & `agy-use` integration**: pairs with [`agy-use`](skills/agy-use/SKILL.md) to expose `agy-use monitor <start|list|output|kill|pause|resume|control|config>` on the CLI and in Python; `agy-use doctor` validates `monitor_available`, active counts, and state files; `agy-use restart` suspends active monitors to `PLUGIN_DATA/monitor/suspended.json` before quitting (recovering immediately on abort) and automatically resumes them within 30 minutes after the sidecar relaunches.
-
 ## Requirements and install
 
 Requires [uv](https://docs.astral.sh/uv/) to provision Python `3.14` and locked dependencies.
@@ -100,7 +87,6 @@ After updating, let active calls finish, reload the Python REPL server under **C
 ```sh
 cd agy-python-repl
 uv run --frozen --python 3.14 python -m unittest discover -s tests -v
-uv run --frozen --python 3.14 python -m unittest discover -s skills/agy-use/tests -v
 ```
 
 ## License

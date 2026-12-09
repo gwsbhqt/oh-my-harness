@@ -1,0 +1,12 @@
+{
+  "name": "agy-bridge",
+  "displayName": "AGY Bridge",
+  "version": "0.1.0",
+  "description": "Antigravity App Bridge sidecar, supervised background process monitors, and agy-use desktop session control.",
+  "license": "MIT",
+  "suggestedPrompts": [
+    "Monitor a long-running build or log stream and report updates automatically",
+    "List active background monitors for this conversation",
+    "Check Antigravity App Bridge sidecar health with agy-use doctor"
+  ]
+}

@@ -49,9 +49,6 @@ class StandaloneBundleTests(unittest.IsolatedAsyncioTestCase):
                 (bundle / "_bundled/vendor/PROVENANCE.md").read_bytes(),
                 (ROOT.parent / "python-repl-core/vendor/PROVENANCE.md").read_bytes(),
             )
-            sidecar = bundle / "sidecars" / "app-bridge"
-            manifest = json.loads((sidecar / "sidecar.json").read_text(encoding="utf-8"))
-            self.assertTrue((sidecar / manifest["args"][0]).is_file())
             plugin_name = json.loads((bundle / "plugin.json").read_text(encoding="utf-8"))["name"]
             config = json.loads((bundle / "mcp_config.json").read_text(encoding="utf-8"))
             server_name, = config["mcpServers"]
@@ -100,7 +97,7 @@ class StandaloneBundleTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result.structuredContent["result"], "42")
                 self.assertEqual(run_bundle_hook("PostToolUse", {"conversationId": "sample-session", "toolCall": call_1}), {})
 
-                followup = "[units + 1, any(s['import_name'] == 'agy_use' for s in await skills.list())]"
+                followup = "[units + 1, isinstance(await skills.list(), list)]"
                 call_2 = {"id": "bundle-2", "name": f"mcp_{plugin_name}_{server_name}_run", "args": {"code": followup}}
                 self.assertEqual(run_bundle_hook("PreToolUse", {"conversationId": "sample-session", "toolCall": call_2}), {"decision": "allow"})
                 result = await session.call_tool("run", {"code": followup})

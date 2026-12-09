@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""agy-use 的源码树入口；支持 -H/--host 与 use/pin/hosts 跨机路由。"""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import sys
+
+
+def _resolve_shared_root() -> Path:
+    env = os.environ.get("AGY_USE_SHARED_ROOT")
+    if env:
+        return Path(env).expanduser()
+    # In oh-my-harness layout: agy-bridge/skills/agy-use/scripts/agy-use -> skills/_shared
+    return Path(__file__).resolve().parents[4] / "skills" / "_shared"
+
+
+def _dispatch_remote_if_needed(argv: list[str]) -> tuple[list[str], int | None]:
+    args = list(argv)
+    local = args[:1] == ["--local"]
+    if local:
+        args = args[1:]
+    command = next((word for word in args if not word.startswith("-")), "")
+    prefix = args[: args.index(command)] if command else args
+    routed = any(
+        word in ("-H", "--host")
+        or word.startswith("--host=")
+        or (word.startswith("-H") and len(word) > 2)
+        for word in prefix
+    )
+    needs_shared = command in ("use", "pin", "hosts") or routed
+    if not local and not needs_shared:
+        state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+        pin = state / "agy-use/pin.json"
+        if pin.is_file():
+            settings = json.loads(pin.read_text(encoding="utf-8"))
+            if not isinstance(settings, dict) or (
+                "host" in settings and (not isinstance(settings["host"], str) or not settings["host"].strip())
+            ):
+                raise ValueError(f"Invalid default machine settings in {pin}")
+            needs_shared = settings.get("host", "local") != "local"
+    if not needs_shared:
+        return args, None
+    shared = _resolve_shared_root()
+    if not (shared / "agentkit/remote/__init__.py").is_file():
+        raise RuntimeError(
+            "Remote commands require the shared agentkit/remote package; "
+            "install skills/_shared alongside agy-bridge or set AGY_USE_SHARED_ROOT."
+        )
+    sys.path.insert(0, str(shared))
+    from agentkit.remote.target import dispatch
+
+    return dispatch("agy-use", argv)
+
+
+def main() -> int:
+    cap_args = sys.argv[1:]
+    if cap_args[:1] == ["--local"]:
+        cap_args = cap_args[1:]
+    if cap_args == ["--capabilities", "--json"]:
+        print(json.dumps({
+            "ok": True,
+            "tool": "agy-use",
+            "protocol": 1,
+            "features": ["local-routing", "doctor", "restart", "done-notify"],
+        }))
+        return 0
+    try:
+        args, code = _dispatch_remote_if_needed(sys.argv[1:])
+    except Exception as exc:
+        print(json.dumps({"ok": False, "error_code": "transport-failed", "error": str(exc)}, ensure_ascii=False))
+        print(f"agy-use: {exc}", file=sys.stderr)
+        return 1
+    if code is not None:
+        return code
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    from agy_use.cli import main as cli_main
+
+    return cli_main(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

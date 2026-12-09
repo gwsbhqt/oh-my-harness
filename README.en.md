@@ -123,7 +123,7 @@ Components are organized in four tiers and installed individually:
 | Component | Role | Docs |
 | --- | --- | --- |
 | **dsh-use** | Local socket, CLI, Python API, and MCP server for dispatch receipts, settled waits, and notices (includes `dsh-supervise`) | [README](archive/dsh-use/README.en.md) |
-| **agy-use** | Antigravity desktop session skill with local/remote SSH (`-H/--host`), completion callbacks (`--notify`), AGY Monitor control, and `doctor`/`restart` | [Skill Guide](agy-python-repl/skills/agy-use/SKILL.md) |
+| **agy-use** | Antigravity desktop session skill with local/remote SSH (`-H/--host`), completion callbacks (`--notify`), AGY Monitor control, and `doctor`/`restart` | [Skill Guide](agy-bridge/skills/agy-use/SKILL.md) |
 | **dsh-monitor** | Producer-driven background event wakeups so agents watch builds and logs without polling | [README](archive/dsh-monitor/README.en.md) |
 | **dsh-session-link** | Compact cross-session pointers that fetch turns and search hits on demand | [README](archive/dsh-session-link/README.en.md) |
 

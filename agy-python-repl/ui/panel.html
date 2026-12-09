@@ -46,9 +46,6 @@
   <section aria-labelledby="kernels-title">
     <h2 id="kernels-title">Active kernels</h2><div id="kernels"></div>
   </section>
-  <section aria-labelledby="monitors-title">
-    <h2 id="monitors-title">Monitors</h2><div id="monitors"></div>
-  </section>
   <section aria-labelledby="history-title">
     <div class="row"><h2 id="history-title">Recent cells</h2>
       <label id="filter-label" hidden><span id="filter-text">Kernel</span> <select id="filter"></select></label></div>
@@ -256,59 +253,6 @@
       card.append(actions, detail);
       return card;
     }
-    function monitorCard(mon) {
-      const card = element("article");
-      const heading = element("div", undefined, "row");
-      const flags = [mon.status || "unknown", `${mon.lines ?? 0} lines`];
-      if (mon.paused) flags.push("paused");
-      if (mon.throttled) flags.push("throttled");
-      heading.append(element("h3", mon.label || mon.id), element("span", flags.join(" · "), "muted"));
-      const meta = [mon.id, mon.delivery || "steer"];
-      if (mon.host) meta.push(mon.host);
-      if (mon.cwd) meta.push(mon.cwd);
-      card.append(heading, element("p", meta.join(" · "), "muted"), element("code", mon.command || ""));
-      if (!host.supports("serverTools")) return card;
-      const actions = element("div", undefined, "actions");
-      const detail = element("div", undefined, "names");
-      detail.setAttribute("aria-live", "polite");
-      const active = mon.status === "starting" || mon.status === "running" || mon.status === "restarting";
-      async function runMonitorAction(action) {
-        const key = `mon:${mon.id}`;
-        if (busy.has(key)) return;
-        busy.add(key);
-        byId("status").textContent = "";
-        for (const item of actions.children) item.disabled = true;
-        try {
-          const result = unpack(await host.tool("app_monitor_action", { action, monitor_id: mon.id }));
-          if (result.ok === false) throw new Error(result.error || `Monitor ${action} failed.`);
-          if (action === "output") {
-            const lines = Array.isArray(result.lines) ? result.lines.map((row) => row.text ?? String(row)) : [];
-            detail.textContent = lines.length ? lines.join("\n") : "(no output)";
-            return;
-          }
-          try {
-            await refresh();
-          } finally {
-            byId("status").textContent = `Monitor ${mon.id}: ${action}.`;
-          }
-        } finally {
-          busy.delete(key);
-          for (const item of actions.children) item.disabled = false;
-        }
-      }
-      const controls = [["output", "Output"]];
-      if (active) {
-        controls.push(mon.paused || mon.throttled ? ["resume", "Resume"] : ["pause", "Pause"]);
-        controls.push(["kill", "Kill"]);
-      }
-      for (const [action, label] of controls) {
-        const control = button(label, () => runMonitorAction(action));
-        control.dataset.action = action;
-        actions.append(control);
-      }
-      card.append(actions, detail);
-      return card;
-    }
     function emptyHistoryMessage(selected) {
       if (!selected) return host.supports("serverTools") ? "No cells executed yet." : "No cells in this overview.";
       if (!host.supports("serverTools")) {
@@ -356,12 +300,6 @@
       overview = data;
       byId("kernels").replaceChildren(...data.kernels.map(kernelCard));
       if (!data.kernels.length) byId("kernels").append(element("p", "No active kernels yet.", "muted"));
-      const monitorsEl = byId("monitors");
-      if (monitorsEl) {
-        const monitors = Array.isArray(data.monitors) ? data.monitors : [];
-        monitorsEl.replaceChildren(...monitors.map(monitorCard));
-        if (!monitors.length) monitorsEl.append(element("p", "No monitors.", "muted"));
-      }
       const canQuery = host.supports("serverTools");
       const known = canQuery
         ? [...data.kernels.map((kernel) => kernel.name), ...(Array.isArray(data.history_kernels) ? data.history_kernels : [])]

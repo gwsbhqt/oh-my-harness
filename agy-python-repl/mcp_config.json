@@ -7,8 +7,7 @@
         "--conversation"
       ],
       "tools": {
-        "run": { "eager": true },
-        "monitor": { "eager": true }
+        "run": { "eager": true }
       }
     }
   }
