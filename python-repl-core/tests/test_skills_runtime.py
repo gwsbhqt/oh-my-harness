@@ -336,6 +336,17 @@ class SkillsImportGuardTests(unittest.TestCase):
         self.assertEqual(legacy_doc["doc_path"], str(legacy / "PYSKILL.md"))
         self.assertIn("# py", legacy_doc["documentation"])
 
+    def test_dotted_skill_lookup_and_close_skill_name_hints(self) -> None:
+        with self.assertRaisesRegex(KeyError, r"looks like '<skill>\.<attr>'") as err:
+            asyncio.run(self.skills_ns.describe("fixture-reader.read_sample"))
+        msg = str(err.exception)
+        self.assertIn("await skills.describe('fixture-reader')", msg)
+        self.assertIn("dir(skills.fixture_reader)", msg)
+
+        with self.assertRaisesRegex(AttributeError, "Did you mean: fixture_reader") as err2:
+            self.skills_ns.fixture_readr
+        self.assertIn("await skills.list()", str(err2.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

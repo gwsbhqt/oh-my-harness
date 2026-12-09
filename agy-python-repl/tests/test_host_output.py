@@ -583,6 +583,17 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("check its receipt or destination", text)
         unrelated = render_run_code({"status": "error", "error": {"ename": "TypeError", "evalue": "invalid index type"}})
         self.assertNotIn("check its receipt", unrelated)
+        self.assertNotIn("inspect.signature", unrelated)
+        sig_err = render_run_code({
+            "status": "error",
+            "error": {"ename": "TypeError", "evalue": "foo() got an unexpected keyword argument 'bar'"},
+        })
+        self.assertIn("inspect.signature", sig_err)
+        attr_err = render_run_code({
+            "status": "error",
+            "error": {"ename": "AttributeError", "evalue": "module 'browser_use' has no attribute 'page_text'"},
+        })
+        self.assertIn("dir(<obj>)", attr_err)
         self.assertIn("No capture path", render_run_code({"status": "ok", "truncated": True}))
         self.assertIn("could not be confirmed", render_run_code({"status": "ok", "restored": {}}))
         indexed = {"directory": "/example/captures", "files": ["cell_stdout.txt", "cell_result.txt"]}

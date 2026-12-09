@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import builtins
+import difflib
 import importlib
 import importlib.util
 import sys
@@ -170,7 +171,9 @@ class _SkillsNamespace:
             raise AttributeError(self._failure(name, name))
         if name in self._loaded:
             return self._loaded[name]
-        raise AttributeError(f"No Python skill named {name!r}. {_SKILL_LOOKUP_HINT}")
+        matches = difflib.get_close_matches(name.replace("-", "_"), sorted(self._entries), n=3, cutoff=0.45)
+        did_you_mean = f" Did you mean: {', '.join(matches)}?" if matches else ""
+        raise AttributeError(f"No Python skill named {name!r}.{did_you_mean} {_SKILL_LOOKUP_HINT}")
 
     def _failure(self, key: str, display_name: str) -> str:
         if self._entries[key].get("document_error"):
@@ -219,6 +222,15 @@ class _SkillsNamespace:
             raise KeyError(f"Skill {import_name!r} was not loaded due to duplicate definitions of {key!r}")
         entry = self._entries.get(key)
         if entry is None or import_name not in (entry["name"], entry["import_name"]):
+            if "." in import_name:
+                prefix = import_name.split(".", 1)[0]
+                base_entry = self._entries.get(prefix.replace("-", "_"))
+                if base_entry is not None and prefix in (base_entry["name"], base_entry["import_name"]):
+                    raise KeyError(
+                        f"Unknown skill {import_name!r} (looks like '<skill>.<attr>'). "
+                        f"Pass the skill name only to await skills.describe({base_entry['name']!r}); "
+                        f"inspect attributes via dir(skills.{base_entry['import_name']}) or inspect.signature()."
+                    )
             raise KeyError(f"Unknown skill {import_name!r}. {_SKILL_LOOKUP_HINT}")
         return entry
 

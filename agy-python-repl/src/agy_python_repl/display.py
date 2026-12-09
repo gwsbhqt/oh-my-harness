@@ -240,6 +240,16 @@ def render_run_code(receipt: dict[str, Any]) -> str:
     ):
         parts.append("Python evaluated the expression before attempting to await its result. "
                      "Before repeating a call that writes data, check its receipt or destination for an existing entry.")
+    elif error.get("ename") == "TypeError" and re.search(
+        r"got an unexpected keyword argument|missing \d+ required .*argument|takes \d+ positional argument",
+        error.get("evalue", ""),
+    ):
+        parts.append("Check signature with inspect.signature(<fn>) or await skills.describe('<skill>') instead of guessing arguments.")
+    elif error.get("ename") == "AttributeError" and re.search(
+        r"(?:module|type object|'[^']+' object) (?:'[^']+' )?has no attribute '[^']+'",
+        error.get("evalue", ""),
+    ):
+        parts.append("Check real attributes with dir(<obj>) or await skills.describe('<skill>') instead of guessing names.")
     if hint := receipt.get("reuse_hint"):
         parts.append(f"Hint: {' '.join(hint.split())}")
     return _join(parts)
