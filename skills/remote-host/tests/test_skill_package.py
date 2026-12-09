@@ -156,6 +156,8 @@ class Results(SkillCase):
         r = self.run_(remote_host.run("x", host="mini", quiet=True))
         self.assertEqual(r.out, "out line\n")
         self.assertEqual(r.err, "err line\n")
+        self.assertEqual(r.stdout, r.out)
+        self.assertEqual(r.stderr, r.err)
         self.assertEqual(r.text, "out line\nerr line\n")
         self.assertEqual(r.lines, ["out line"])
 

@@ -241,11 +241,17 @@ class SnapshotStoreTests(unittest.TestCase):
             "TypeError: cannot pickle '_io.TextIOWrapper' object",
             "TypeError: cannot pickle '_io.BufferedReader' object",
             "TypeError: cannot pickle 'io.IOBase' object",
+            "TypeError: cannot pickle 'socket' object",
+            "TypeError: cannot pickle '_socket.socket' object",
+            "TypeError: cannot pickle 'ssl.SSLSocket' object",
+            "TypeError: cannot pickle 'sqlite3.Connection' object",
+            "TypeError: cannot pickle 'sqlite3.Cursor' object",
+            "TypeError: cannot pickle '_thread.lock' object",
         ):
             self.assertTrue(is_ephemeral_skip_reason(reason), reason)
 
         for reason in (
-            "TypeError: cannot pickle 'sqlite3.Connection' object",
+            "TypeError: cannot pickle 'CustomThing' object",
             "TypeError: custom state error",
             "NameError: name 'Sequence' is not defined",
             "exceeds max variable bytes",
@@ -255,13 +261,15 @@ class SnapshotStoreTests(unittest.TestCase):
         records = [
             {"name": "m", "reason": "TypeError: cannot pickle 're.Match' object"},
             {"name": "reader", "reason": "TypeError: cannot pickle '_csv.reader' object"},
+            {"name": "sock", "reason": "TypeError: cannot pickle 'socket' object"},
             {"name": "_conn", "reason": "TypeError: cannot pickle 'sqlite3.Connection' object"},
             {"name": "conn", "reason": "TypeError: cannot pickle 'sqlite3.Connection' object"},
+            {"name": "custom", "reason": "TypeError: cannot pickle 'CustomThing' object"},
             {"name": "fn", "reason": "NameError: name 'Sequence' is not defined"},
         ]
         self.assertEqual(
             [item["name"] for item in filter_actionable_skipped(records)],
-            ["conn", "fn"],
+            ["custom", "fn"],
         )
 
     def test_compact_snapshot_cleans_dangling_and_stale_publishing_links(self):

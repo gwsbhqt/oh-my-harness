@@ -26,6 +26,11 @@ _EPHEMERAL_SKIP_REASON_RE = re.compile(
     r"|coroutine"
     r"|_io\.(?:TextIOWrapper|BufferedReader|BufferedWriter|BufferedRandom|FileIO)"
     r"|io\.IOBase"
+    r"|socket"
+    r"|_socket\.socket"
+    r"|ssl\.SSLSocket"
+    r"|sqlite3\.(?:Connection|Cursor)"
+    r"|_thread\.lock"
     r")' object$"
 )
 _registered = None

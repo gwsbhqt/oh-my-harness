@@ -77,6 +77,16 @@ class Result:
         return out + self.err
 
     @property
+    def stdout(self) -> str:
+        """stdout 原文（兼容习惯读 .stdout 的调用方）。"""
+        return self.out
+
+    @property
+    def stderr(self) -> str:
+        """stderr 原文（兼容习惯读 .stderr 的调用方）。"""
+        return self.err
+
+    @property
     def lines(self) -> list[str]:
         """stdout 的非空行——`remote-host screenshot` 这类「最后一行是路径」的输出直接取用。"""
         return [line for line in self.out.splitlines() if line.strip()]

@@ -252,6 +252,35 @@ def test_validate_supports_nullable_and_composite_live_schemas():
     validate({"x": [1, "a"]}, {"type": "object", "properties": {"x": {"type": "array", "items": True}}}, "loose")
 
 
+def test_call_coerces_integer_refs_to_strings():
+    from browser_use.browser import Browser, _normalize_ref_args
+
+    assert _normalize_ref_args({"ref": 12, "sourceRef": 3, "targetRef": 4}) == {
+        "ref": "12", "sourceRef": "3", "targetRef": "4",
+    }
+    assert _normalize_ref_args({"ref": True}) == {"ref": True}
+
+    seen = []
+
+    class FakeChrome:
+        async def call(self, name, args):
+            seen.append((name, args))
+            return {"content": [{"type": "text", "text": "ok"}]}
+
+        async def aclose(self):
+            return None
+
+    async def run():
+        b = Browser("chrome")
+        b._chrome = FakeChrome()
+        await b.call("page_click", tabId="t1", ref=12)
+        with pytest.raises(BrowserError, match="expects string"):
+            await b.call("page_click", tabId="t1", ref=True)
+
+    asyncio.run(run())
+    assert seen == [("page_click", {"tabId": "t1", "ref": "12"})]
+
+
 def test_entrypoint_tools_and_server_version(monkeypatch, capsys):
     from browser_use import entrypoint
 

@@ -40,6 +40,21 @@ class _ToolsAccessor:
         return instance._instance_tools
 
 
+_REF_KEYS = ("ref", "sourceRef", "targetRef")
+
+
+def _normalize_ref_args(arguments: dict) -> dict:
+    changed = False
+    for key in _REF_KEYS:
+        val = arguments.get(key)
+        if isinstance(val, int) and not isinstance(val, bool):
+            if not changed:
+                arguments = dict(arguments)
+                changed = True
+            arguments[key] = str(val)
+    return arguments
+
+
 class Browser:
     """Bind a task to one browser. Hold the object while using its tab IDs and refs."""
 
@@ -241,6 +256,7 @@ class Browser:
         """Run one tool against this browser. Submitted operations are never replayed."""
         if self._closed:
             raise BrowserError("session_closed", "This browser session is closed")
+        arguments = _normalize_ref_args(arguments)
         if self._chrome is not None or name in DEBUG_SCHEMAS or name in FILE_TOOLS:
             if name not in SCHEMAS:
                 raise BrowserError("unknown_tool", f"Unknown browser tool {name}")
@@ -291,7 +307,7 @@ class Browser:
             try:
                 if name not in CONTROL_SCHEMAS or not name.startswith("page_") or name == "page_batch":
                     raise BrowserError("invalid_arguments", f"Cannot run {name} in a page batch")
-                args = {**step.get("arguments", {}), "tabId": tab}
+                args = _normalize_ref_args({**step.get("arguments", {}), "tabId": tab})
                 validate(args, CONTROL_SCHEMAS[name], name)
                 result = mcp_result(await self._chrome.call(name, args))
                 for block in result["content"]:
