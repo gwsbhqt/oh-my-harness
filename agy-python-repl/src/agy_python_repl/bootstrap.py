@@ -46,6 +46,7 @@ from agy_python_repl.inspect_tools import (
     outline as _outline_impl,
     profile as _profile_impl,
     read_many as _read_many_impl,
+    read_symbol as _read_symbol_impl,
 )
 
 SKILL_RETRY_MIME = "application/vnd.agy-python-repl.skill-retry+json"
@@ -331,6 +332,7 @@ _HELP_TOPICS: dict[str, str] = {
         "  repl.vars(query='') / repl.helpers(query='') / repl.preview(v) / repl.size(v, details=False)\n"
         "  repl.prune(*names, keep=None, prefix=None, dry_run=False) -> drop scratch or unlisted user variables\n"
         "  await repl.outline(target, include_private=False, max_files=100) -> AST/symbol/heading/key outline\n"
+        "  await repl.read_symbol(path, name, include_private=True, max_lines=200) -> locate & read symbol body\n"
         "  await repl.read_many(paths_or_slices, offset=1, limit=200, concurrency=16) -> .files, .errors (paths, glob/grep, or {path: (start, end) | [(start, end), ...]})\n"
         "  await repl.edit_many(edits, best_effort=False) -> atomic multi-file pre-flight edit (.files, .errors, .diff)\n"
         "  repl.profile(value, max_cols=30, top_k=5) -> schema, nulls, min/median/max, top values"
@@ -381,7 +383,7 @@ class _ReplHelper:
     """Kernel inspection, helper listing, package installation and recovery copies.
 
     Sync or await: vars, preview, helpers, size, help, profile, prune.
-    Async (use await): read_many, edit_many, outline, require_complete, install, restore_binding,
+    Async (use await): read_many, read_symbol, edit_many, outline, require_complete, install, restore_binding,
     save_copy, list_copies, read_copy.
     """
 
@@ -393,7 +395,7 @@ class _ReplHelper:
         return (
             "<repl: sync/await vars(query='') preview(value) helpers(query='') size(value, details=False) "
             "help(topic='') profile(value) prune(*names, keep=None, prefix=None); "
-            "await read_many(paths) edit_many(edits) outline(target) require_complete(receipt) "
+            "await read_many(paths) read_symbol(path, name) edit_many(edits) outline(target) require_complete(receipt) "
             "install(*specs) restore_binding(name) save_copy(*variable_names) list_copies() read_copy(copy_id)>"
         )
 
@@ -624,6 +626,17 @@ class _ReplHelper:
     ) -> dict[str, Any]:
         """Async (await): extract compact AST/symbol/heading/key outlines for a file, directory, or glob/grep result."""
         return await _outline_impl(target, include_private=include_private, max_files=max_files)
+
+    async def read_symbol(
+        self,
+        path: Any,
+        name: str,
+        *,
+        include_private: bool = True,
+        max_lines: int = 200,
+    ) -> dict[str, Any]:
+        """Async (await): locate a symbol via outline and read its body slice."""
+        return await _read_symbol_impl(path, name, include_private=include_private, max_lines=max_lines)
 
     def profile(
         self,

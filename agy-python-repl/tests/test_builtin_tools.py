@@ -1367,3 +1367,30 @@ short_ok = await repl.require_complete(await bash("printf ok"))
         res = await tools["bash"]("echo safe # allow-destructive", workdir=self.workspace, env=env)
         self.assertTrue(res.ok, res.errors())
 
+    async def test_grep_skips_noise_files_by_default(self) -> None:
+        tools = create_builtin_tools(capture_dir=self.data / "captures")
+        (self.workspace / "app.py").write_text("needle_token = 1\n", encoding="utf-8")
+        (self.workspace / "package-lock.json").write_text('{"needle_token": true}\n', encoding="utf-8")
+        (self.workspace / "bundle.min.js").write_text("var needle_token=1;\n", encoding="utf-8")
+        (self.workspace / "app.js.map").write_text('{"sources":["needle_token"]}\n', encoding="utf-8")
+
+        res = await tools["grep"]("needle_token", path=self.workspace)
+        self.assertEqual([Path(m["path"]).name for m in res["matches"]], ["app.py"])
+
+        inc = await tools["grep"]("needle_token", path=self.workspace, include="package-lock.json")
+        self.assertEqual([Path(m["path"]).name for m in inc["matches"]], ["package-lock.json"])
+
+        single = await tools["grep"]("needle_token", path=self.workspace / "bundle.min.js")
+        self.assertEqual([Path(m["path"]).name for m in single["matches"]], ["bundle.min.js"])
+
+        all_scope = await tools["grep"]("needle_token", path=self.workspace, scope="all")
+        self.assertEqual(
+            sorted(Path(m["path"]).name for m in all_scope["matches"]),
+            ["app.js.map", "app.py", "bundle.min.js", "package-lock.json"],
+        )
+
+        with patch("agy_python_repl.builtin_tools.shutil.which", return_value=None):
+            py_res = await tools["grep"]("needle_token", path=self.workspace)
+            self.assertEqual([Path(m["path"]).name for m in py_res["matches"]], ["app.py"])
+
+

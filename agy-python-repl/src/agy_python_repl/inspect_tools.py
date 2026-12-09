@@ -211,6 +211,24 @@ class _ReadManyResult(_ToolResult):
         return "\n".join(lines)
 
 
+class _ReadSymbolResult(_ToolResult):
+    __slots__ = ()
+
+    def _render(self) -> str:
+        syms = self["symbols"]
+        lines = self["lines"]
+        header = (
+            f"── read_symbol · {self['path']} · {len(syms)} match(es) · "
+            f"{len(lines)}/{self['totalLines']} lines (view of a dict) ──"
+        )
+        out = [header]
+        for entry in lines[:120]:
+            out.append(f"  L{entry['number']}: {entry['text']}")
+        if len(lines) > 120:
+            out.append(f"  … +{len(lines) - 120} more lines in r.text")
+        return "\n".join(out)
+
+
 class _OutlineResult(_ToolResult):
     __slots__ = ()
 
@@ -702,6 +720,92 @@ async def outline(
     return await asyncio.to_thread(_run)
 
 
+def _flatten_outline(items: list[dict[str, Any]]) -> list[tuple[dict[str, Any], str | None]]:
+    flat: list[tuple[dict[str, Any], str | None]] = []
+    for sym in items:
+        flat.append((sym, None))
+        for child in sym.get("children", ()):
+            flat.append((child, sym["name"]))
+    return flat
+
+
+async def read_symbol(
+    path: Any,
+    name: str,
+    *,
+    include_private: bool = True,
+    max_lines: int = 200,
+) -> _ReadSymbolResult:
+    """Outline a file, locate a symbol by name (or Class.method), and read its body slice."""
+    if not isinstance(name, str) or not name.strip():
+        raise ToolCallError("read_symbol", "name must be a non-empty string")
+    if type(max_lines) is not int or max_lines < 1:
+        raise ToolCallError("read_symbol", "max_lines must be a positive integer")
+    capped_max = min(max_lines, _MAX_READ_LIMIT)
+    target = _resolve_path(path, "read_symbol", absolute=False)
+    if not target.is_file():
+        raise ToolCallError("read_symbol", f"Not a file: {target}")
+    try:
+        items = await asyncio.to_thread(_extract_outline_file, target, include_private)
+    except (OSError, ValueError) as exc:
+        raise ToolCallError("read_symbol", str(exc)) from None
+
+    flat = _flatten_outline(items)
+    exact: list[tuple[int, dict[str, Any], str | None]] = []
+    suffix: list[tuple[int, dict[str, Any], str | None]] = []
+    available: list[str] = []
+    for idx, (sym, parent) in enumerate(flat):
+        full = f"{parent}.{sym['name']}" if parent else sym["name"]
+        available.append(full)
+        if full == name or (parent is None and sym["name"] == name):
+            exact.append((idx, sym, parent))
+        elif parent is not None and sym["name"] == name:
+            suffix.append((idx, sym, parent))
+
+    matched = exact or suffix
+    if not matched:
+        preview = ", ".join(available[:15])
+        more = f" (+{len(available) - 15} more)" if len(available) > 15 else ""
+        raise ToolCallError(
+            "read_symbol",
+            f"Symbol {name!r} not found in {target}; available: {preview or '(none)'}{more}",
+        )
+
+    ranges: list[tuple[int, int]] = []
+    matched_meta: list[dict[str, Any]] = []
+    for idx, sym, parent in matched:
+        start = sym["line"]
+        end = sym.get("endLine", start)
+        if end <= start:
+            next_line = None
+            for next_sym, _ in flat[idx + 1:]:
+                if next_sym["line"] > start:
+                    next_line = next_sym["line"]
+                    break
+            end = (next_line - 1) if next_line is not None else (start + capped_max - 1)
+        end = max(start, min(end, start + capped_max - 1))
+        ranges.append((start, end))
+        meta = dict(sym)
+        meta.pop("children", None)
+        if parent:
+            meta["parent"] = parent
+        meta["endLine"] = end
+        matched_meta.append(meta)
+
+    rm = await read_many({str(target): ranges})
+    if rm["errors"]:
+        raise ToolCallError("read_symbol", next(iter(rm["errors"].values())))
+    page = rm["files"][str(target)]
+    return _ReadSymbolResult(
+        path=str(target),
+        symbol=name,
+        symbols=_wrap_nested(matched_meta),
+        lines=page["lines"],
+        text=page["text"],
+        totalLines=page["totalLines"],
+    )
+
+
 def _value_stats(values: list[Any], *, top_k: int) -> dict[str, Any]:
     type_counts: Counter[str] = Counter()
     nulls = 0
@@ -847,4 +951,4 @@ def profile(value: Any, *, max_cols: int = 30, top_k: int = 5) -> _ProfileResult
     return _ProfileResult(kind="scalar", type=type(value).__name__, count=1, sample=_short_val(value, 120))
 
 
-INSPECT_RESULT_DICT_TYPES = (_ReadManyFiles, _ReadManyResult, _OutlineResult, _ProfileResult)
+INSPECT_RESULT_DICT_TYPES = (_ReadManyFiles, _ReadManyResult, _ReadSymbolResult, _OutlineResult, _ProfileResult)

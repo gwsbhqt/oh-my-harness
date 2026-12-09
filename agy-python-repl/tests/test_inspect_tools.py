@@ -402,5 +402,38 @@ class InspectToolsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reloaded["result"], "(2, 4, True)")
 
 
+
+    async def test_read_symbol(self) -> None:
+        src_dir = self.workspace / "sym_pkg"
+        src_dir.mkdir(parents=True, exist_ok=True)
+        (src_dir / "mod.py").write_text(
+            "def _helper():\n    return 1\n\n"
+            "class Greeter:\n    def hello(self, who):\n        return f'hi {who}'\n\n"
+            "def top_fn():\n    return Greeter().hello('world')\n",
+            encoding="utf-8",
+        )
+        (src_dir / "widget.ts").write_text(
+            "export const buildWidget = (id: string) => {\n  return { id };\n}\n\n"
+            "export function renderWidget() {\n  return 'ok';\n}\n",
+            encoding="utf-8",
+        )
+        manager = self.new_manager()
+        res = await manager.run_code(
+            "r1 = await repl.read_symbol('sym_pkg/mod.py', 'Greeter.hello')\n"
+            "r2 = await repl.read_symbol('sym_pkg/mod.py', 'hello')\n"
+            "r3 = await repl.read_symbol('sym_pkg/mod.py', '_helper')\n"
+            "r4 = await repl.read_symbol('sym_pkg/widget.ts', 'buildWidget')\n"
+            "err = None\n"
+            "try:\n    await repl.read_symbol('sym_pkg/mod.py', 'missing_sym')\n"
+            "except ToolCallError as exc:\n    err = str(exc)\n"
+            "('hi {who}' in r1.text and r2.text == r1.text, '_helper' in r3.text, "
+            "'return { id }' in r4.text and 'renderWidget' not in r4.text, "
+            "err is not None and 'Greeter.hello' in err, 'read_symbol' in repr(r1))",
+            cwd=self.workspace,
+        )
+        self.assertEqual(res["status"], "ok", res)
+        self.assertEqual(res["result"], "(True, True, True, True, True)")
+
+
 if __name__ == "__main__":
     unittest.main()

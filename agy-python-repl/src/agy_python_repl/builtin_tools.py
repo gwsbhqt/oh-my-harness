@@ -32,7 +32,16 @@ from .command_guards import check_all_command_guards
 _IGNORED_DIRS = frozenset({".git", "node_modules", ".venv", "site-packages", "__pycache__",
                            ".mypy_cache", ".pytest_cache", ".ruff_cache", ".tox",
                            "build", "dist", "target", ".next", ".nuxt"})
+_IGNORED_GREP_GLOBS = (
+    "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "uv.lock", "Cargo.lock",
+    "poetry.lock", "composer.lock", "Gemfile.lock", "bun.lock", "bun.lockb",
+    "*.min.js", "*.min.css", "*.min.mjs", "*.map",
+)
 _GREP_IGNORE_MARKERS = frozenset({".git", ".gitignore", ".ignore", ".rgignore"})
+
+
+def _is_ignored_grep_file(name: str) -> bool:
+    return any(fnmatch.fnmatchcase(name, pat) for pat in _IGNORED_GREP_GLOBS)
 _GREP_NEEDS_RG = "Applying ignore files requires ripgrep (rg); use scope='all' to include ignored files"
 _GREP_SHOW = 250
 _GREP_MAX_BYTES = 10 * 1024 * 1024
@@ -1885,9 +1894,12 @@ async def _grep_impl(payload: dict[str, Any]) -> _GrepResult:
             raise ToolCallError("grep", _GREP_NEEDS_RG)
         files = _walk_files(target, skipped, errors, normal_fallback=normal) if is_directory else [target]
         retained_bytes = 0
+        filter_noise = is_directory and scope == "normal" and include is None
         for path in files:
             if is_directory:
                 if path.is_symlink() or (include and not _path_matches(path.relative_to(target), include)):
+                    continue
+                if filter_noise and _is_ignored_grep_file(path.name):
                     continue
             try:
                 if not stat.S_ISREG(path.stat().st_mode):
@@ -1916,6 +1928,9 @@ async def _grep_impl(payload: dict[str, Any]) -> _GrepResult:
             traversal.extend(["--hidden", "--no-ignore"])
         for directory in sorted(skipped):
             traversal.extend(["--glob", f"!**/{directory}"])
+        if is_directory and scope == "normal" and include is None:
+            for glob_pat in _IGNORED_GREP_GLOBS:
+                traversal.extend(["--glob", f"!{glob_pat}"])
         search = ["--json", "--max-count", str(limit + 1)]
         if not case_sensitive:
             search.append("--ignore-case")
