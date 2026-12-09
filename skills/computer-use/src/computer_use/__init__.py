@@ -57,7 +57,7 @@ def _normalize_window(window):
 
 
 def _scope(value=None):
-    value = value if value is not None else (_task_scope.get() or os.environ.get("COMPUTER_USE_CONTEXT_ID") or os.environ.get("DSH_SESSION_ID") or _PROCESS_SCOPE)
+    value = value if value is not None else (_task_scope.get() or os.environ.get("COMPUTER_USE_CONTEXT_ID") or _PROCESS_SCOPE)
     if not isinstance(value, str) or not value or len(value.encode()) > 256 or any(c in value for c in "\n\r\0"):
         raise ValueError("scope 需要非空任务名，最多256字节且不含换行")
     return value

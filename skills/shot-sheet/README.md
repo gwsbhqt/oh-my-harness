@@ -4,7 +4,7 @@
 
 [← oh-my-harness](../../README.md)
 
-把多张截图排成带标题和编号的审查图、制作改前改后对比图、绘制编号红框，或按时间从 GIF 与视频抽帧拼图。纯本机运行，不上传素材，也不依赖浏览器、桌面应用或 DSH 实例。
+把多张截图排成带标题和编号的审查图、制作改前改后对比图、绘制编号红框，或按时间从 GIF 与视频抽帧拼图。纯本机运行，不上传素材，也不依赖浏览器或桌面应用。
 
 ## 安装与入口
 
@@ -24,7 +24,7 @@ uv run --project skills/shot-sheet shot-sheet --help
 uv run --script skills/shot-sheet/scripts/shot-sheet --help
 ```
 
-Agent 使用时将其加入宿主技能路径：Python 内核读 [PYSKILL.md](PYSKILL.md) 并调用 `skills.shot_sheet`（DSH 与 Antigravity 内核会自动准备 Pillow 10+）；命令行助手读 [SKILL.md](SKILL.md)。普通 Python 项目安装后可直接 `import shot_sheet`。
+Agent 使用时将其加入宿主技能路径：Python 内核读 [PYSKILL.md](PYSKILL.md) 并调用 `skills.shot_sheet`（Antigravity 的 Python 内核会自动准备 Pillow 10+）；命令行助手读 [SKILL.md](SKILL.md)。普通 Python 项目安装后可直接 `import shot_sheet`。
 
 ## 常用操作
 

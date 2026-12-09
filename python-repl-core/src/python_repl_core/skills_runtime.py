@@ -37,6 +37,24 @@ class _SkillsNamespace:
         self._prepare_dependencies = prepare_dependencies or partial(prepare_skill_dependencies, environment=None)
 
     @staticmethod
+    def _unlink_bytecode(mod: Any) -> None:
+        candidates: set[Path] = set()
+        cached = getattr(mod, "__cached__", None)
+        if isinstance(cached, str) and cached:
+            candidates.add(Path(cached))
+        mod_file = getattr(mod, "__file__", None)
+        if isinstance(mod_file, str) and mod_file.endswith(".py"):
+            try:
+                candidates.add(Path(importlib.util.cache_from_source(mod_file)))
+            except (NotImplementedError, ValueError):
+                pass
+        for path in candidates:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    @staticmethod
     def _source_tree_mtime(source_root: str, import_name: str) -> float:
         root = Path(source_root)
         pkg_dir = root / import_name
@@ -249,13 +267,15 @@ class _SkillsNamespace:
                 return False
             return bool(rel.parts) and rel.parts[0].startswith("_")
 
-        evicted = sorted(
-            name
+        evicted_items = [
+            (name, mod)
             for name, mod in list(sys.modules.items())
             if name == key or name.startswith(f"{key}.") or _is_private_helper(mod)
-        )
-        for mod_name in evicted:
+        ]
+        evicted = sorted(name for name, _ in evicted_items)
+        for mod_name, mod in evicted_items:
             sys.modules.pop(mod_name, None)
+            self._unlink_bytecode(mod)
         self._loaded.pop(key, None)
         self._loaded_mtimes.pop(key, None)
         self._failed.pop(key, None)

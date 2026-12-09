@@ -93,7 +93,7 @@ Python `App` 自动保存和使用凭证；独立函数传 `snapshot=s.snapshot`
 ## 权限
 
 授权对象是**运行 agent 的那个宿主应用**（不是 `computer-use` 自己——未签名二进制继承宿主的授权）。
-权限随机器和宿主变化，不用旧的“已授权宿主”名单代替现场检查。DSH 内可先跑 `computer-use --local perms --json`，再在计算器验证取态、AX 点击、后台键盘和窗口截图；本机这条链已跑通。其他宿主与远端仍须各自检查。三项权限，用途不同：
+权限随机器和宿主变化，不用旧的“已授权宿主”名单代替现场检查。本机可先跑 `computer-use --local perms --json`，再在计算器验证取态、AX 点击、后台键盘和窗口截图；其他宿主与远端仍须各自检查。三项权限，用途不同：
 
 | 权限（系统设置 → 隐私与安全性） | 管什么 | 缺了会怎样 |
 |---|---|---|
@@ -118,7 +118,7 @@ computer-use -H laptop perms --request --json  # 触发远端三项系统授权�
 # Python：await skills.computer_use.perms(host="laptop", request=True)
 ```
 
-SSH 执行时，系统可能把授权归到 `/usr/libexec/sshd-keygen-wrapper`。以系统实际显示和重新运行 `perms` 的结果为准；屏幕录制列表没有该条目时，可由用户点“＋”添加这个系统入口。不要把给 DSH、终端或 Snipaste 的授权当成 SSH 已授权，也不要替用户操作授权框。
+SSH 执行时，系统可能把授权归到 `/usr/libexec/sshd-keygen-wrapper`。以系统实际显示和重新运行 `perms` 的结果为准；屏幕录制列表没有该条目时，可由用户点“＋”添加这个系统入口。不要把给终端或桌面应用的授权当成 SSH 已授权，也不要替用户操作授权框。
 
 注：`perms` 里的屏幕录制自检在部分宿主下会误报 `false`（本机 pa daemon 就是），
 以 `computer-use shot <app>` 能否出图为准。换宿主（换终端、换 agent runtime）需要重新授权。

@@ -16,7 +16,7 @@ from pathlib import Path
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from agy_python_repl.session_routing import LEGACY_SERVER_NAME, SERVER_NAME
+from agy_python_repl.session_routing import SERVER_NAME
 
 ROOT = Path(__file__).resolve().parents[1]
 CONV_A = "00000000-0000-4000-8000-0000000000aa"
@@ -271,23 +271,15 @@ class SessionRoutingTests(unittest.IsolatedAsyncioTestCase):
                 result = await independent.call_tool("run", {"kernel": name, "code": "value"})
                 self.assertEqual(result.structuredContent["result"], str(count))
 
-    def test_legacy_server_and_invalid_identity_are_denied_before_dispatch(self):
-        from agy_python_repl.session_routing import SessionRoutingError, extract_repl_call
+    def test_unrelated_server_and_invalid_identity_are_handled_before_dispatch(self):
+        from agy_python_repl.session_routing import extract_repl_call
 
         for deferred in (False, True):
             for tool, args in (("run", {"code": "total = 17"}), ("kernel_state", {"action": "reset"})):
-                payload = self.payload(CONV_A, 1, tool, args, deferred=deferred, server=LEGACY_SERVER_NAME)
-                with self.assertRaises(SessionRoutingError):
-                    extract_repl_call(payload)
-                # Hook matcher/fast-path ignores deprecated agy-python-repl_* servers.
-                self.assertEqual(self.hook("PreToolUse", payload), {"decision": "allow"})
                 decision = self.hook("PreToolUse", self.payload("default", 1, tool, args, deferred=deferred))
                 self.assertEqual(decision["decision"], "deny")
-            legacy_call = self.payload(CONV_A, 1, "run_code", {"code": "total = 17"}, deferred=deferred, server=LEGACY_SERVER_NAME)
-            with self.assertRaises(SessionRoutingError):
-                extract_repl_call(legacy_call)
-            self.assertEqual(self.hook("PreToolUse", legacy_call), {"decision": "allow"})
             other = self.payload(None, 2, "run", {}, deferred=deferred, server="another-service")
+            self.assertIsNone(extract_repl_call(other))
             self.assertEqual(self.hook("PreToolUse", other), {"decision": "allow"})
         self.assertFalse(self.data.exists())
 

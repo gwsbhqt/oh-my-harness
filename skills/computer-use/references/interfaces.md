@@ -4,7 +4,7 @@
 
 ## 选择机器
 
-`computer-use`、`remote-host` 和 `dsh-use` 共用 `_shared/agentkit/remote/` 的选机和 SSH 代码，各自保存默认目标。browser-use 单独选择浏览器及调试地址。
+`computer-use` 和 `remote-host` 共用 `_shared/agentkit/remote/` 的选机和 SSH 代码，各自保存默认目标。browser-use 单独选择浏览器及调试地址。
 `computer-use` 未设置默认目标时操作本机；不是沿用 `remote-host` 的默认机器。
 
 ```bash
@@ -121,7 +121,7 @@ App 首个完整 snap 保存稳定引用，后续动作、等待和截图固定�
 
 以下长期归属流程仅适用于非浏览器；浏览器 owner status 返回 resourceMode=window 和空 owner/lease，claim/handoff/recover 不适用。
 
-CLI 任务标识按 `--scope`、`COMPUTER_USE_CONTEXT_ID`、`DSH_SESSION_ID` 选择；普通终端没有默认全电脑任务，必须明确指定。Python `skills.computer_use.app(APP, host=, scope=)` 固定机器与任务；独立函数 `scope=` 只覆盖本次。文本 `--` 后的同名选项仍原样输入。
+CLI 任务标识按 `--scope`、`COMPUTER_USE_CONTEXT_ID` 选择；普通终端没有默认全电脑任务，必须明确指定。Python `skills.computer_use.app(APP, host=, scope=)` 固定机器与任务；独立函数 `scope=` 只覆盖本次。文本 `--` 后的同名选项仍原样输入。
 
 ```bash
 computer-use --local snap 计算器 --scope task-a --json

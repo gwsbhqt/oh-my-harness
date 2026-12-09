@@ -187,7 +187,11 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_large_exception_retains_error_and_captured_diagnostics(self) -> None:
         async with self.server() as (_, client):
-            payload, text = await self.cell(client, "import sqlite3\nconn = sqlite3.connect(':memory:')\nprint('先'*9000)\nraise ValueError('错'*9000)")
+            payload, text = await self.cell(
+                client,
+                "class UnpicklableHandle:\n    def __getstate__(self):\n        raise TypeError('handle state error')\n"
+                "conn = UnpicklableHandle()\nprint('先'*9000)\nraise ValueError('错'*9000)",
+            )
             self.assertEqual(payload["status"], "error")
             self.assertEqual(payload["error"]["ename"], "ValueError")
             self.assertEqual(next(iter(payload)), "overflow_files")
@@ -404,7 +408,11 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_skipped_state_displays_first_reason_and_manifest_then_summarizes(self) -> None:
         async with self.server() as (_, client):
-            cell, text = await self.cell(client, "import sqlite3\nsamples = sqlite3.connect(':memory:')")
+            cell, text = await self.cell(
+                client,
+                "class UnpicklableSample:\n    def __getstate__(self):\n        raise TypeError('sample state error')\n"
+                "samples = UnpicklableSample()",
+            )
             self.assertEqual(cell["snapshot_skipped_count"], 1)
             self.assertIn("Variables skipped in snapshot: 1 (samples)", text)
             path = Path(cell["snapshot_manifest"])
@@ -412,7 +420,7 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
             issue, = json.loads(path.read_text(encoding="utf-8"))["skipped"]
             self.assertEqual(issue, cell["snapshot_skipped_example"])
             self.assertIn(issue["reason"], text)
-            cell, text = await self.cell(client, "a, b, c = (sqlite3.connect(':memory:') for _ in range(3))")
+            cell, text = await self.cell(client, "a, b, c = (UnpicklableSample() for _ in range(3))")
             self.assertEqual(cell["snapshot_skipped_count"], 4)
             self.assertIn(cell["snapshot_manifest"], text)
             self.assertNotIn(issue["reason"], text)
@@ -447,11 +455,15 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
             state, _ = await self.tool(client, "kernel_state", action="snapshot")
             self.assertEqual({item["name"] for item in state["skipped"]}, {"m", "reader", "gen"})
 
-            quiet_under, quiet_text = await self.cell(client, "import sqlite3\n_conn = sqlite3.connect(':memory:')\n7")
+            quiet_under, quiet_text = await self.cell(
+                client,
+                "class UnpicklableHandle:\n    def __getstate__(self):\n        raise TypeError('handle state error')\n"
+                "_conn = UnpicklableHandle()\n7",
+            )
             self.assertNotIn("snapshot_skipped_count", quiet_under)
             self.assertNotIn("Variables skipped in snapshot", quiet_text)
 
-            mixed, mixed_text = await self.cell(client, "conn = sqlite3.connect(':memory:')\n8")
+            mixed, mixed_text = await self.cell(client, "conn = UnpicklableHandle()\n8")
             self.assertEqual(mixed["snapshot_skipped_count"], 1)
             self.assertEqual(mixed["snapshot_skipped_names"], ["conn"])
             self.assertIn("Variables skipped in snapshot: 1 (conn)", mixed_text)

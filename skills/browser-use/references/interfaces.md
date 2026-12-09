@@ -2,7 +2,7 @@
 
 `skills.browser_use.cra` 和 `skills.browser_use.chrome` 每次分别创建一个 `Browser("cra")` 和 `Browser("chrome")`。在同一次任务中复用取到的对象。若需连接指定的实例，可用 `Browser("chrome", endpoint=...)`。
 
-`Browser("cra")` 在连接 Cra 后（或读取 DSH 会话中的 `mcp__cra__*` 工具）会动态发现并按会话缓存实时 `tools/list` schema，新增的 Cra 工具和可选参数无需等待 `browser-use` 发版即可直接校验并透传。未连接时可先通过 `await browser.call("新工具", ...)` 触发发现，连接后即可直接用 `browser.<新工具>(...)`、并在 `browser.tools()` 与 `browser.capabilities()` 中查看。
+`Browser("cra")` 在连接 Cra 后会动态发现并按会话缓存实时 `tools/list` schema，新增的 Cra 工具和可选参数无需等待 `browser-use` 发版即可直接校验并透传。未连接时可先通过 `await browser.call("新工具", ...)` 触发发现，连接后即可直接用 `browser.<新工具>(...)`、并在 `browser.tools()` 与 `browser.capabilities()` 中查看。
 
 `Browser("chrome")`、`Browser.tools()` 静态调用与离线 CLI `tools` 使用内置基线定义。`capabilities` 按所选浏览器报告具有实现的操作。某个工具的个别选项仍可能受浏览器限制。
 

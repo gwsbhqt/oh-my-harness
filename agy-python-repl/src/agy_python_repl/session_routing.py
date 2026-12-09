@@ -17,8 +17,6 @@ from typing import Any, Iterator
 
 PLUGIN_NAME = "repl"
 SERVER_NAME = "repl_py"
-LEGACY_SERVER_NAME = "agy-python-repl_conversation"
-LEGACY_SERVER_NAMES = ("agy-python-repl_conversation", "agy-python-repl_agy-python-repl")
 SCOPED_TOOLS = (
     "run",
     "kernel_state",
@@ -73,7 +71,6 @@ _MONITOR_KEY_FIELDS: dict[str, frozenset[str]] = {
     "monitor_config": frozenset({"action", "settings", "conversation_id"}),
 }
 MONITOR_TOOLS = frozenset(_MONITOR_KEY_FIELDS)
-LEGACY_SCOPED_TOOLS = ("run", "run_code", "kernel_state")
 ROUTE_PREFIX = "agy-repl-call:"
 RELOAD_MESSAGE = (
     "Reload the Python REPL MCP server under Customizations → Installed → MCP Servers, "
@@ -134,15 +131,8 @@ def extract_repl_call(payload: dict[str, Any]) -> tuple[str, dict[str, Any], boo
         args = args.get("Arguments", {})
     else:
         targets = {f"mcp_{SERVER_NAME}_{tool}": (SERVER_NAME, tool) for tool in SCOPED_TOOLS}
-        for legacy in LEGACY_SERVER_NAMES:
-            for tool in LEGACY_SCOPED_TOOLS:
-                targets[f"mcp_{legacy}_{tool}"] = (legacy, tool)
         server, tool = targets.get(name, (None, None)) if isinstance(name, str) else (None, None)
-    if server == SERVER_NAME and tool in SCOPED_TOOLS:
-        pass
-    elif server in LEGACY_SERVER_NAMES and tool in LEGACY_SCOPED_TOOLS:
-        raise SessionRoutingError(f"This Python REPL tool uses the previous server registration. {RELOAD_MESSAGE}")
-    else:
+    if server != SERVER_NAME or tool not in SCOPED_TOOLS:
         return None
     if not isinstance(args, dict):
         raise SessionRoutingError("The Python REPL needs an object containing the tool arguments.")

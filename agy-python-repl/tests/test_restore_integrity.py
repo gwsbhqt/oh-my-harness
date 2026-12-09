@@ -28,7 +28,8 @@ class RestoreIntegrityTests(unittest.IsolatedAsyncioTestCase):
     async def test_automatic_save_reports_skipped_variables_before_restart(self) -> None:
         manager = self.manager()
         response = await manager.run_code(
-            "import sqlite3\nfor index in range(8):\n    globals()[f'stream_{index}'] = sqlite3.connect(':memory:')\n"
+            "class UnpicklableStream:\n    def __getstate__(self):\n        raise TypeError('stream state error')\n"
+            "for index in range(8):\n    globals()[f'stream_{index}'] = UnpicklableStream()\n"
             "count = 42\nprint('日' * 6000)\ncount",
             cwd=self.root,
         )
@@ -51,17 +52,18 @@ class RestoreIntegrityTests(unittest.IsolatedAsyncioTestCase):
         (self.root / "readings.csv").write_text("站点,数量\n甲,11\n乙,31\n", encoding="utf-8")
         manager = self.manager()
         load = (
-            "from pathlib import Path\nfrom csv import DictReader\nimport sqlite3\n"
+            "from pathlib import Path\nfrom csv import DictReader\n"
+            "class UnpicklableReader:\n    def __getstate__(self):\n        raise TypeError('reader state error')\n"
             "with Path('readings.csv').open(encoding='utf-8', newline='') as source:\n"
             "    rows = list(DictReader(source))\n"
-            "del source\nreader = sqlite3.connect(':memory:')\n"
+            "del source\nreader = UnpicklableReader()\n"
             "sum(int(row['数量']) for row in rows)"
         )
         first = await manager.run_code(load, cwd=self.root)
         self.assertEqual((first["result"], first["snapshot_skipped_names"]), ("42", ["reader"]))
         original = json.loads(self.manifest.read_text(encoding="utf-8"))["skipped"]
         self.assertEqual([item["name"] for item in original], ["reader"])
-        self.assertIn("sqlite3.Connection", original[0]["reason"])
+        self.assertIn("reader state error", original[0]["reason"])
 
         other = await manager.run_code(load, kernel="independent", cwd=self.root)
         self.assertEqual(other["snapshot_skipped_names"], ["reader"])
@@ -104,7 +106,13 @@ class RestoreIntegrityTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_repeated_snapshot_failures_are_reported_after_an_unchanged_skip(self) -> None:
         manager = self.manager()
-        first = await manager.run_code("import sqlite3\nnumbers = sqlite3.connect(':memory:')", cwd=self.root)
+        first = await manager.run_code(
+            "class UnpicklableCounter:\n"
+            "    def value(self):\n        return 0\n"
+            "    def __getstate__(self):\n        raise TypeError('counter state error')\n"
+            "numbers = UnpicklableCounter()",
+            cwd=self.root,
+        )
         self.assertEqual(first["snapshot_skipped_names"], ["numbers"])
         original = self.snapshot.read_bytes(), self.manifest.read_bytes()
         staging_marker = self.snapshot.resolve(strict=True).parent.parent / ".publishing"
@@ -117,7 +125,7 @@ class RestoreIntegrityTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((self.snapshot.read_bytes(), self.manifest.read_bytes()), original)
         finally:
             staging_marker.unlink()
-        after = await manager.run_code("numbers.execute('select 0').fetchone()[0]")
+        after = await manager.run_code("numbers.value()")
         self.assertEqual(after["result"], "0")
         self.assertNotIn("snapshot_error", after)
         self.assertNotIn("snapshot_skipped_count", after)

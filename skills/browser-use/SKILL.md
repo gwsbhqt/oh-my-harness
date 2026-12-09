@@ -7,7 +7,7 @@ description: "用同一套 API 操作 Cra 和 Chrome，查样式和报错、截�
 
 ## 选择浏览器
 
-日常 Cra 任务选择 `cra`。它调用 Cra 原生 MCP，沿用对应空间的登录状态。在 Cra「Settings ▸ Agents」中开启允许本地代理控制；日常本地工具接入建议同时打开「Approve local agents without asking」，否则新客户端首次连接由用户在浏览器弹窗确认。DSH 内核复用当前会话已授权的 Cra 工具，普通命令使用 Cra 自带的 MCP 程序。连接 Cra 后会自动拉取并缓存实时 `tools/list`，新工具与新增可选参数可直接透传（连接后可经 `browser.tools()` 查看，或先用 `call()` 调用新增工具）。
+日常 Cra 任务选择 `cra`。它调用 Cra 原生 MCP，沿用对应空间的登录状态。在 Cra「Settings ▸ Agents」中开启允许本地代理控制；日常本地工具接入建议同时打开「Approve local agents without asking」，否则新客户端首次连接由用户在浏览器弹窗确认。连接 Cra 后会自动拉取并缓存实时 `tools/list`，新工具与新增可选参数可直接透传（连接后可经 `browser.tools()` 查看，或先用 `call()` 调用新增工具）。
 
 Chrome 任务选择 `chrome`，并通过 `endpoint` 或 `BROWSER_USE_CHROME_ENDPOINT` 显式指定已经开放调试接口的浏览器。Cra 深度调试使用 `BROWSER_USE_CRA_ENDPOINT` 或当前对象的 `endpoint`。两个变量分别对应两份浏览器实例。连接所需程序和参数见[使用条件](references/common.md)。
 

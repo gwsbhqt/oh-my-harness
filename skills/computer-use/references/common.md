@@ -37,7 +37,7 @@ browser-use 用同一套网页操作处理 Cra 和 Chrome。Cra 使用官方 MCP
 
 探针通过不等于 GUI 能用；确实需要申请系统权限时，先说明影响，CLI 用 `perms --request`，Python 用 `await skills.computer_use.perms(request=True)`，系统身份确认由用户完成。`host="local"` 明确本机，SSH alias 指定远端；未给 host 时读取 computer-use 自己的 pin，无 pin 默认本机，不沿用其他技能。机器或连接失败不回退本机。
 
-同步工厂 `skills.computer_use.app()` 创建 App，固定当时机器和任务 scope，之后改默认机器不改变它；需换机器或任务就新建对象。DSH 使用会话标识，也可显式 `scope=`；无任务环境时 Python 使用本进程独立任务名。scope 相同表示同一任务，多个调用方共享归属和快照，独立任务要用不同 scope。
+同步工厂 `skills.computer_use.app()` 创建 App，固定当时机器和任务 scope，之后改默认机器不改变它；需换机器或任务就新建对象。可通过 `COMPUTER_USE_CONTEXT_ID` 或显式 `scope=` 指定任务标识；无任务环境时 Python 使用本进程独立任务名。scope 相同表示同一任务，多个调用方共享归属和快照，独立任务要用不同 scope。
 
 非浏览器仍按应用登记长期归属，其他任务不能覆盖快照或操作。Cra、Chrome 等共享浏览器复用同一实例、profile 和登录状态，真人与任务各用独立窗口，不登记长期 owner 或 lease。每条命令仅短锁定该窗口；不同窗口允许不同任务同时使用，同一窗口命令冲突立即拒绝。缓存按进程代际、窗口和 scope 分开。任务名只防协作误操作，不阻止用户本人或同账户恶意程序。
 

@@ -352,41 +352,6 @@ def test_same_tab_input_cannot_interleave_in_a_session():
     asyncio.run(run())
 
 
-def test_dsh_uses_one_native_cra_call_and_retains_its_receipt(monkeypatch):
-    import sys
-    from types import SimpleNamespace
-
-    click = AsyncMock(return_value=mcp_result({"status":"completed", "trustedEvents":{"click":1}}))
-    native_tools = {"mcp__cra__page_click": click}
-    monkeypatch.setitem(sys.modules, "dsh_kernel", SimpleNamespace(tools=native_tools))
-    browser = Browser("cra")
-    result = asyncio.run(browser.page_click(tabId="example-tab", ref="e1"))
-    assert result["trustedEvents"]["click"] == 1
-    click.assert_awaited_once_with({"tabId":"example-tab", "ref":"e1"})
-    assert browser._cra_client is None and browser._google_client is None
-    with pytest.raises(BrowserError) as failure:
-        asyncio.run(browser.page_read(tabId="example-tab"))
-    assert failure.value.outcome == "not_sent"
-
-
-def test_dsh_discovers_new_tools_and_forwards_optional_params(monkeypatch):
-    import sys
-    from types import SimpleNamespace
-
-    click = AsyncMock(return_value=mcp_result({"status": "completed"}))
-    custom = AsyncMock(return_value=mcp_result({"items": ["a"]}))
-    native_tools = {"mcp__cra__page_click": click, "mcp__cra__custom_dsh_tool": custom}
-    monkeypatch.setitem(sys.modules, "dsh_kernel", SimpleNamespace(tools=native_tools))
-    browser = Browser("cra")
-    assert browser.capabilities()["control"] == ["custom_dsh_tool", "page_click"]
-    assert "custom_dsh_tool" in dir(browser)
-    assert "custom_dsh_tool" in {t["name"] for t in browser.tools()}
-    assert asyncio.run(browser.page_click(tabId="t1", ref="e1", futureOpt="yes")) == {"status": "completed"}
-    click.assert_awaited_once_with({"tabId": "t1", "ref": "e1", "futureOpt": "yes"})
-    assert asyncio.run(browser.custom_dsh_tool(foo=123)) == {"items": ["a"]}
-    custom.assert_awaited_once_with({"foo": 123})
-
-
 def test_unknown_tool_suggestions():
     b = Browser("chrome")
     with pytest.raises(AttributeError, match="Did you mean:.*page_snapshot"):

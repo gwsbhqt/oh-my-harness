@@ -4,7 +4,7 @@
 
 [← oh-my-harness](../../README.en.md)
 
-Arrange screenshots into labeled, numbered contact sheets, build before/after comparisons, draw numbered bounding boxes, or sample GIF/video frames into a timeline sheet. Runs strictly locally with no browser, desktop app, or DSH instance required.
+Arrange screenshots into labeled, numbered contact sheets, build before/after comparisons, draw numbered bounding boxes, or sample GIF/video frames into a timeline sheet. Runs strictly locally with no browser or desktop app required.
 
 ## Installation and entry points
 
