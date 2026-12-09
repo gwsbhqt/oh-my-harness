@@ -1032,5 +1032,77 @@ class MonitorCoreAsyncTests(unittest.IsolatedAsyncioTestCase):
                 await server.wait_closed()
 
 
+class MonitorOutputCapTests(unittest.TestCase):
+    def test_small_receipt_passes_through_unchanged(self) -> None:
+        from agy_python_repl.monitor.formatting import cap_monitor_output_receipt, render_monitor_output
+
+        receipt = {
+            "ok": True,
+            "monitor": {"id": "m1", "label": "small", "status": "running"},
+            "total_lines": 2,
+            "lines": [{"seq": 1, "text": "hello"}, {"seq": 2, "text": "world"}],
+            "stderr": ["warn"],
+        }
+        capped = cap_monitor_output_receipt(receipt)
+        self.assertIs(capped, receipt)
+        self.assertNotIn("truncated", capped)
+        rendered = render_monitor_output(capped)
+        self.assertIn("[1] hello", rendered)
+        self.assertIn("[2] world", rendered)
+
+    def test_large_stdout_tail_capped_and_preserves_latest(self) -> None:
+        from agy_python_repl.monitor.formatting import (
+            MONITOR_OUTPUT_MAX_BYTES,
+            cap_monitor_output_receipt,
+            render_monitor_output,
+        )
+
+        lines = [{"seq": i, "text": f"line-{i}-" + ("x" * 200)} for i in range(1, 201)]
+        receipt = {
+            "ok": True,
+            "monitor": {"id": "m2", "label": "big", "status": "running"},
+            "total_lines": 200,
+            "lines": lines,
+            "stderr": [],
+        }
+        capped = cap_monitor_output_receipt(receipt)
+        self.assertTrue(capped["truncated"])
+        self.assertGreater(capped["omitted_lines"], 0)
+        self.assertEqual(capped["lines"][-1]["seq"], 200)
+        payload_bytes = sum(len(f"[{x['seq']}] {x['text']}\n".encode("utf-8")) for x in capped["lines"])
+        self.assertLessEqual(payload_bytes, MONITOR_OUTPUT_MAX_BYTES)
+        rendered = render_monitor_output(capped)
+        self.assertIn("omitted", rendered)
+        self.assertIn("[200]", rendered)
+
+    def test_oversized_single_line_and_stderr_capped(self) -> None:
+        from agy_python_repl.monitor.formatting import (
+            MONITOR_OUTPUT_MAX_BYTES,
+            MONITOR_SINGLE_LINE_MAX_BYTES,
+            MONITOR_STDERR_MAX_BYTES,
+            cap_monitor_output_receipt,
+        )
+
+        receipt = {
+            "ok": True,
+            "monitor": {"id": "m3", "label": "huge", "status": "running"},
+            "total_lines": 1,
+            "lines": [{"seq": 1, "text": "中" * 8000}],
+            "stderr": [f"err-{i}-" + ("y" * 200) for i in range(40)],
+        }
+        capped = cap_monitor_output_receipt(receipt)
+        self.assertTrue(capped["truncated"])
+        self.assertEqual(len(capped["lines"]), 1)
+        self.assertTrue(capped["lines"][0].get("line_truncated"))
+        self.assertLessEqual(len(capped["lines"][0]["text"].encode("utf-8")), MONITOR_SINGLE_LINE_MAX_BYTES)
+        err_bytes = sum(len(s.encode("utf-8")) + 1 for s in capped["stderr"])
+        self.assertLessEqual(err_bytes, MONITOR_STDERR_MAX_BYTES)
+        self.assertGreater(capped["omitted_stderr_lines"], 0)
+        self.assertLessEqual(
+            len(capped["lines"][0]["text"].encode("utf-8")) + err_bytes,
+            MONITOR_OUTPUT_MAX_BYTES,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

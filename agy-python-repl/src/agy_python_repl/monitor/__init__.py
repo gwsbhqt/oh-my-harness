@@ -28,6 +28,7 @@ from agy_python_repl.monitor.formatting import (
     render_monitor_control,
     render_monitor_kill,
     render_monitor_list,
+    cap_monitor_output_receipt,
     render_monitor_output,
     render_monitor_start,
 )

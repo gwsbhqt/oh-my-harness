@@ -25,6 +25,7 @@ from agy_python_repl.monitor import (
     render_monitor_control,
     render_monitor_kill,
     render_monitor_list,
+    cap_monitor_output_receipt,
     render_monitor_output,
     render_monitor_start,
 )
@@ -379,6 +380,7 @@ async def monitor_output(
         "stderr_tail": 20 if stderr_tail is None else stderr_tail,
         "filter_pattern": filter_pattern,
     })
+    receipt = cap_monitor_output_receipt(receipt)
     return _reply(receipt, render_monitor_output(receipt))
 
 
