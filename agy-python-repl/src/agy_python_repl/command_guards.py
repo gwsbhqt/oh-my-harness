@@ -18,6 +18,10 @@ _SSH_ARG_OPTS = frozenset({"-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J",
 _RAW_SSH_OPT_OUT_RE = re.compile(r"(?:^|\s)#\s*raw-ssh\b|(?:^|[;&|\s])AGY_ALLOW_RAW_SSH=1(?:\s|$)")
 _DESTRUCTIVE_OPT_OUT_RE = re.compile(r"(?:^|\s)#\s*allow-destructive\b|(?:^|[;&|\s])AGY_ALLOW_DESTRUCTIVE=1(?:\s|$)")
 _UNSAFE_COMMIT_OPT_OUT_RE = re.compile(r"(?:^|\s)#\s*unsafe-commit\b|(?:^|[;&|\s])AGY_ALLOW_UNSAFE_COMMIT=1(?:\s|$)")
+_UNSAFE_SUBST_OPT_OUT_RE = re.compile(r"(?:^|\s)#\s*allow-unsafe-substitution\b|(?:^|[;&|\s])AGY_ALLOW_UNSAFE_SUBSTITUTION=1(?:\s|$)")
+_GH_WRITE_ACTIONS = {"pr": frozenset({"comment", "create", "edit", "review"}), "issue": frozenset({"comment", "create", "edit"}), "release": frozenset({"create", "edit"})}
+_GH_API_WRITE_FLAGS = frozenset({"-f", "--field", "-F", "--raw-field", "--input"})
+_CURL_BODY_FLAGS = frozenset({"-d", "--data", "--data-raw", "--data-binary", "--data-urlencode", "-F", "--form", "--json"})
 _POLICY_CACHE: dict[Path, tuple[int, "GuardPolicy"]] = {}
 
 
@@ -657,6 +661,171 @@ def check_unsafe_git_commit(
     return None
 
 
+def _is_external_write_segment(cmd: str, args: list[str]) -> bool:
+    if cmd == "gh":
+        pos: list[str] = []
+        i = 0
+        has_api_write = False
+        while i < len(args):
+            tok = args[i]
+            if tok in ("-R", "--repo", "-H", "--hostname", "-q", "--jq", "-t", "--template") and i + 1 < len(args):
+                i += 2
+                continue
+            if tok in _GH_API_WRITE_FLAGS or any(tok.startswith(f + "=") for f in _GH_API_WRITE_FLAGS):
+                has_api_write = True
+            elif tok in ("-X", "--method") and i + 1 < len(args) and args[i + 1].upper() in ("POST", "PATCH", "PUT", "DELETE"):
+                has_api_write = True
+            elif not tok.startswith("-"):
+                pos.append(tok)
+            i += 1
+        if not pos:
+            return False
+        if pos[0] == "api":
+            return has_api_write
+        return len(pos) >= 2 and pos[1] in _GH_WRITE_ACTIONS.get(pos[0], ())
+    if cmd == "curl":
+        return any(tok in _CURL_BODY_FLAGS or any(tok.startswith(f + "=") for f in _CURL_BODY_FLAGS) for tok in args)
+    return False
+
+
+def _parse_heredoc_marker(text: str, pos: int) -> tuple[str, bool, bool, int] | None:
+    if pos + 1 >= len(text) or text[pos : pos + 2] != "<<" or (pos + 2 < len(text) and text[pos + 2] == "<"):
+        return None
+    j = pos + 2
+    strip_tabs = j < len(text) and text[j] == "-"
+    if strip_tabs:
+        j += 1
+    while j < len(text) and text[j] in " \t":
+        j += 1
+    if j < len(text) and text[j] in ("'", '"'):
+        end_q = text.find(text[j], j + 1)
+        if end_q != -1:
+            return text[j + 1 : end_q], True, strip_tabs, end_q + 1
+    k = j
+    while k < len(text) and (text[k].isalnum() or text[k] in "_-"):
+        k += 1
+    return (text[j:k], False, strip_tabs, k) if k > j else None
+
+
+def _scan_shell_chunks(command_line: str) -> list[tuple[str, bool]]:
+    """Split shell command line into (raw_chunk, has_unsafe_command_substitution) preserving heredoc scope."""
+    results: list[tuple[str, bool]] = []
+    start = 0
+    i = 0
+    n = len(command_line)
+    in_sq = False
+    in_dq = False
+    has_subst = False
+    heredocs: list[tuple[str, bool, bool]] = []
+
+    def _flush(end_pos: int) -> None:
+        nonlocal start, has_subst
+        chunk = command_line[start:end_pos]
+        if chunk.strip():
+            results.append((chunk, has_subst))
+        has_subst = False
+
+    while i < n:
+        ch = command_line[i]
+        if in_sq:
+            if ch == "'":
+                in_sq = False
+            i += 1
+            continue
+        if in_dq:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == '"':
+                in_dq = False
+            elif ch == "`" or (ch == "$" and i + 1 < n and command_line[i + 1] == "("):
+                has_subst = True
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch == "'":
+            in_sq = True
+            i += 1
+            continue
+        if ch == '"':
+            in_dq = True
+            i += 1
+            continue
+        hd = _parse_heredoc_marker(command_line, i)
+        if hd is not None:
+            heredocs.append(hd[:3])
+            i = hd[3]
+            continue
+        if ch == "\n":
+            if heredocs:
+                i += 1
+                for delim, is_quoted_hd, hd_strip in heredocs:
+                    while i < n:
+                        line_end = command_line.find("\n", i)
+                        line = command_line[i:] if line_end == -1 else command_line[i:line_end]
+                        if (line.lstrip("\t") if hd_strip else line) == delim:
+                            i = n if line_end == -1 else line_end + 1
+                            break
+                        if not is_quoted_hd:
+                            k = 0
+                            while k < len(line):
+                                if line[k] == "\\" and k + 1 < len(line):
+                                    k += 2
+                                    continue
+                                if line[k] == "`" or (line[k] == "$" and k + 1 < len(line) and line[k + 1] == "("):
+                                    has_subst = True
+                                    break
+                                k += 1
+                        i = n if line_end == -1 else line_end + 1
+                heredocs.clear()
+                _flush(i)
+                start = i
+                continue
+            _flush(i)
+            i += 1
+            start = i
+            continue
+        if ch in ";|&" and not heredocs:
+            _flush(i)
+            i += 2 if (ch in "|&" and i + 1 < n and command_line[i + 1] == ch) else 1
+            start = i
+            continue
+        if ch == "`" or (ch == "$" and i + 1 < n and command_line[i + 1] == "("):
+            has_subst = True
+        i += 1
+    _flush(n)
+    return results
+
+
+def check_external_cli_substitution(
+    command_line: str,
+    parsed_segments: list[tuple[str, list[str], list[str]]],
+    env: Mapping[str, str],
+) -> str | None:
+    """Block unquoted/double-quoted command substitution in gh/curl write commands."""
+    if not any(cmd in ("gh", "curl") for cmd, _args, _raw in parsed_segments):
+        return None
+    if env.get("AGY_ALLOW_UNSAFE_SUBSTITUTION") == "1" or _UNSAFE_SUBST_OPT_OUT_RE.search(command_line):
+        return None
+    if not any(_is_external_write_segment(cmd, args) for cmd, args, _raw in parsed_segments):
+        return None
+    for chunk, has_subst in _scan_shell_chunks(command_line):
+        if not has_subst:
+            continue
+        for seg in split_shell_segments(chunk):
+            cmd, args = unwrap_segment(seg)
+            if cmd and _is_external_write_segment(cmd, args):
+                return (
+                    "Blocked by agy-guard: double-quoted or unquoted command substitution (`...` or $(...)) in external "
+                    "write command can evaluate and leak local environment secrets. Use '--body-file -' / '--input -' "
+                    "with a single-quoted heredoc (<<'EOF') or single quotes instead "
+                    "(add # allow-unsafe-substitution only if intentional)."
+                )
+    return None
+
+
 def check_all_command_guards(
     command_line: str,
     *,
@@ -679,6 +848,9 @@ def check_all_command_guards(
     if not parsed_segments:
         return None
     err = check_raw_ssh(command_line, parsed_segments, active_env)
+    if err:
+        return err
+    err = check_external_cli_substitution(command_line, parsed_segments, active_env)
     if err:
         return err
     policy = load_guard_policy(active_env)
