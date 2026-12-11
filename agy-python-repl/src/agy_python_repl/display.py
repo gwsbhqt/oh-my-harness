@@ -171,7 +171,7 @@ def render_run_code(receipt: dict[str, Any]) -> str:
 
     if receipt.get("truncated"):
         if receipt.get("output_truncated", True):
-            parts.append("Output truncated.")
+            parts.append("Output truncated. Slice in Python (<=30 lines / <=2KB) or inspect the saved file with read(path, limit=80).")
         if receipt.get("details_truncated"):
             parts.append("Diagnostics truncated.")
         paths = receipt.get("overflow_files", [])

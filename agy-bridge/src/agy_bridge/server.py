@@ -170,7 +170,9 @@ def _reply(receipt: dict[str, Any], text: str) -> CallToolResult:
         "without polling loops. Stderr is captured to a separate log file. "
         "Defaults to persistent=True so monitors survive across turns; NEVER pass persistent=False for "
         "tasks awaiting post-turn wakeup (delivery='steer'/'followup' or notify_on_exit='always'), as "
-        "the Stop hook terminates persistent=False monitors as soon as the turn becomes idle."
+        "the Stop hook terminates persistent=False monitors as soon as the turn becomes idle. "
+        "For noisy builds/tests where only completion or key lines matter, pass quiet=True "
+        "(with notify_on_exit='always') or match_stdout_patterns to avoid flooding the conversation."
     ),
 )
 async def monitor(

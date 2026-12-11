@@ -200,6 +200,7 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(str(details), text)
             self.assertIn("Diagnostics truncated.", text)
             self.assertIn("Output truncated.", text)
+            self.assertIn("Slice in Python (<=30 lines / <=2KB)", text)
             self.assertTrue(payload["output_truncated"])
             self.assertIn("ValueError: ", text)
             self.assertEqual(json.loads(details.read_text(encoding="utf-8"))["error"]["evalue"], "错" * 9000)

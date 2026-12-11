@@ -15,8 +15,8 @@ SERVER_NAME = "repl_py"
 
 
 START_GUIDANCE = (
-    f"Python REPL ready: use mcp_{SERVER_NAME}_run / mcp_{SERVER_NAME}_kernel_state "
-    f"(or call_mcp_tool(ServerName={SERVER_NAME}, ...)); see repl.help() for helpers."
+    f"Python REPL ready: mcp_{SERVER_NAME}_run / mcp_{SERVER_NAME}_kernel_state "
+    f"(call_mcp_tool(ServerName={SERVER_NAME}, ToolName='run'|'kernel_state')); repl.help()."
 )
 
 
