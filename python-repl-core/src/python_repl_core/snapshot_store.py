@@ -31,6 +31,7 @@ _EPHEMERAL_SKIP_REASON_RE = re.compile(
     r"|ssl\.SSLSocket"
     r"|sqlite3\.(?:Connection|Cursor)"
     r"|_thread\.lock"
+    r"|_contextvars\.ContextVar"
     r")' object$"
 )
 _registered = None

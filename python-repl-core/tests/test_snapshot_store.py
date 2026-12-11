@@ -247,6 +247,7 @@ class SnapshotStoreTests(unittest.TestCase):
             "TypeError: cannot pickle 'sqlite3.Connection' object",
             "TypeError: cannot pickle 'sqlite3.Cursor' object",
             "TypeError: cannot pickle '_thread.lock' object",
+            "TypeError: cannot pickle '_contextvars.ContextVar' object",
         ):
             self.assertTrue(is_ephemeral_skip_reason(reason), reason)
 
@@ -264,6 +265,7 @@ class SnapshotStoreTests(unittest.TestCase):
             {"name": "sock", "reason": "TypeError: cannot pickle 'socket' object"},
             {"name": "_conn", "reason": "TypeError: cannot pickle 'sqlite3.Connection' object"},
             {"name": "conn", "reason": "TypeError: cannot pickle 'sqlite3.Connection' object"},
+            {"name": "tab_ctx", "reason": "TypeError: cannot pickle '_contextvars.ContextVar' object"},
             {"name": "custom", "reason": "TypeError: cannot pickle 'CustomThing' object"},
             {"name": "fn", "reason": "NameError: name 'Sequence' is not defined"},
         ]

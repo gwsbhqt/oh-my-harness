@@ -1393,4 +1393,17 @@ short_ok = await repl.require_complete(await bash("printf ok"))
             py_res = await tools["grep"]("needle_token", path=self.workspace)
             self.assertEqual([Path(m["path"]).name for m in py_res["matches"]], ["app.py"])
 
+    async def test_unsupported_argument_lists_supported_parameters(self) -> None:
+        tools = create_builtin_tools(capture_dir=self.data / "captures")
+        with self.assertRaises(ToolCallError) as bash_ctx:
+            await tools["bash"]("echo ok", input="hi", workdir=self.workspace)
+        self.assertIn("Supported: command, description,", str(bash_ctx.exception))
+        self.assertIn("stdin", str(bash_ctx.exception))
+        with self.assertRaises(ToolCallError) as edit_ctx:
+            await tools["edit"]("a.txt", old="a", new="b")
+        self.assertIn("Supported: file_path, old_string, new_string, edits, replace_all", str(edit_ctx.exception))
+        with self.assertRaises(ToolCallError) as read_ctx:
+            await tools["read"]("a.txt", start=1)
+        self.assertNotIn("allow_cli_doc", str(read_ctx.exception))
+
 

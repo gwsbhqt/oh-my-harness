@@ -777,7 +777,8 @@ def _fold_arguments(name: str, args: tuple[Any, ...], kwargs: dict[str, Any]) ->
             payload[key] = payload.pop(alias)
     extra = payload.keys() - _POSITIONAL[name] - _OPTIONS[name]
     if extra:
-        raise ToolCallError(name, f"Unsupported argument(s): {', '.join(sorted(extra))}")
+        allowed = ", ".join((*_POSITIONAL[name], *sorted(k for k in _OPTIONS[name] if k != "allow_cli_doc")))
+        raise ToolCallError(name, f"Unsupported argument(s): {', '.join(sorted(extra))}. Supported: {allowed}")
     return {k: os.fspath(v) if isinstance(v, os.PathLike) else v for k, v in payload.items()}
 
 
