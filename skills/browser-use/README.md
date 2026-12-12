@@ -6,9 +6,9 @@
 
 用同一套 Cra 风格接口操作 Cra 与 Chrome：在 Python 内核中复用同一个 `Browser` 会话打开标签、读写快照、检查 CSS/控制台/网络请求、截取整页与对比 PNG，并在本机开发页拦截复现空态和 HTTP 错误。
 
-| 浏览器 | 网页操作由谁执行 | 调试（`debug_*`）由谁执行 |
+| 浏览器 | 网页操作与日常调试由谁执行 | 性能/堆快照（`debug_*`）由谁执行 |
 | --- | --- | --- |
-| **Cra** | [Cra 官方 MCP](https://github.com/VictorKildahl/cra/blob/v0.1.53/docs/mcp.md)（首次连接需在 Cra 中授权） | [Chrome DevTools MCP](https://github.com/ChromeDevTools/chrome-devtools-mcp)（需传该 Cra 实例调试地址） |
+| **Cra** | [Cra 官方 MCP](https://github.com/VictorKildahl/cra/blob/v0.1.70/docs/mcp.md)（单进程直连，覆盖样式/网络/视口/`page_mock`/原图截图） | 不提供（请用 Chrome） |
 | **Chrome** | Google Chrome DevTools MCP（需已开启远程调试的本机地址） | 同一个 Chrome DevTools MCP |
 
 ## 快速上手

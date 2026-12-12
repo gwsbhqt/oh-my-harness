@@ -8,7 +8,7 @@
 
 ## 网页控制
 
-内置基线包含 35 个控制接口（对应 Cra 原生 MCP 约定，例如 [Cra 0.1.65 MCP 文档](https://github.com/VictorKildahl/cra/blob/v0.1.65/docs/mcp.md) 及后续新增的 `page_styles` 等）；`Browser("cra")` 连接后以 Cra 实时 `tools/list` 为准。Cra 直接返回原生结果。Python 和普通 CLI 会解开仅含一个 JSON 文本块的回执。截图等多块结果保留原始 MCP `content`。MCP 服务向客户端提供标准 `tools/call` 回执。
+内置基线包含 37 个控制接口（对应 Cra `0.1.70` 原生 MCP 约定，含 `page_styles(box)`、`page_viewport`、`page_mock`、`page_screenshot(nativeResolution)`、`tab_open`/`page_navigate(captureNetwork)` 等）；`Browser("cra")` 连接后以 Cra 实时 `tools/list` 为准。Cra 直接返回原生结果。Python 和普通 CLI 会解开仅含一个 JSON 文本块的回执。截图等多块结果保留原始 MCP `content`。MCP 服务向客户端提供标准 `tools/call` 回执。
 
 | 使用目的 | 工具 | 使用约定 |
 |---|---|---|
@@ -16,7 +16,7 @@
 | 定位、读取和等待 | `page_snapshot`、`page_read`、`page_wait` | 从快照选 `ref`。Google 控件标识在当前会话内转换为页面引用。分页使用返回的 `nextOffset`；Cra 下 `page_read(ref)` 可回读本次触碰输入框后的新增文字。等待的条件必须同时成立。 |
 | 交互 | `page_click`、`page_fill`、`page_type`、`page_press`、`page_hover`、`page_select`、`page_drag`、`page_scroll` | Chrome 使用 Google 官方输入工具。原生鼠标滚轮、`page_drag(path)` 和其他未提供的选项会明确拒绝。`page_fill` 表示替换，`page_type` 表示输入。 |
 | 导航与弹框 | `page_navigate`、`page_history`、`page_dialog` | 正在等待用户答复的原生网页弹框使用 `page_dialog`。Chrome 导航遇到离页确认时尽量保留原页并报告。 |
-| 页面证据 | `page_screenshot`、`page_console`、`page_network`、`page_styles`、`page_evaluate` | 两端统一：`page_screenshot` 支持视口、`fullPage`、`ref`/`selector` 与 `jpeg`/`png`（内联 ≤1280px）；`page_console(id)` 展开完整堆栈与嵌套对象；`page_styles(ref/selector)` 零 JS 返回计算样式与匹配的 CSS 级联规则；`page_network(id)` 返回脱敏头、重定向链、耗时与发起方（Cra 上 `body=true` 需开启「允许代理在页面运行 JavaScript」）。原生分辨率整页落盘 PNG、视口模拟、性能/堆快照与故障模拟见下方 `debug_*`。 |
+| 页面证据与模拟 | `page_screenshot`、`page_console`、`page_network`、`page_styles`、`page_viewport`、`page_mock`、`page_evaluate` | 两端统一控制：`page_screenshot` 支持视口、`fullPage`、`ref`/`selector` 与 `jpeg`/`png`（Cra 支持 `nativeResolution=true` 原始分辨率 PNG）；`page_console(id)` 展开完整堆栈与嵌套对象；`page_styles(ref/selector, box=...)` 零 JS 返回计算样式、CSS 级联与盒模型；`page_network(id)` 返回脱敏头、重定向链、耗时与发起方。Cra 原生支持 `page_viewport` 与 `page_mock`；Chrome 另提供性能轨迹与堆快照。 |
 | 文件 | `page_upload`、`page_pdf`、`page_download`、`download_status`、`download_cancel` | Chrome 的同机上传有文件系统前提。Cra 的无窗口下载、导出 PDF 及下载管理仅在 Cra 侧可用。 |
 | 侧栏和空间 | `tab_move`、`tab_update`、`folder_create`、`history_search`、`site_notes` | Cra 根据其设置、权限和用户的空间执行。Chrome 对这些浏览器专用语义返回 `unsupported`。 |
 | 同一页的连续动作 | `page_batch` | 最多 50 个 `page_` 动作，所有步骤绑定外层 `tabId`，不允许嵌套批处理。一步失败后，保留已经完成的步骤并标记余项。 |
@@ -54,57 +54,48 @@ Chrome 的 `humanize`、带修饰键的点击、右击、中击、三击、坐�
 
 ## 调试
 
-每个 `debug_*` 指令都传此前选定的 `tabId`。Google 调试结果保留在 MCP `content` 和可用的 `structuredContent` 里。整页原图和开发页测试响应也通过 `structuredContent` 提供文件信息或命中回执。
+Cra 原生接口已覆盖手机视口与深浅色仿真（`page_viewport` / `tab_open`）、盒模型与样式级联（`page_styles(box=True)`）、原生分辨率整页内联 PNG（`page_screenshot(fullPage=True, format="png", nativeResolution=True)`）与同源回环接口模拟（`page_mock`），无需启动第二调试进程。
+
+仅 `Browser("chrome")` 保留了依赖 Chrome DevTools MCP 的性能与内存诊断工具（调用均传 `tabId`）：
 
 | 动作 | 主要参数 | 结果 |
 |---|---|---|
-| `debug_viewport` | `tabId`，可选 `viewport` | 在本次新开的测试标签应用指定视口，省略 `viewport` 时恢复默认尺寸 |
-| `debug_full_page_screenshot` | `tabId`、`filePath` | 保存整页原始 PNG，返回路径和实际像素尺寸 |
-| `debug_mock_json` | `tabId`、`url`、`json`，可选 `status`、`resourceType` | 为本次新开的回环开发页设置专用测试响应 |
-| `debug_mock_status`、`debug_mock_clear` | `tabId` | 核对命中及实际送达次数，或撤销规则 |
-| `debug_trace_start` | `tabId`，可选 `reload`、`autoStop` | 启动性能记录。自动停止时可同时传入 `filePath` |
-| `debug_trace_stop` | `tabId`，可选 `filePath` | 停止记录，返回摘要，可写文件 |
-| `debug_heap_snapshot` | `tabId`、`filePath` | 从目标页采集并保存内存快照 |
+| `debug_trace_start` | `tabId`，可选 `reload`、`autoStop`、`ignoreCache`、`filePath` | （仅 Chrome）启动性能记录。自动停止时可同时传入 `filePath` |
+| `debug_trace_stop` | `tabId`，可选 `filePath` | （仅 Chrome）停止记录，返回摘要，可写文件 |
+| `debug_heap_snapshot` | `tabId`、`filePath` | （仅 Chrome）从目标页采集并保存内存快照 |
 
-在本次会话用 `tab_open` 新开测试页后，可调用 `await browser.debug_viewport(tabId=tab, viewport="390x844x2,mobile,touch")` 模拟手机尺寸。宽、高以 CSS 像素计，`2` 为设备像素比。需要保留该标签时，在会话结束前用 `await browser.debug_viewport(tabId=tab)` 撤销。Google 切换时可能刷新该页，也会重置该页已有的弱网等其他模拟条件。网页自身的 viewport 声明会影响最终布局。
-
-Cra 模式用两端都能观察的随机文档标记验证同一页。完成或出错时清理标记，页面关闭或导航期间无法确认时停止调用。Chrome 模式复用当前连接的确切页号。性能录制按浏览器实例独占，记录范围可包含该实例中的其他页面。快照和性能文件可能包含所访问页面的实际数据，请选择合适的目标页与输出位置。
+在 Cra 无窗口测试页上，可在 `tab_open(windowless=True, width=390, height=844, deviceScaleFactor=2, mobile=True, colorScheme="dark", captureNetwork=True)` 时一次性设好视口、暗黑模式与首屏抓包，或随后调用 `await browser.page_viewport(tabId=tab, ...)` 调整，用 `reset=True` 恢复默认尺寸。
 
 ### 本机开发页的接口测试
 
-用本次会话的 `tab_open` 打开专用本机开发页。接口必须与顶层文档同源，主机使用 `localhost`、字面 IPv4 回环地址或 `[::1]`。`localhost` 与 `127.0.0.1` 各算一个来源。指定完整接口 URL 和资源类型。`fetch` 是默认值，`XMLHttpRequest` 使用 `xhr`。路径和查询均精确匹配。每张测试页一次使用一条规则，紧凑 UTF-8 JSON 正文上限为 1 MiB。
-
-下面的例子假设 `tab` 是会话新开的本机开发页，`api` 是该站的商品列表读取接口。用真实控件触发请求，核对页面状态和命中回执，再撤销规则。
+在 Cra 上用 `page_mock` 对当前标签的同源回环接口（`localhost`、IPv4 回环或 `[::1]`，支持 `/path` 与 `*` 通配符、可选 `method`/`headers`/`error` 断网故障）设置模拟响应，正文上限 64 KiB。
 
 ```python
-await browser.debug_mock_json(tabId=tab, url=api, json={"items": []})
+await browser.page_mock(tabId=tab, action="set", url=api, status=200, body='{"items": []}')
 try:
     await browser.page_click(tabId=tab, ref=refresh_button)
     await browser.page_wait(tabId=tab, text="暂无商品")
-    status = (await browser.debug_mock_status(tabId=tab))["structuredContent"]
-    assert status["hits"] > 0 and status["errors"] == 0 and status["served"] > 0
+    listed = await browser.page_mock(tabId=tab, action="list")
 finally:
-    await browser.debug_mock_clear(tabId=tab)
+    await browser.page_mock(tabId=tab, action="clear", url=api)
 ```
 
-错误场景可传 `status=500, json={"error": "fixture"}`。浏览器实际收到 HTTP 500。browser-use 用测试期间的本机固定 JSON 响应提供状态码。浏览器的网络记录仍显示原接口地址。官方模拟器由调试进程接收 GET 或 HEAD 的替代响应。匹配条件没有 HTTP 方法维度，同 URL、同资源类型还被用于写操作的接口不适合这项测试。POST 命中这条规则会被官方工具中止，并增加错误数。网页注册的服务工作线程可能自行给出结果，只有页面状态和计数都吻合才算复现。
+错误场景可传 `status=500, body='{"error": "fixture"}'` 或 `error="TimedOut"`。规则按标签页隔离生效，不传 `url` 调用 `action="clear"` 可清空当前标签的全部规则。
 
-同源重载保留规则。browser-use 在主动跨来源导航、未知目标的历史跳转、关页和会话结束时撤回本会话的规则。网页自行跳转后，规则仍按原接口地址匹配。测试期间让该标签专用于当前场景。生效期间，Google 会停止使用该页 HTTP 缓存，性能测量应在撤销之后进行。
-
-### 整页原图与本机差异图
+### 本机 PNG 差异图
 
 ```python
+import base64
 from pathlib import Path
 
-before = Path("before.png").resolve()
-after = Path("after.png").resolve()
-await browser.debug_full_page_screenshot(tabId=tab, filePath=str(before))
+before, after = Path("before.png").resolve(), Path("after.png").resolve()
+img1 = await browser.page_screenshot(tabId=tab, fullPage=True, format="png", nativeResolution=True)
+before.write_bytes(base64.b64decode(next(b["data"] for b in img1["content"] if b.get("type") == "image")))
 # 触发需要验证的页面变化，等到界面显示预期结果，再保存第二张图。
-await browser.debug_full_page_screenshot(tabId=tab, filePath=str(after))
+img2 = await browser.page_screenshot(tabId=tab, fullPage=True, format="png", nativeResolution=True)
+after.write_bytes(base64.b64decode(next(b["data"] for b in img2["content"] if b.get("type") == "image")))
 change = await browser.compare_screenshots(baseline=str(before), current=str(after),
                                            output=str(Path("difference.png").resolve()))
 ```
-
-整页截图使用独立的官方调试连接，重新核对所选文档，保存原始设备像素。原图输出请选已有目录中的新 `.png` 路径。Chromium 对单个方向超过 16384 设备像素的页面无法保证整页正确，browser-use 会报告限制。截图只包含捕获时页面已渲染的内容。
 
 `compare_screenshots` 也可独立使用，不需要连接浏览器。返回 `changed`、`sizeMismatch`、两张图的尺寸、变化像素数 `changedPixels` 和变化范围 `bounds`。同尺寸且有变化时，传入 `output` 才写红色差异图。相同或尺寸不同均不生成图，已有文件会保留。 支持 8 位非交错的灰度、灰度加透明度、RGB 和 RGBA 截图。每张至多 16,777,216 个像素，超过限制会明确报错。

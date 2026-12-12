@@ -554,3 +554,31 @@ class PageTests(unittest.IsolatedAsyncioTestCase):
             release.set()
             await asyncio.gather(first, second)
         self.assertEqual(order, ["page_click", "page_press"])
+
+    async def test_chrome_debug_trace_and_heap_snapshot(self):
+        with self.assertRaises(BrowserError) as bad_cache:
+            await self.page_call("debug_trace_start", ignoreCache=True)
+        self.assertEqual(bad_cache.exception.code, "invalid_arguments")
+        with self.assertRaises(BrowserError) as bad_path:
+            await self.page_call("debug_trace_start", filePath="/tmp/trace.json")
+        self.assertEqual(bad_path.exception.code, "invalid_arguments")
+
+        self.google.replies["performance_start_trace"].append(
+            native("The performance trace is being recorded. Use performance_stop_trace to stop it.")
+        )
+        await self.page_call("debug_trace_start")
+        self.assertEqual(self.google.sent("performance_start_trace"), [{"pageId": 11, "reload": False, "autoStop": False}])
+
+        self.google.replies["performance_stop_trace"].append(native("Error: no active performance trace recording to stop."))
+        with self.assertRaises(BrowserError) as stopped_err:
+            await self.page_call("debug_trace_stop")
+        self.assertEqual(stopped_err.exception.code, "trace_state")
+
+        self.google.replies["performance_stop_trace"].append(native("The performance trace has been stopped."))
+        await self.page_call("debug_trace_stop", filePath="/tmp/trace.json")
+        self.assertEqual(self.google.sent("performance_stop_trace")[-1], {"pageId": 11, "filePath": "/tmp/trace.json"})
+
+        self.google.replies["take_heapsnapshot"].append(native("Saved snapshot."))
+        await self.page_call("debug_heap_snapshot", filePath="/tmp/heap.heapsnapshot")
+        self.assertEqual(self.google.sent("take_heapsnapshot"), [{"pageId": 11, "filePath": "/tmp/heap.heapsnapshot"}])
+

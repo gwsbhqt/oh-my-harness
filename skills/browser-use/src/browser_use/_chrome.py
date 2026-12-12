@@ -20,6 +20,33 @@ CHROME_TOOLS = (frozenset(INPUT_TOOLS) - {"page_scroll"}) | {
     "page_wait", "page_navigate", "page_history", "page_dialog", "page_screenshot",
     "page_network", "page_console", "page_styles", "page_evaluate",
 }
+_PAGE = {"type": "string", "minLength": 1, "description": "The tabId returned by the control backend."}
+_PATH = {"type": "string", "minLength": 1}
+
+
+def _debug_schema(description, properties, *required):
+    return {
+        "type": "object", "description": description,
+        "properties": {"tabId": _PAGE, **properties},
+        "required": ["tabId", *required], "additionalProperties": False,
+    }
+
+
+CHROME_DEBUG_SCHEMAS = {
+    "debug_trace_start": _debug_schema("Start the browser-wide performance recorder from this tab. Only one recording can run.", {
+        "reload": {"type": "boolean", "default": False},
+        "autoStop": {"type": "boolean", "default": False, "description": "Stop after about five seconds and return the trace summary."},
+        "ignoreCache": {"type": "boolean", "description": "Requires reload=true."},
+        "filePath": {**_PATH, "description": "Save the recording on the Google MCP host. Requires autoStop=true here."},
+    }),
+    "debug_trace_stop": _debug_schema("Stop the active recording started on this tab and return its summary.", {"filePath": _PATH}),
+    "debug_heap_snapshot": _debug_schema("Save a heap snapshot for this tab on the Google MCP host.", {"filePath": _PATH}, "filePath"),
+}
+_CHROME_DEBUG_GOOGLE = {
+    "debug_trace_start": "performance_start_trace",
+    "debug_trace_stop": "performance_stop_trace",
+    "debug_heap_snapshot": "take_heapsnapshot",
+}
 _INTERACTIVE = {
     "button", "link", "textbox", "searchbox", "combobox", "checkbox", "radio", "switch",
     "slider", "spinbutton", "menuitem", "menuitemcheckbox", "menuitemradio", "tab",
@@ -708,8 +735,37 @@ class ChromeControl:
             result["clearScope"] = "This session's page_console view. Chrome DevTools retains its own history."
         return result
 
+    def _check_trace(self, reply, recording):
+        structured = reply.get("structuredContent")
+        message = (structured.get("message") if isinstance(structured, dict) and isinstance(structured.get("message"), str)
+                   else _text(reply))
+        lines = message.splitlines()
+        refusals = ("Error: a performance trace is already running.", "Error: no active performance trace recording to stop.",
+                    "Error: the active performance trace is running")
+        for line in lines:
+            if line.startswith(refusals):
+                raise BrowserError("trace_state", line)
+        expected = ("The performance trace is being recorded. Use performance_stop_trace to stop it." if recording
+                    else "The performance trace has been stopped.")
+        if expected not in lines:
+            raise BrowserError("protocol_error", "Google did not confirm the requested trace state.", outcome="unknown")
+
+    async def _debug_call(self, name, page_id, arguments):
+        options = {k: v for k, v in arguments.items() if k != "tabId"}
+        if name == "debug_trace_start":
+            options.setdefault("reload", False)
+            options.setdefault("autoStop", False)
+            if "ignoreCache" in options and not options["reload"]:
+                raise BrowserError("invalid_arguments", "ignoreCache requires reload=true.")
+            if "filePath" in options and not options["autoStop"]:
+                raise BrowserError("invalid_arguments", "Use filePath at stop, or set autoStop=true at start.")
+        result = await self.google(_CHROME_DEBUG_GOOGLE[name], {"pageId": page_id, **options})
+        if name in {"debug_trace_start", "debug_trace_stop"}:
+            self._check_trace(result, recording=name == "debug_trace_start" and not options["autoStop"])
+        return result
+
     async def call(self, name, arguments):
-        if name not in CHROME_TOOLS:
+        if name not in CHROME_TOOLS and name not in CHROME_DEBUG_SCHEMAS:
             raise _unsupported(f"Chrome DevTools MCP v1.13.0 does not provide {name} with Cra semantics.")
         if name == "tabs_list":
             return await self._tabs_list()
@@ -759,4 +815,6 @@ class ChromeControl:
                 value = _evaluation_value(reply)
                 js_type = {str: "string", bool: "boolean", int: "number", float: "number"}.get(type(value), "object")
                 return {"result": {"type": js_type, "value": value}, "contentTrust": "untrusted"}
+            if name in CHROME_DEBUG_SCHEMAS:
+                return await self._debug_call(name, page_id, arguments)
         raise _unsupported(f"Unsupported Chrome control: {name}")

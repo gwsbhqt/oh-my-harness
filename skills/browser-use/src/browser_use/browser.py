@@ -1,4 +1,4 @@
-"""One browser session, with Cra-style control and Google DevTools diagnostics."""
+"""One browser session, with native Cra MCP control and Chrome DevTools support."""
 from __future__ import annotations
 
 import asyncio
@@ -8,8 +8,7 @@ from contextlib import AsyncExitStack
 from copy import deepcopy
 from functools import partial
 
-from ._chrome import CHROME_TOOLS, ChromeControl
-from .debugging import DEBUG_SCHEMAS, Debugger
+from ._chrome import CHROME_DEBUG_SCHEMAS, CHROME_TOOLS, ChromeControl
 from .mcp_client import StdioMcp, cra_command as make_cra_command, google_command as make_google_command
 from .protocol import BrowserError, CONTROL_SCHEMAS, TOOL_DESCRIPTIONS, checked_reply, mcp_result, native_value, validate
 
@@ -28,7 +27,8 @@ FILE_TOOLS = {
                        }.items()},
     },
 }
-SCHEMAS = {**CONTROL_SCHEMAS, **DEBUG_SCHEMAS, **FILE_TOOLS}
+SCHEMAS = {**CONTROL_SCHEMAS, **FILE_TOOLS}
+CHROME_SCHEMAS = {**CONTROL_SCHEMAS, **CHROME_DEBUG_SCHEMAS, **FILE_TOOLS}
 
 
 class _ToolsAccessor:
@@ -53,11 +53,11 @@ _TOOL_ALIASES = {
     "click": ("page_click",),
     "fill": ("page_fill",),
     "type": ("page_fill",),
-    "screenshot": ("page_screenshot", "debug_full_page_screenshot"),
+    "screenshot": ("page_screenshot",),
     "open": ("tab_open", "page_navigate"),
     "goto": ("tab_open", "page_navigate"),
     "navigate": ("tab_open", "page_navigate"),
-    "tabs": ("tab_list",),
+    "tabs": ("tabs_list",),
 }
 
 
@@ -96,7 +96,7 @@ class Browser:
         if type(local_files) is not bool:
             raise BrowserError("invalid_arguments", "local_files must be a boolean")
         self.browser = browser
-        self.endpoint = endpoint or os.environ.get(f"BROWSER_USE_{browser.upper()}_ENDPOINT")
+        self.endpoint = (endpoint or os.environ.get("BROWSER_USE_CHROME_ENDPOINT")) if browser == "chrome" else endpoint
         self._cra_argv = cra_command
         self._google_argv = google_command
         self._google_executable = google_executable
@@ -107,20 +107,16 @@ class Browser:
         self._cra_tools_epoch = None
         self._cra_tools_lock = asyncio.Lock()
         self._google_client = None
-        self._capture_client = None
         self._closed = False
         self._locks = {}
-        self._opened_tabs = {}
         adapter = _BROWSER_ADAPTERS[browser]
         self._chrome = adapter(self._google, local_files=local_files) if adapter is not None else None
-        self._debug = Debugger(self._google, cra=self._cra if self._chrome is None else None,
-                               chrome_page_id=self._chrome.page_id if self._chrome else None, opened_tabs=self._opened_tabs)
-        self._capture = Debugger(self._google_capture, cra=self._chrome.call if self._chrome else self._cra,
-                                 opened_tabs=self._opened_tabs)
 
     def _known_tool_names(self):
-        if self._chrome is None and self._cra_tools is not None:
-            return set(self._cra_tools) | set(DEBUG_SCHEMAS) | set(FILE_TOOLS)
+        if self._chrome is not None:
+            return set(CHROME_SCHEMAS)
+        if self._cra_tools is not None:
+            return set(self._cra_tools) | set(FILE_TOOLS)
         return set(SCHEMAS)
 
     def __getattr__(self, name):
@@ -135,25 +131,27 @@ class Browser:
         return sorted(set(super().__dir__()) | self._known_tool_names())
 
     @staticmethod
-    def _static_tools():
+    def _static_tools(schemas=SCHEMAS):
         """Return the static baseline input schemas without connecting."""
-        return [{"name": name, "description": TOOL_DESCRIPTIONS[name], "inputSchema": deepcopy(schema)}
-                for name, schema in SCHEMAS.items()]
+        return [{"name": name, "description": TOOL_DESCRIPTIONS.get(name, ""), "inputSchema": deepcopy(schema)}
+                for name, schema in schemas.items()]
 
     @staticmethod
     def _merged_tools(control_tools):
         items = [
             {"name": name, "description": entry["description"], "inputSchema": deepcopy(entry["inputSchema"])}
             for name, entry in control_tools.items()
-            if name not in DEBUG_SCHEMAS and name not in FILE_TOOLS
+            if name not in FILE_TOOLS
         ]
-        for name, schema in {**DEBUG_SCHEMAS, **FILE_TOOLS}.items():
+        for name, schema in FILE_TOOLS.items():
             items.append({"name": name, "description": TOOL_DESCRIPTIONS[name], "inputSchema": deepcopy(schema)})
         return items
 
     def _instance_tools(self):
         """Return discovered live Cra tools once connected, or the static baseline offline."""
-        if self._chrome is None and self._cra_tools is not None:
+        if self._chrome is not None:
+            return self._static_tools(CHROME_SCHEMAS)
+        if self._cra_tools is not None:
             return self._merged_tools(self._cra_tools)
         return self._static_tools()
 
@@ -163,14 +161,20 @@ class Browser:
         """Report implemented tools. The selected browser and its permissions are checked on use."""
         if self._chrome is not None:
             supported = set(CHROME_TOOLS) | {"page_batch"}
+            debug = sorted(CHROME_DEBUG_SCHEMAS)
+            debug_configured = bool(self.endpoint or self._google_argv)
         elif self._cra_tools is not None:
-            supported = set(self._cra_tools) - set(DEBUG_SCHEMAS) - set(FILE_TOOLS)
+            supported = set(self._cra_tools) - set(FILE_TOOLS)
+            debug = []
+            debug_configured = False
         else:
             supported = set(CONTROL_SCHEMAS)
+            debug = []
+            debug_configured = False
         return {"browser": self.browser, "control": sorted(supported),
                 "unsupported": sorted(set(CONTROL_SCHEMAS) - supported),
-                "debug": sorted(DEBUG_SCHEMAS), "files": sorted(FILE_TOOLS),
-                "debugConfigured": bool(self.endpoint or self._google_argv)}
+                "debug": debug, "files": sorted(FILE_TOOLS),
+                "debugConfigured": debug_configured}
 
     async def _ensure_cra_tools(self):
         async with self._cra_tools_lock:
@@ -202,7 +206,9 @@ class Browser:
     async def _prepare_cra(self, name, arguments):
         cra_tools = await self._ensure_cra_tools()
         if name not in cra_tools:
-            raise BrowserError("unknown_tool", f"Unknown browser tool {name}")
+            suggestions = _suggest_tools(name, set(cra_tools) | set(FILE_TOOLS))
+            hint = f". Did you mean: {', '.join(suggestions)}?" if suggestions else ""
+            raise BrowserError("unknown_tool", f"Unknown browser tool {name}{hint}")
         validate(arguments, cra_tools[name]["inputSchema"], name)
 
     async def _cra(self, name, arguments):
@@ -221,24 +227,19 @@ class Browser:
             self._google_client = StdioMcp(self._google_command())
         return checked_reply(name, await self._google_client.call(name, arguments))
 
-    async def _google_capture(self, name, arguments):
-        if self._capture_client is None:
-            # Google's preview bounds apply even to files and are fixed at process startup.
-            preview_flags = {"--screenshot-max-width=1280", "--screenshot-max-height=1280"}
-            self._capture_client = StdioMcp([arg for arg in self._google_command() if arg not in preview_flags])
-        return checked_reply(name, await self._capture_client.call(name, arguments))
-
     async def call(self, name, /, **arguments):
         """Run one tool against this browser. Submitted operations are never replayed."""
         if self._closed:
             raise BrowserError("session_closed", "This browser session is closed")
         arguments = _normalize_ref_args(arguments)
-        if self._chrome is not None or name in DEBUG_SCHEMAS or name in FILE_TOOLS:
-            if name not in SCHEMAS:
-                suggestions = _suggest_tools(name, set(SCHEMAS))
+        if self._chrome is not None:
+            if name not in CHROME_SCHEMAS:
+                suggestions = _suggest_tools(name, set(CHROME_SCHEMAS))
                 hint = f". Did you mean: {', '.join(suggestions)}?" if suggestions else ""
                 raise BrowserError("unknown_tool", f"Unknown browser tool {name}{hint}")
-            validate(arguments, SCHEMAS[name], name)
+            validate(arguments, CHROME_SCHEMAS[name], name)
+        elif name in FILE_TOOLS:
+            validate(arguments, FILE_TOOLS[name], name)
         tab = arguments.get("tabId")
         if not isinstance(tab, str):
             return await self._dispatch(name, arguments)
@@ -252,26 +253,12 @@ class Browser:
         if name == "compare_screenshots":
             from .visual import compare_screenshots
             return await asyncio.to_thread(compare_screenshots, **arguments)
-        if name in {"debug_viewport", "debug_full_page_screenshot"}:
-            return await self._capture.call(name, arguments)
-        if name in DEBUG_SCHEMAS:
-            return await self._debug.call(name, arguments)
         if self._chrome is None:
             await self._prepare_cra(name, arguments)
-            await self._debug.before_control(name, arguments)
-            result = await self._cra(name, arguments)
-        else:
-            await self._debug.before_control(name, arguments)
-            if name == "page_batch":
-                result = await self._chrome_batch(arguments["tabId"], arguments["steps"])
-            else:
-                result = await self._chrome.call(name, arguments)
-        if name == "tab_open" and isinstance(result, dict) and isinstance(result.get("tabId"), str):
-            from .mock_responses import local_origin
-            self._opened_tabs[result["tabId"]] = local_origin(arguments.get("url", ""))
-        elif name == "tab_close":
-            self._opened_tabs.pop(arguments.get("tabId"), None)
-        return result
+            return await self._cra(name, arguments)
+        if name == "page_batch":
+            return await self._chrome_batch(arguments["tabId"], arguments["steps"])
+        return await self._chrome.call(name, arguments)
 
     async def _chrome_batch(self, tab, steps):
         output = []
@@ -298,17 +285,14 @@ class Browser:
         return checked_reply("page_batch", {"content": output, "isError": failed})
 
     async def aclose(self):
-        """Remove owned test responses and disconnect clients. Close task tabs explicitly with tab_close."""
+        """Disconnect active MCP clients. Close task tabs explicitly with tab_close."""
         if not self._closed:
             self._closed = True
             async with AsyncExitStack() as pending:
                 for lock in tuple(self._locks.values()):
                     await pending.enter_async_context(lock)
-                try:
-                    await self._debug.aclose()
-                finally:
-                    clients = (self._capture_client, self._google_client, self._cra_client)
-                    await asyncio.gather(*(c.aclose() for c in clients if c is not None))
+                clients = (self._google_client, self._cra_client)
+                await asyncio.gather(*(c.aclose() for c in clients if c is not None))
 
     async def __aenter__(self):
         if self._closed:

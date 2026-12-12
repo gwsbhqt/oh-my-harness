@@ -13,7 +13,7 @@
 [`browser-use`](../../skills/browser-use/README.md) 把所有控制动作建立在两条硬约束上：
 
 1. **连接内保留精确 `tabId`**：在 Python 中通过同一个 `Browser` 对象（或在命令行通过 `mcp` 子命令维持持久连接）调用 `tab_open`，保存回执里的 `tabId`。后续每次快照、点击、网络抓取都必须显式传入该 `tabId`，收尾只关闭自己打开的标签。
-2. **网页操作与底层调试分走不同接口**：已有 Agent 只需要知道“读哪一页、点哪个控件”，因此 `page_snapshot(tabId=...)` 等操作在 Cra 上走 Cra 官方 MCP，在 Chrome 上转成 Google Chrome DevTools MCP；而查请求、看报错（`debug_network(tabId=...)`）两端统一走 Chrome DevTools MCP（前提是目标浏览器开启了调试端口）。
+2. **网页操作与底层调试使用统一接口**：已有 Agent 只需要知道“读哪一页、点哪个控件”，`page_snapshot(tabId=...)`、查请求与看报错（`page_network(tabId=...)`、`page_console(tabId=...)`、`page_styles(tabId=...)`）在 Cra 上直接走单进程 Cra 官方 MCP，在 Chrome 上转成 Google Chrome DevTools MCP。
 
 ```python
 async with skills.browser_use.chrome as browser:
@@ -21,7 +21,7 @@ async with skills.browser_use.chrome as browser:
     tab_id = tab["tabId"]
     # 即使另一个标签也打开了同一 URL，后续调用只作用于 tab_id
     snap = await browser.page_snapshot(tabId=tab_id)
-    requests = await browser.debug_network(tabId=tab_id)
+    requests = await browser.page_network(tabId=tab_id)
 ```
 
 同时，两条路径不抹平浏览器差异：Cra 的侧栏、空间和置顶标签属于 Cra 专有能力，调用前先用 `capabilities` 核对目标支持范围，不靠猜测降级。

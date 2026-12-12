@@ -6,9 +6,9 @@
 
 Control Cra and Chrome through one Cra-shaped API: open tabs, inspect accessibility snapshots, query CSS/console/network traffic, capture element or full-page PNGs, diff screenshots locally, and mock loopback API responses during development.
 
-| Browser | Page controls | Debugging (`debug_*`) |
+| Browser | Page controls & inspection | Performance / Heap (`debug_*`) |
 | --- | --- | --- |
-| **Cra** | [Official Cra MCP](https://github.com/VictorKildahl/cra/blob/v0.1.53/docs/mcp.md) (first-use approval in Cra) | Google's [Chrome DevTools MCP](https://github.com/ChromeDevTools/chrome-devtools-mcp) (requires that Cra instance's debugging endpoint) |
+| **Cra** | [Official Cra MCP](https://github.com/VictorKildahl/cra/blob/v0.1.70/docs/mcp.md) (single-process native MCP incl. styles/network/viewport/`page_mock`/native PNG) | Unsupported (use Chrome) |
 | **Chrome** | Google's Chrome DevTools MCP (loopback endpoint with remote debugging enabled) | The same Chrome DevTools MCP connection |
 
 ## Quick start

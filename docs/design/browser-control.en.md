@@ -13,7 +13,7 @@ If an automation tool targets tabs by active focus, title, or URL prefix, a user
 [`browser-use`](../../skills/browser-use/README.en.md) enforces two rules:
 
 1. **Keep the `tabId` on one connection**: In Python, open tabs on a single `Browser` instance (or hold a stdio connection via the `mcp` subcommand), save each returned `tabId`, pass it to every snapshot, click, or network read, and close only the tabs your task created.
-2. **Separate page control from DevTools inspection**: `page_snapshot(tabId=...)` routes through Cra's native MCP on Cra and translates to Google Chrome DevTools MCP on Chrome. Network and console debugging (`debug_network(tabId=...)`) routes through Chrome DevTools MCP on both (requiring an active debugging endpoint on the selected browser).
+2. **Unified API for control and inspection**: `page_snapshot(tabId=...)`, `page_network(tabId=...)`, `page_console(tabId=...)`, and `page_styles(tabId=...)` route directly through single-process Cra MCP on Cra and translate to Google Chrome DevTools MCP on Chrome.
 
 ```python
 async with skills.browser_use.chrome as browser:
@@ -21,7 +21,7 @@ async with skills.browser_use.chrome as browser:
     tab_id = tab["tabId"]
     # Even if another tab shares this URL, every call targets tab_id
     snap = await browser.page_snapshot(tabId=tab_id)
-    requests = await browser.debug_network(tabId=tab_id)
+    requests = await browser.page_network(tabId=tab_id)
 ```
 
 Browser-specific features stay explicit rather than flattened: Cra owns its sidebar, spaces, and pinned tabs, so callers check `capabilities` before invoking browser-specific actions.

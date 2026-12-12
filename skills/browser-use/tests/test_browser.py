@@ -44,14 +44,16 @@ def test_saved_errors_keep_original_type_args_state_and_shared_receipt():
 @pytest.mark.parametrize("name", ["cra", "chrome"])
 def test_browser_shorthand_creates_independent_sessions(name, monkeypatch):
     endpoint = "http://127.0.0.1:9222"
-    monkeypatch.setenv(f"BROWSER_USE_{name.upper()}_ENDPOINT", endpoint)
+    monkeypatch.setenv("BROWSER_USE_CHROME_ENDPOINT", endpoint)
+    monkeypatch.setenv("BROWSER_USE_CRA_ENDPOINT", endpoint)
 
     async def check():
         async with Browser(name) as explicit, getattr(browser_use, name) as first:
             async with getattr(browser_use, name) as second:
                 assert first is not second
                 assert type(first) is type(second) is Browser
-                assert first.endpoint == second.endpoint == explicit.endpoint == endpoint
+                expected_endpoint = endpoint if name == "chrome" else None
+                assert first.endpoint == second.endpoint == explicit.endpoint == expected_endpoint
                 assert first.capabilities() == second.capabilities() == explicit.capabilities()
             with pytest.raises(BrowserError) as closed:
                 await second.tabs_list()
@@ -74,17 +76,16 @@ def test_shorthand_names_are_discoverable_and_unknown_names_are_rejected():
         assert invalid.value.code == "invalid_arguments"
 
 
-def test_viewport_refuses_an_existing_tab_before_connecting():
-    with pytest.raises(BrowserError) as failure:
-        asyncio.run(Browser("cra").debug_viewport(tabId="existing", viewport="390x844x2,mobile,touch"))
-    assert failure.value.code == "unsupported_target"
-
-
-def test_two_browsers_offer_identical_control_and_debug_schemas():
+def test_cra_and_chrome_expose_expected_control_and_debug_schemas():
     cra, chrome = Browser("cra"), Browser("chrome")
-    assert Browser.tools() == cra.tools() == chrome.tools()
-    assert len(CONTROL_SCHEMAS) == 35
-    assert set(CONTROL_SCHEMAS) <= set(dir(cra))
+    assert Browser.tools() == cra.tools()
+    assert len(CONTROL_SCHEMAS) == 37
+    assert set(CONTROL_SCHEMAS) | {"compare_screenshots"} <= set(dir(cra))
+    assert cra.capabilities()["debug"] == []
+    assert cra.capabilities()["debugConfigured"] is False
+    for legacy in ("debug_viewport", "debug_mock_json", "debug_full_page_screenshot", "debug_trace_start"):
+        assert not hasattr(cra, legacy)
+    assert {"debug_trace_start", "debug_trace_stop", "debug_heap_snapshot"} == set(chrome.capabilities()["debug"])
     assert {"debug_trace_start", "debug_heap_snapshot"} <= set(dir(chrome))
     assert {"folder_create", "tabs_search"} <= set(chrome.capabilities()["unsupported"])
     assert {"folder_create", "tabs_search"} <= set(cra.capabilities()["control"])
@@ -116,12 +117,14 @@ def test_reject_invalid_arguments_before_opening_browser():
         assert failure.value.outcome == "not_sent"
     chrome._dispatch.assert_not_awaited()
 
+    with pytest.raises(BrowserError, match="ignoreCache") as failure:
+        asyncio.run(chrome.debug_trace_start(tabId="a", ignoreCache="yes"))
+    assert failure.value.outcome == "not_sent"
+    chrome._dispatch.assert_not_awaited()
+
     for target in ("chrome", "cra"):
         browser = Browser(target)
         browser._dispatch = AsyncMock()
-        with pytest.raises(BrowserError, match="ignoreCache") as failure:
-            asyncio.run(browser.debug_trace_start(tabId="a", ignoreCache="yes"))
-        assert failure.value.outcome == "not_sent"
         with pytest.raises(BrowserError, match="compare_screenshots") as failure:
             asyncio.run(browser.compare_screenshots(baseline="", current="b.png"))
         assert failure.value.outcome == "not_sent"
@@ -211,8 +214,9 @@ for line in sys.stdin:
             live_names = [t["name"] for t in browser.tools()]
             assert "brand_new_cra_tool" in live_names
             assert "page_pdf" not in live_names
-            assert "debug_viewport" in live_names and "compare_screenshots" in live_names
-            assert len(Browser.tools()) == len(CONTROL_SCHEMAS) + 9
+            assert "compare_screenshots" in live_names
+            assert not any(name.startswith("debug_") for name in live_names)
+            assert len(Browser.tools()) == len(CONTROL_SCHEMAS) + 1
 
             for call_coro in (
                 browser.page_click(tabId="t1", delayMs=-1),

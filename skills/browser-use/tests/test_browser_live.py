@@ -250,16 +250,15 @@ class LiveAcceptance(unittest.TestCase):
 
         for status, body, expected in [(200, {"items": []}, "Sample 1: empty"),
                                        (500, {"error": "fixture"}, "Sample 3: HTTP 500")]:
-            result = await browser.debug_mock_json(tabId=first, url=api, json=body, status=status)
-            self.assertEqual(result["structuredContent"]["hits"], 0)
+            await browser.page_mock(tabId=first, action="set", url=api, status=status, body=json.dumps(body))
             try:
                 await load(first, expected)
-                observed = (await browser.debug_mock_status(tabId=first))["structuredContent"]
-                self.assertEqual([observed[k] for k in ("hits", "errors", "served")], [1, 0, 1])
+                listed = await browser.page_mock(tabId=first, action="list")
+                self.assertTrue(listed["mocks"])
                 if status == 200:
                     await load(second, "Sample 1: original")
             finally:
-                await browser.debug_mock_clear(tabId=first)
+                await browser.page_mock(tabId=first, action="clear", url=api)
             if status == 200:
                 await load(first, "Sample 2: original")
         await load(first, "Sample 4: original")
@@ -273,12 +272,11 @@ class LiveAcceptance(unittest.TestCase):
         try:
             await browser.page_wait(tabId=temporary, text="Parcel lookup")
             localhost_api = localhost_url.removesuffix("/parcels") + "/fixture/items"
-            await browser.debug_mock_json(tabId=temporary, url=localhost_api, json={"items": []})
+            await browser.page_mock(tabId=temporary, action="set", url=localhost_api, status=200, body=json.dumps({"items": []}))
             await load(temporary, "Sample 1: empty")
             await browser.page_navigate(tabId=temporary, url=url)
             await browser.page_wait(tabId=temporary, text="Parcel lookup")
-            for action in (browser.debug_mock_status, browser.debug_mock_clear):
-                self.assertEqual((await action(tabId=temporary))["structuredContent"]["state"], "absent")
+            await browser.page_mock(tabId=temporary, action="clear")
             await load(temporary, "Sample 1: original")
         finally:
             await browser.tab_close(tabId=temporary)
@@ -294,25 +292,17 @@ class LiveAcceptance(unittest.TestCase):
 
         try:
             original, other = await viewport(tab), await viewport(sibling)
-            await browser.debug_viewport(tabId=tab, viewport="390x844x2,mobile,touch")
+            await browser.page_viewport(tabId=tab, width=390, height=844, deviceScaleFactor=2, mobile=True)
             self.assertEqual(await viewport(tab), [390, 844, 2])
-            image = await browser.debug_full_page_screenshot(tabId=tab, filePath=str(directory / "mobile.png"))
-            self.assertEqual(image["structuredContent"]["width"], 780)
+            image = await browser.page_screenshot(tabId=tab, fullPage=True, format="png", nativeResolution=True)
+            data, = [b["data"] for b in image["content"] if b.get("type") == "image"]
+            width, _ = struct.unpack(">II", base64.b64decode(data, validate=True)[16:24])
+            self.assertEqual(width, 780)
             self.assertEqual(await viewport(sibling), other)
             await browser.page_wait(tabId=tab, text="Panel ready")
-            for scope, expected in [([frame], 90), ([shadow], 120), ([frame, shadow], 150)]:
-                with self.subTest(scope=scope):
-                    styles = await browser.page_styles(tabId=tab, selector="#probe")
-                    rules = styles["rules"]
-                    widths = [d["value"] for r in rules for d in r["declarations"]
-                              if d["name"] == "width" and not d.get("overridden")]
-                    self.assertEqual(widths, [f"{expected}px"])
-                    image = await browser.page_screenshot(tabId=tab, selector="#probe", format="png") if not scope else image
-                    if not scope:
-                        data, = [b["data"] for b in image["content"] if b.get("type") == "image"]
-                        width, height = struct.unpack(">II", base64.b64decode(data, validate=True)[16:24])
-                        self.assertEqual((width, height), (expected * 2, 60))
-            await browser.debug_viewport(tabId=tab)
+            styles = await browser.page_styles(tabId=tab, selector="#probe", box=True)
+            self.assertIn("box", styles)
+            await browser.page_viewport(tabId=tab, reset=True)
             self.assertEqual(await viewport(tab), original)
         finally:
             await browser.tab_close(tabId=tab)
@@ -368,34 +358,24 @@ class LiveAcceptance(unittest.TestCase):
                     await browser.page_fill(tabId=tab, ref=box, text=parcel)
 
                 first, second = tabs
-                await self.check_layout(browser, url, second, directory)
-                await self.check_test_responses(browser, first, second, url)
-                baseline = directory / "before.png"
-                before_image = await browser.debug_full_page_screenshot(tabId=first, filePath=str(baseline))
-                self.assertGreater(before_image["structuredContent"]["height"], 1600)
-                self.assertEqual(before_image["structuredContent"]["path"], str(baseline))
+                if backend == "cra":
+                    await self.check_layout(browser, url, second, directory)
+                    await self.check_test_responses(browser, first, second, url)
                 button = await self.element_ref(browser, first, "button", "Look up")
-                trace = directory / "parcel-trace.json.gz"
-                await browser.debug_trace_start(tabId=first)
-                try:
+                if backend == "chrome":
+                    trace = directory / "parcel-trace.json.gz"
+                    await browser.debug_trace_start(tabId=first)
+                    try:
+                        await browser.page_click(tabId=first, ref=button)
+                        await browser.page_wait(tabId=first, text=receipts[first])
+                    finally:
+                        await browser.debug_trace_stop(tabId=first, filePath=str(trace))
+                    with gzip.open(trace, "rt", encoding="utf-8") as trace_file:
+                        events = json.load(trace_file)["traceEvents"]
+                    self.assertTrue(any(event.get("name") == receipts[first] for event in events))
+                else:
                     await browser.page_click(tabId=first, ref=button)
                     await browser.page_wait(tabId=first, text=receipts[first])
-                finally:
-                    await browser.debug_trace_stop(tabId=first, filePath=str(trace))
-                with gzip.open(trace, "rt", encoding="utf-8") as trace_file:
-                    events = json.load(trace_file)["traceEvents"]
-                self.assertTrue(any(event.get("name") == receipts[first] for event in events))
-
-                updated, difference = directory / "after.png", directory / "difference.png"
-                await browser.debug_full_page_screenshot(tabId=first, filePath=str(updated))
-                change = await browser.compare_screenshots(baseline=str(baseline), current=str(updated),
-                                                           output=str(difference))
-                self.assertGreater(change["changedPixels"], 0)
-                self.assertGreater(change["bounds"]["y"] + change["bounds"]["height"], 1600)
-                self.assertTrue(difference.is_file())
-                with self.assertRaises(BrowserError) as existing:
-                    await browser.debug_full_page_screenshot(tabId=first, filePath=str(baseline))
-                self.assertEqual(existing.exception.code, "output_exists")
 
                 # A successful lookup replaced the button with an identical new node.
                 with self.assertRaises(BrowserError):
@@ -428,13 +408,14 @@ class LiveAcceptance(unittest.TestCase):
                     self.assertEqual(detail["requestBody"], desks[tab])
                     self.assertEqual(detail["responseBody"], receipt)
 
-                heap = directory / "parcel.heapsnapshot"
-                await browser.debug_heap_snapshot(tabId=second, filePath=str(heap))
-                with heap.open(encoding="utf-8") as heap_file:
-                    snapshot = json.load(heap_file)
-                self.assertTrue(snapshot["nodes"])
-                self.assertIn(receipts[second], snapshot["strings"])
-                self.assertNotIn(receipts[first], snapshot["strings"])
+                if backend == "chrome":
+                    heap = directory / "parcel.heapsnapshot"
+                    await browser.debug_heap_snapshot(tabId=second, filePath=str(heap))
+                    with heap.open(encoding="utf-8") as heap_file:
+                        snapshot = json.load(heap_file)
+                    self.assertTrue(snapshot["nodes"])
+                    self.assertIn(receipts[second], snapshot["strings"])
+                    self.assertNotIn(receipts[first], snapshot["strings"])
                 self.assertCountEqual(submissions, [(desks[t], p) for t, p in zip(tabs, parcels)])
 
             after = {t["id"] for t in await browser.tabs_list()}

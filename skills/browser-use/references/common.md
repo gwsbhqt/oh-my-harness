@@ -4,13 +4,13 @@
 
 在 Cra 设置的高级选项中打开本地代理控制。普通网页操作使用 Cra 原生连接。命令行默认查找安装的 Cra，使用当前本机用户的 Cra 套接字。另一个资料或测试实例可用 `--cra-executable` 和 `--cra-socket` 明确指定。Python 对应 `cra_executable` 和 `cra_socket`。
 
-日常控制不要求启用浏览器远程调试。调试同一张 Cra 标签还需允许 Cra 的页面 JavaScript 工具，并向 browser-use 提供该实例的本机调试地址。
+Cra 全程走单进程原生 MCP 连接，日常控制与调试（样式、网络、视口、模拟响应、原生分辨率截图）均不要求启用浏览器远程调试。
 
 ## Chrome 与调试
 
 准备官方 [Chrome DevTools MCP](https://github.com/ChromeDevTools/chrome-devtools-mcp) 1.13.0 及其支持的 Node.js。优先使用 PATH 中已安装的 `chrome-devtools-mcp`。也可以先显式运行 `npx --yes chrome-devtools-mcp@1.13.0 --version` 准备依赖。后续调用从 npx 离线缓存启动固定版本。`--google-executable` 或 Python 的 `google_executable` 可指定它。进程附着于明确提供的本地 HTTP 或浏览器 WebSocket 调试地址。一个浏览器实例对应一个地址。普通 Chrome、Chrome for Testing 和独立启动的 Cra 都需已开放相应调试接口。
 
-使用 `BROWSER_USE_CRA_ENDPOINT`、`BROWSER_USE_CHROME_ENDPOINT` 为各自的任务配置地址。`--endpoint` 或 Python 的 `endpoint` 只对当前选定的浏览器生效。常规网页操作交给当前浏览器的官方工具，所有 `debug_*` 操作交给 Google 工具。
+使用 `BROWSER_USE_CHROME_ENDPOINT` 或 `--endpoint` / `endpoint` 为 Chrome 任务配置调试地址。Chrome 的网页控制与性能/堆快照（`debug_trace_*`、`debug_heap_snapshot`）均通过该 Google 工具连接执行。
 
 ## 页面和文件的归属
 

@@ -370,10 +370,90 @@
     ],
     "additionalProperties": false
   },
-  "page_navigate": {
-    "type": "object",
+  "page_mock": {
+    "additionalProperties": false,
     "properties": {
+      "action": {
+        "description": "Mock action: set, list, or clear.",
+        "enum": [
+          "set",
+          "list",
+          "clear"
+        ],
+        "type": "string"
+      },
+      "body": {
+        "description": "Inline UTF-8 response body (up to 64 KiB; omitted for 204/304).",
+        "maxLength": 65536,
+        "type": "string"
+      },
+      "contentType": {
+        "description": "Response Content-Type (defaults to application/json; charset=utf-8 when body is given).",
+        "maxLength": 256,
+        "type": "string"
+      },
+      "error": {
+        "description": "Network error reason to simulate instead of fulfilling (mutually exclusive with status, body, contentType, headers).",
+        "enum": [
+          "Failed",
+          "Aborted",
+          "TimedOut",
+          "ConnectionRefused",
+          "InternetDisconnected"
+        ],
+        "type": "string"
+      },
+      "headers": {
+        "additionalProperties": {
+          "type": "string"
+        },
+        "description": "Up to 16 response header name/value pairs (no hop-by-hop headers, Content-Length, or Host; Location must stay same-origin or /path).",
+        "type": "object"
+      },
+      "method": {
+        "description": "Optional HTTP method filter (default matches any method).",
+        "enum": [
+          "DELETE",
+          "GET",
+          "HEAD",
+          "OPTIONS",
+          "PATCH",
+          "POST",
+          "PUT"
+        ],
+        "type": "string"
+      },
+      "status": {
+        "description": "HTTP response status code (200-599, default 200).",
+        "maximum": 599,
+        "minimum": 200,
+        "type": "integer"
+      },
       "tabId": {
+        "description": "Exact tab UUID from tabs_list or tab_open.",
+        "type": "string"
+      },
+      "url": {
+        "description": "Same-origin loopback URL or /path (optional * wildcards in path or query); required for set, optional for clear.",
+        "maxLength": 2048,
+        "type": "string"
+      }
+    },
+    "required": [
+      "tabId",
+      "action"
+    ],
+    "type": "object"
+  },
+  "page_navigate": {
+    "additionalProperties": false,
+    "properties": {
+      "captureNetwork": {
+        "description": "Start network capture before navigating if not already capturing (default false preserves current capture state).",
+        "type": "boolean"
+      },
+      "tabId": {
+        "description": "Exact tab UUID from tabs_list or tab_open.",
         "type": "string"
       },
       "url": {
@@ -384,7 +464,7 @@
       "tabId",
       "url"
     ],
-    "additionalProperties": false
+    "type": "object"
   },
   "page_network": {
     "type": "object",
@@ -488,9 +568,10 @@
     "additionalProperties": false
   },
   "page_screenshot": {
-    "type": "object",
+    "additionalProperties": false,
     "properties": {
       "format": {
+        "description": "Image format: jpeg (default, or png when nativeResolution=true) or png.",
         "enum": [
           "jpeg",
           "png"
@@ -498,24 +579,32 @@
         "type": "string"
       },
       "fullPage": {
+        "description": "Capture the full scrollable document instead of the visible viewport.",
+        "type": "boolean"
+      },
+      "nativeResolution": {
+        "description": "Capture at unscaled native backing pixels without downscaling to 1280 px (default false; defaults format to png and rejects captures over 16,384 px, 16 MP, or the inline payload limit).",
         "type": "boolean"
       },
       "ref": {
+        "description": "Stable element ref from page_snapshot in this tab and document.",
         "maxLength": 100,
         "type": "string"
       },
       "selector": {
+        "description": "CSS selector matching one element of the main document.",
         "maxLength": 2048,
         "type": "string"
       },
       "tabId": {
+        "description": "Exact tab UUID from tabs_list or tab_open.",
         "type": "string"
       }
     },
     "required": [
       "tabId"
     ],
-    "additionalProperties": false
+    "type": "object"
   },
   "page_scroll": {
     "type": "object",
@@ -588,51 +677,6 @@
     ],
     "additionalProperties": false
   },
-  "page_styles": {
-    "type": "object",
-    "properties": {
-      "includeInherited": {
-        "type": "boolean"
-      },
-      "includeUserAgent": {
-        "type": "boolean"
-      },
-      "limit": {
-        "maximum": 100,
-        "minimum": 1,
-        "type": "integer"
-      },
-      "offset": {
-        "maximum": 10000000,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "properties": {
-        "items": {
-          "maxLength": 128,
-          "type": "string"
-        },
-        "maxItems": 50,
-        "minItems": 1,
-        "type": "array"
-      },
-      "ref": {
-        "maxLength": 100,
-        "type": "string"
-      },
-      "selector": {
-        "maxLength": 2048,
-        "type": "string"
-      },
-      "tabId": {
-        "type": "string"
-      }
-    },
-    "required": [
-      "tabId"
-    ],
-    "additionalProperties": false
-  },
   "page_snapshot": {
     "type": "object",
     "properties": {
@@ -650,6 +694,63 @@
       "tabId"
     ],
     "additionalProperties": false
+  },
+  "page_styles": {
+    "additionalProperties": false,
+    "properties": {
+      "box": {
+        "description": "Include the element's rendered box model (viewport-relative border-box x, y, width, height, plus padding, border, and margin edge widths in CSS pixels; default false).",
+        "type": "boolean"
+      },
+      "includeInherited": {
+        "description": "Include inherited CSS rules from ancestor elements (default false).",
+        "type": "boolean"
+      },
+      "includeUserAgent": {
+        "description": "Include browser user-agent stylesheet rules (default false).",
+        "type": "boolean"
+      },
+      "limit": {
+        "description": "Maximum matched rules to return (default 30, max 100).",
+        "maximum": 100,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "offset": {
+        "description": "Zero-based offset into matched rules for pagination.",
+        "maximum": 10000000,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "properties": {
+        "description": "Optional CSS property names (up to 50, including --* custom properties) to filter computed styles and matched rules.",
+        "items": {
+          "maxLength": 128,
+          "type": "string"
+        },
+        "maxItems": 50,
+        "minItems": 1,
+        "type": "array"
+      },
+      "ref": {
+        "description": "Stable element ref from page_snapshot in this tab and document.",
+        "maxLength": 100,
+        "type": "string"
+      },
+      "selector": {
+        "description": "CSS selector matching one element of the main document.",
+        "maxLength": 2048,
+        "type": "string"
+      },
+      "tabId": {
+        "description": "Exact tab UUID from tabs_list or tab_open.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "tabId"
+    ],
+    "type": "object"
   },
   "page_type": {
     "type": "object",
@@ -720,6 +821,54 @@
       "paths"
     ],
     "additionalProperties": false
+  },
+  "page_viewport": {
+    "additionalProperties": false,
+    "properties": {
+      "colorScheme": {
+        "description": "Emulated prefers-color-scheme: light, dark, or no-preference to follow the browser's appearance (windowless pages).",
+        "enum": [
+          "light",
+          "dark",
+          "no-preference"
+        ],
+        "type": "string"
+      },
+      "deviceScaleFactor": {
+        "description": "Device pixel ratio, 1 to 4 (default 1).",
+        "maximum": 4,
+        "minimum": 1,
+        "type": "number"
+      },
+      "height": {
+        "description": "Viewport height in CSS pixels (windowless pages).",
+        "maximum": 4096,
+        "minimum": 100,
+        "type": "integer"
+      },
+      "mobile": {
+        "description": "Lay the page out as a phone does: meta viewport and overlay scrollbars.",
+        "type": "boolean"
+      },
+      "reset": {
+        "description": "Go back to the standard 1280x800 viewport and the browser's color scheme.",
+        "type": "boolean"
+      },
+      "tabId": {
+        "description": "Exact tab UUID from tabs_list or tab_open.",
+        "type": "string"
+      },
+      "width": {
+        "description": "Viewport width in CSS pixels (windowless pages).",
+        "maximum": 4096,
+        "minimum": 100,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "tabId"
+    ],
+    "type": "object"
   },
   "page_wait": {
     "type": "object",
@@ -829,9 +978,42 @@
     "additionalProperties": false
   },
   "tab_open": {
-    "type": "object",
+    "additionalProperties": false,
     "properties": {
       "activate": {
+        "type": "boolean"
+      },
+      "captureNetwork": {
+        "description": "Start network capture before the initial load so requests appear in page_network (default false; unavailable on Safari-engine sites).",
+        "type": "boolean"
+      },
+      "clean": {
+        "description": "Open the windowless page in an empty profile of this connection's own instead of a space's.",
+        "type": "boolean"
+      },
+      "colorScheme": {
+        "description": "Emulated prefers-color-scheme: light, dark, or no-preference to follow the browser's appearance (windowless pages).",
+        "enum": [
+          "light",
+          "dark",
+          "no-preference"
+        ],
+        "type": "string"
+      },
+      "deviceScaleFactor": {
+        "description": "Device pixel ratio, 1 to 4 (default 1).",
+        "maximum": 4,
+        "minimum": 1,
+        "type": "number"
+      },
+      "height": {
+        "description": "Viewport height in CSS pixels (windowless pages).",
+        "maximum": 4096,
+        "minimum": 100,
+        "type": "integer"
+      },
+      "mobile": {
+        "description": "Lay the page out as a phone does: meta viewport and overlay scrollbars.",
         "type": "boolean"
       },
       "select": {
@@ -841,12 +1023,19 @@
         "type": "string"
       },
       "splitWith": {
+        "description": "Tab UUID from tabs_list; add the new page to this tab's split, creating a split if needed.",
         "format": "uuid",
         "maxLength": 36,
         "type": "string"
       },
       "url": {
         "type": "string"
+      },
+      "width": {
+        "description": "Viewport width in CSS pixels (windowless pages).",
+        "maximum": 4096,
+        "minimum": 100,
+        "type": "integer"
       },
       "windowless": {
         "type": "boolean"
@@ -855,7 +1044,7 @@
     "required": [
       "url"
     ],
-    "additionalProperties": false
+    "type": "object"
   },
   "tab_show": {
     "type": "object",
