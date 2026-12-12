@@ -74,7 +74,7 @@ uv tool install ./skills/computer-use   # macOS only, requires Xcode CLT
 uv tool install ./skills/remote-host
 
 shot-sheet --help
-browser-use --browser chrome tools
+browser-use tools
 computer-use --local capabilities --json
 remote-host hosts
 ```
@@ -150,7 +150,7 @@ Components are organized in four tiers and installed individually:
 
 | Skill | Role | Docs |
 | --- | --- | --- |
-| **browser-use** | Shared page and DevTools API across Cra (native MCP) and Chrome (DevTools MCP) | [README](skills/browser-use/README.en.md) |
+| **browser-use** | Cra native MCP page control, CSS/network/console inspection, mocking, and screenshot diffing | [README](skills/browser-use/README.en.md) |
 | **computer-use** | Targeted macOS Accessibility and input via local Swift runner | [README](skills/computer-use/README.en.md) |
 | **remote-host** | Explicit SSH host selection, verified file transfer, and remote jobs | [README](skills/remote-host/README.en.md) |
 | **shot-sheet** | Local screenshot contact sheets, before/after diffs, annotations, and video/GIF frame extraction | [README](skills/shot-sheet/README.en.md) |
@@ -163,7 +163,7 @@ Seven design essays unpack the architecture and tradeoffs directly against sourc
 - [Keep the data in Python, put the evidence in the conversation](docs/design/python-data-locality.en.md) — Why programmatic tool calling needs cross-turn variables and snapshots.
 - [A controller and a worker need receipts, state, and an acceptance boundary](docs/design/controller-worker.en.md) — Replacing single-session brute force with receipts, non-blocking wakeups, and independent verification.
 - [Three generations of context compaction](docs/design/three-generations-of-compaction.en.md) — Moving from prompt heuristics and protocol proxies to a bounded host extension.
-- [Two tabs have the same URL. Which one gets the click?](docs/design/browser-control.en.md) — Eliminating tab ambiguity across Cra and Chrome with explicit tab IDs.
+- [Two tabs have the same URL. Which one gets the click?](docs/design/browser-control.en.md) — Eliminating tab ambiguity in Cra with explicit tab IDs.
 - [Which window gets the click on a shared Mac?](docs/design/desktop-control.en.md) — Binding native desktop actions to window handles rather than screenshot coordinates.
 - [Long outputs, bad streams, and background events need separate boundaries](docs/design/output-guard.en.md) — Separating REPL display budgets, stream anomaly guards, and producer event limits.
 - [Task isolation is a set of boundaries, not a second desktop](docs/design/task-isolation.en.md) — Why separate conversations still collide without profile, window, and host isolation.

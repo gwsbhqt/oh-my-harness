@@ -5,22 +5,17 @@ import asyncio
 import atexit
 from contextlib import suppress
 from functools import partial
-import ipaddress
 from itertools import count
 import json
 import math
 import os
 from pathlib import Path
-import re
-import shutil
 import signal
 import threading
-from urllib.parse import urlsplit
 
 from .protocol import BrowserError
 
 
-_GOOGLE_VERSION = "1.13.0"
 _PROTOCOL = "2025-11-25"
 _SUPPORTED_PROTOCOLS = {_PROTOCOL, "2025-06-18", "2025-03-26", "2024-11-05"}
 _MAX_FRAME = 32 * 1024 * 1024
@@ -44,47 +39,6 @@ def cra_command(*, socket=None, executable=None) -> list[str]:
     if not os.fspath(socket):
         raise BrowserError("invalid_arguments", "The Cra socket path cannot be empty")
     return [str(program), "--mcp", str(Path(socket).expanduser())]
-
-
-def google_command(endpoint, *, executable=None) -> list[str]:
-    """Attach to a loopback Chrome endpoint using an installed binary or the offline npm cache."""
-    try:
-        if not isinstance(endpoint, str) or re.search(r"[\s\x00-\x1f\\]", endpoint):
-            raise ValueError
-        url = urlsplit(endpoint)
-        host = url.hostname
-        if not host or not url.port or url.username is not None or url.password is not None or url.fragment:
-            raise ValueError
-        authority_host = f"[{host}]" if ":" in host else host
-        if url.netloc.rpartition(":")[0].lower() != authority_host:
-            raise ValueError
-        if host != "localhost" and not ipaddress.ip_address(host).is_loopback:
-            raise ValueError
-        if url.scheme in ("http", "https") and url.path in ("", "/") and not url.query:
-            option = "--browser-url"
-        elif url.scheme in ("ws", "wss") and re.fullmatch(r"/devtools/browser/[^/]+", url.path):
-            option = "--ws-endpoint"
-        else:
-            raise ValueError
-    except ValueError:
-        raise BrowserError(
-            "invalid_arguments", "Expected a loopback Chrome debugging URL with an explicit port (HTTP origin or browser WebSocket)",
-        ) from None
-
-    if executable is not None and not os.fspath(executable):
-        raise BrowserError("invalid_arguments", "The MCP executable cannot be empty")
-    program = executable if executable is not None else shutil.which("chrome-devtools-mcp") or shutil.which("npx")
-    if not program:
-        raise BrowserError("connection_failed", f"Install chrome-devtools-mcp {_GOOGLE_VERSION} or provide npx")
-    program = str(Path(program).expanduser())
-    command = [program]
-    if Path(program).name in ("npx", "npx.cmd"):
-        command += ["--offline", "--yes", f"chrome-devtools-mcp@{_GOOGLE_VERSION}"]
-    return [
-        *command, f"{option}={endpoint}", "--page-id-routing", "--experimental-structured-content",
-        "--category-network-mocks", "--experimental-vision", "--screenshot-max-width=1280", "--screenshot-max-height=1280",
-        "--no-usage-statistics", "--no-performance-crux",
-    ]
 
 
 def _reset_after_fork():
@@ -363,8 +317,6 @@ class StdioMcp:
         info = result.get("serverInfo")
         if not isinstance(info, dict) or not isinstance(info.get("name"), str) or not isinstance(info.get("version"), str):
             raise BrowserError("protocol_error", "MCP initialize result has no server identity")
-        if info["name"] == "chrome_devtools" and info["version"] != _GOOGLE_VERSION:
-            raise BrowserError("protocol_error", f"Expected chrome-devtools-mcp {_GOOGLE_VERSION}, received {info['version']}")
         await self._pipes.writable.wait()
         if self._terminal:
             raise self._closed_error()

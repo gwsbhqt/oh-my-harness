@@ -7,7 +7,7 @@ from importlib.metadata import PackageNotFoundError, version as package_version
 import json
 import sys
 
-from .browser import Browser, _BROWSER_ADAPTERS
+from .browser import Browser
 from .protocol import BrowserError, mcp_result
 
 
@@ -18,7 +18,7 @@ def _server_version():
     try:
         return package_version("browser-use")
     except PackageNotFoundError:
-        return "3.6.0"
+        return "5.0.0"
 
 
 def emit(value):
@@ -102,7 +102,7 @@ async def serve(browser, *, mcp):
             elif not initialized:
                 reply["error"] = {"code": -32600, "message": "Initialize this session first"}
             elif method == "tools/list":
-                reply["result"] = {"tools": browser.tools()}
+                reply["result"] = {"tools": await browser.list_tools()}
             elif method == "tools/call":
                 task = asyncio.create_task(respond(request_id, params))
                 pending[request_id] = task
@@ -117,12 +117,11 @@ async def serve(browser, *, mcp):
 
 
 async def run(args):
-    async with Browser(args.browser, endpoint=args.endpoint, google_executable=args.google_executable,
-                       cra_executable=args.cra_executable, cra_socket=args.cra_socket, local_files=args.local_files) as browser:
+    async with Browser(cra_executable=args.cra_executable, cra_socket=args.cra_socket) as browser:
         if args.operation in ("mcp", "session"):
             await serve(browser, mcp=args.operation == "mcp")
         elif args.operation == "tools":
-            emit(browser.tools())
+            emit(await browser.list_tools())
         elif args.operation == "capabilities":
             emit(browser.capabilities())
         else:
@@ -131,13 +130,9 @@ async def run(args):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="browser-use", description="Control or debug a specific Cra or Chrome instance")
-    parser.add_argument("--browser", choices=tuple(_BROWSER_ADAPTERS), default="cra")
-    parser.add_argument("--endpoint", help="Debugging endpoint of this browser instance")
+    parser = argparse.ArgumentParser(prog="browser-use", description="Control Cra through its official MCP server")
     parser.add_argument("--cra-socket", help="Socket for the official Cra app bridge")
     parser.add_argument("--cra-executable", help="Official Cra executable")
-    parser.add_argument("--google-executable", help="Installed chrome-devtools-mcp executable")
-    parser.add_argument("--local-files", action="store_true", help="Confirm that the target Chrome shares this machine's files")
     parser.add_argument("operation", help="tools, capabilities, session (JSON lines), mcp, or a tool name")
     parser.add_argument("arguments", nargs="?", default="{}", help="Tool arguments as JSON, or - for stdin")
     args = parser.parse_args(argv)

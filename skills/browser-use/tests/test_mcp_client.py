@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from browser_use.mcp_client import StdioMcp, cra_command, google_command
+from browser_use.mcp_client import StdioMcp, cra_command
 from browser_use.protocol import BrowserError
 
 
@@ -52,8 +52,7 @@ for line in sys.stdin:
         if mode == 'bad_protocol':
             version = 'unsupported'
         identity = {'name': 'fixture', 'version': '1'}
-        if mode == 'wrong_google':
-            identity = {'name': 'chrome_devtools', 'version': '0.0.0'}
+
         send({'id': request_id, 'result': {'serverInfo': identity, 'protocolVersion': version, 'capabilities': {'tools': {}}}})
     elif method == 'notifications/initialized':
         ready = True
@@ -144,29 +143,6 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(cra_command(executable=bundle, socket=socket), expected)
             self.assertEqual(cra_command(executable=binary, socket=socket), expected)
 
-    def test_google_uses_explicit_http_or_browser_websocket(self):
-        with patch('browser_use.mcp_client.shutil.which', side_effect=lambda name: name):
-            command = google_command('http://127.0.0.1:12345')
-        self.assertEqual(command[0], 'chrome-devtools-mcp')
-        self.assertIn('--browser-url=http://127.0.0.1:12345', command)
-        for flag in ('--no-usage-statistics', '--no-performance-crux', '--page-id-routing',
-                     '--experimental-vision', '--experimental-structured-content', '--category-network-mocks',
-                     '--screenshot-max-width=1280', '--screenshot-max-height=1280'):
-            self.assertIn(flag, command)
-        with patch('browser_use.mcp_client.shutil.which', side_effect=lambda name: name if name == 'npx' else None):
-            endpoint = 'ws://[::1]:12345/devtools/browser/fixture'
-            command = google_command(endpoint)
-        self.assertEqual(command[:4], ['npx', '--offline', '--yes', 'chrome-devtools-mcp@1.13.0'])
-        self.assertIn('--ws-endpoint=' + endpoint, command)
-
-    def test_google_rejects_ambiguous_or_nonlocal_endpoints(self):
-        cases = ('', None, 'localhost', 'http://localhost', 'http://localhost:0', 'http://example.com:12345',
-                 'http://127.0.0.1:12345/json/version', 'ws://127.0.0.1:12345/devtools/page/fixture',
-                 'http://user@localhost:12345', 'http://[::1]example.com:12345', 'http://127.0.0.1:65536')
-        for endpoint in cases:
-            with self.subTest(endpoint=endpoint), self.assertRaises(BrowserError) as failure:
-                google_command(endpoint, executable='fixture-mcp')
-            self.assertEqual((failure.exception.code, failure.exception.outcome), ('invalid_arguments', 'not_sent'))
 
 
 class StdioTests(unittest.IsolatedAsyncioTestCase):
@@ -248,7 +224,7 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r['tool'] for r in self.requests() if r['tool']], ['echo'])
 
     async def test_rejected_versions_leave_tool_unsent(self):
-        for mode in ('bad_protocol', 'wrong_google'):
+        for mode in ('bad_protocol',):
             with self.subTest(mode=mode), self.assertRaises(BrowserError) as failure:
                 await self.client(mode).call('echo', {})
             self.assertEqual((failure.exception.code, failure.exception.outcome), ('protocol_error', 'not_sent'))

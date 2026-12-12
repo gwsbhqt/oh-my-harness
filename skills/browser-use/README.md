@@ -4,12 +4,7 @@
 
 [← oh-my-harness](../../README.md)
 
-用同一套 Cra 风格接口操作 Cra 与 Chrome：在 Python 内核中复用同一个 `Browser` 会话打开标签、读写快照、检查 CSS/控制台/网络请求、截取整页与对比 PNG，并在本机开发页拦截复现空态和 HTTP 错误。
-
-| 浏览器 | 网页操作与日常调试由谁执行 | 性能/堆快照（`debug_*`）由谁执行 |
-| --- | --- | --- |
-| **Cra** | [Cra 官方 MCP](https://github.com/VictorKildahl/cra/blob/v0.1.70/docs/mcp.md)（单进程直连，覆盖样式/网络/视口/`page_mock`/原图截图） | 不提供（请用 Chrome） |
-| **Chrome** | Google Chrome DevTools MCP（需已开启远程调试的本机地址） | 同一个 Chrome DevTools MCP |
+通过 [Cra 官方 MCP](https://github.com/VictorKildahl/cra/blob/v0.1.70/docs/mcp.md) 操作 Cra 浏览器：在 Python 内核中复用同一个 `Browser` 会话打开标签、读写快照、检查 CSS/控制台/网络请求、切换手机视口与深浅色、截取原图并在本机对比 PNG，或在回环开发页用 `page_mock` 复现空态和 HTTP 错误。
 
 ## 快速上手
 
@@ -27,7 +22,7 @@ async with skills.browser_use.cra as browser:
         await browser.tab_close(tabId=tab_id)
 ```
 
-在同一个标签上检查样式与网络请求（以本机 Cra 为例；Chrome 需开启 `--remote-debugging-port=9222`）：
+在同一个标签上检查样式与网络请求：
 
 ```python
 async with skills.browser_use.cra as browser:
@@ -41,7 +36,7 @@ async with skills.browser_use.cra as browser:
         await browser.tab_close(tabId=tab_id)
 ```
 
-- 每次读取 `skills.browser_use.cra` 或 `skills.browser_use.chrome` 都会新建会话，用 `async with` 固定一次并在任务内复用 `tabId`。
+- 每次读取 `skills.browser_use.cra` 都会新建会话，用 `async with` 固定一次并在任务内复用 `tabId`。
 - 要操作已有标签时先调 `tabs_list()` 取选定项的 `id`；页面导航或状态变化后重读快照再使用新的 `ref`。发生超时时先读回原标签，再判断是否需要重试。
 - 浏览器菜单、文件选择器与系统原生对话框交给 [computer-use](../computer-use/README.md)。
 
@@ -51,10 +46,10 @@ async with skills.browser_use.cra as browser:
 
 ```sh
 uv tool install ./skills/browser-use
-browser-use --browser cra tabs_list
-browser-use --browser chrome tools          # 离线查看内置基线工具参数 schema（Cra 会话连接后动态发现实时 tools/list）
-browser-use --browser cra session           # 通过 JSON 行保持连续会话
-browser-use --browser chrome --endpoint http://127.0.0.1:9222 mcp
+browser-use tabs_list
+browser-use tools          # 连接 Cra 动态发现实时 tools/list
+browser-use session        # 通过 JSON 行保持连续会话
+browser-use mcp
 ```
 
 - 入口详情：[使用指南（Python / CLI）](SKILL.md)

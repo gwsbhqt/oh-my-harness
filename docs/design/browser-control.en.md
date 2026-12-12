@@ -2,7 +2,7 @@
 
 # Two Tabs Share a URL. Which One Gets the Click?
 
-Open the same local checklist twice in Chrome: identical titles, identical URLs. Check one item in the first tab, then read both counters back. The first tab reads `1/3`; the second still reads `0/3`.
+Open the same local checklist twice in the browser: identical titles, identical URLs. Check one item in the first tab, then read both counters back. The first tab reads `1/3`; the second still reads `0/3`.
 
 ![Two tabs showing the same local checklist: the first reads 1/3 and the second reads 0/3](../assets/two-tabs.png)
 
@@ -13,10 +13,10 @@ If an automation tool targets tabs by active focus, title, or URL prefix, a user
 [`browser-use`](../../skills/browser-use/README.en.md) enforces two rules:
 
 1. **Keep the `tabId` on one connection**: In Python, open tabs on a single `Browser` instance (or hold a stdio connection via the `mcp` subcommand), save each returned `tabId`, pass it to every snapshot, click, or network read, and close only the tabs your task created.
-2. **Unified API for control and inspection**: `page_snapshot(tabId=...)`, `page_network(tabId=...)`, `page_console(tabId=...)`, and `page_styles(tabId=...)` route directly through single-process Cra MCP on Cra and translate to Google Chrome DevTools MCP on Chrome.
+2. **Single-process native Cra MCP for control and inspection**: `page_snapshot(tabId=...)`, `page_network(tabId=...)`, `page_console(tabId=...)`, and `page_styles(tabId=...)` all route directly through single-process Cra MCP.
 
 ```python
-async with skills.browser_use.chrome as browser:
+async with skills.browser_use.cra as browser:
     tab = await browser.tab_open("https://example.com/checklist")
     tab_id = tab["tabId"]
     # Even if another tab shares this URL, every call targets tab_id
@@ -34,7 +34,7 @@ Suppose a click on “Add checklist item” succeeds on the server just before t
 
 | Tool | Best Fit | Key Strength |
 | --- | --- | --- |
-| **This repo's `browser-use`** | One script driving **both Cra and Chrome** | Shared page + DevTools debugging API against live local profiles |
+| **This repo's `browser-use`** | Python / CLI automation and debugging on **Cra** | Direct Cra native MCP, per-tab serialization, live `tools/list` discovery, local PNG diffing |
 | **`browser-use/browser-use`** | Autonomous model-planned web tasks | Built-in 1.0 `Agent`, direct CDP, and hosted Cloud browsers |
 | **Vercel `agent-browser`** | Scripted shell sequences | Exact target IDs with a reusable background daemon |
 | **Playwright** | Deterministic CI regression tests | Role/label locators, actionability waits, and isolated auth state |
@@ -42,10 +42,9 @@ Suppose a click on “Add checklist item” succeeds on the server just before t
 ## Tradeoffs & Boundaries
 
 - **Shared profile means shared login state**: `tabId` isolates page actions, not cookies or local storage. Signing out in one tab signs out every other tab using that browser profile; true account isolation requires launching a separate browser instance with its own profile directory.
-- **Debugging requires an explicit endpoint**: Network and console inspection only work when the chosen browser instance exposes a debugging endpoint.
 
 ## Sources & Upstream References
 
 - Implementation & isolation: [browser-use README](../../skills/browser-use/README.en.md) · [`browser.py`](../../skills/browser-use/src/browser_use/browser.py) · [task isolation boundaries](task-isolation.en.md)
-- Upstream MCPs: [Official Cra MCP](https://github.com/VictorKildahl/cra/blob/v0.1.53/docs/mcp.md) · [Chrome DevTools MCP](https://github.com/ChromeDevTools/chrome-devtools-mcp)
+- Upstream MCP: [Official Cra MCP](https://github.com/VictorKildahl/cra/blob/v0.1.70/docs/mcp.md)
 - Ecosystem alternatives: [Browser Use Agent](https://docs.browser-use.com/open-source/agent) · [Browser Harness](https://github.com/browser-use/browser-harness) · [Browser Use CLI](https://docs.browser-use.com/open-source/browser-use-cli) · [Browser Use Cloud](https://docs.browser-use.com/cloud/browser/playwright-puppeteer-selenium) · [Vercel agent-browser](https://github.com/vercel-labs/agent-browser/blob/v0.39.0/README.md) · [Playwright Locators](https://playwright.dev/python/docs/locators) · [Playwright Auth](https://playwright.dev/python/docs/auth)

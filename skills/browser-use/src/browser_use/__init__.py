@@ -1,13 +1,13 @@
-"""Public Python API for Cra and Chrome browser control."""
-from .browser import Browser, _BROWSER_ADAPTERS
+"""Public Python API for Cra browser control."""
+from .browser import Browser
 from .protocol import BrowserError
 
-__all__ = ["Browser", "BrowserError", *_BROWSER_ADAPTERS]
+__all__ = ["Browser", "BrowserError", "cra"]
 
 
 def __getattr__(name: str) -> Browser:
-    if name in _BROWSER_ADAPTERS:
-        return Browser(name)
+    if name == "cra":
+        return Browser()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

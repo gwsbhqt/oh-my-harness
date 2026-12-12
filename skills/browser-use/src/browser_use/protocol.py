@@ -1,58 +1,9 @@
-"""Contracts shared by the Cra and Chrome backends."""
+"""MCP contract validation and error normalization for Cra."""
 from __future__ import annotations
 
 import copyreg
 import json
 import math
-from importlib.resources import files
-
-
-CONTROL_SCHEMAS = json.loads(files(__package__).joinpath("control_tools.json").read_text(encoding="utf-8"))
-
-
-TOOL_DESCRIPTIONS = {
-    'tabs_list': '列出浏览器中的标签及其编号。',
-    'tabs_search': '按关键词、空间、分组或文件夹搜索已打开的标签。',
-    'tab_open': '打开一个网页，返回本次任务可使用的 tabId。默认后台打开，无窗口页可设视口、配色与首屏抓包。',
-    'tab_show': '在浏览器窗口中显示标签。',
-    'tab_close': '关闭指定的标签。',
-    'tab_move': '在侧栏中移动标签。',
-    'tab_update': '更新标签的标题、静音或休眠状态。',
-    'folder_create': '在浏览器空间中建立文件夹。',
-    'history_search': '按文字搜索浏览历史。',
-    'site_notes': '读取或更新站点笔记。',
-    'page_snapshot': '读取页面控件及其引用 ref，可按名称查询。',
-    'page_read': '分段读取可见正文与链接，或传 ref 读取本次触碰输入框后的新增文字。',
-    'page_click': '在指定标签内点击一个控件或截图位置。',
-    'page_fill': '替换输入框中的内容。',
-    'page_type': '向指定控件或当前焦点输入文字。',
-    'page_press': '向页面发送按键或组合键。',
-    'page_hover': '把指针移到指定控件或截图位置。',
-    'page_scroll': '以像素为单位向页面发送滚轮输入。',
-    'page_select': '按值或可见名称选择选项。',
-    'page_drag': '把源控件拖到指定的目标控件，或沿截图坐标路径拖动。',
-    'page_wait': '等待网页就绪，并满足指定的网址、文字与元素条件。',
-    'page_navigate': '在指定标签内打开网址，可选 captureNetwork 开启抓包。',
-    'page_history': '后退、前进或刷新指定标签。',
-    'page_dialog': '答复当前网页对话框。',
-    'page_screenshot': '获取视口、整页或元素的内联截图，可选 nativeResolution=true 输出原始分辨率 PNG。',
-    'page_pdf': '把页面导出为 PDF。',
-    'page_network': '查看该标签发出的网络请求列表，传 id 查看脱敏头、重定向与耗时，配 body=true 查看正文。',
-    'page_console': '读取该标签的控制台记录与对象预览，传 id 可展开单条完整堆栈和嵌套对象。',
-    'page_styles': '只读检查元素（ref 或 selector）的计算样式、CSS 级联规则与可选 box=true 盒模型几何。',
-    'page_viewport': '设置无窗口页的视口尺寸、像素比、手机排版与配色方案，或重置回默认状态。',
-    'page_mock': '为当前标签的同源回环接口设置、查看或清除模拟响应与网络错误。',
-    'page_evaluate': '在此页面计算 JavaScript 表达式。',
-    'page_upload': '将选择的本机文件附加到网页文件控件。',
-    'page_download': '在无窗口标签内下载指定网址。',
-    'download_status': '查看此前启动的下载进度。',
-    'download_cancel': '取消指定的下载任务。',
-    'page_batch': '在同一标签顺序执行一组网页操作。',
-    'compare_screenshots': '在本机比较两张 PNG 的像素，可将变化区域标红并保存。',
-    'debug_trace_start': '（仅 Chrome）从这张页面开始记录性能。',
-    'debug_trace_stop': '（仅 Chrome）停止性能记录并返回结果。',
-    'debug_heap_snapshot': '（仅 Chrome）采集这张页面的内存快照到文件。',
-}
 
 
 class BrowserError(Exception):

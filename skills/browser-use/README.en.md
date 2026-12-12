@@ -4,12 +4,7 @@
 
 [← oh-my-harness](../../README.en.md)
 
-Control Cra and Chrome through one Cra-shaped API: open tabs, inspect accessibility snapshots, query CSS/console/network traffic, capture element or full-page PNGs, diff screenshots locally, and mock loopback API responses during development.
-
-| Browser | Page controls & inspection | Performance / Heap (`debug_*`) |
-| --- | --- | --- |
-| **Cra** | [Official Cra MCP](https://github.com/VictorKildahl/cra/blob/v0.1.70/docs/mcp.md) (single-process native MCP incl. styles/network/viewport/`page_mock`/native PNG) | Unsupported (use Chrome) |
-| **Chrome** | Google's Chrome DevTools MCP (loopback endpoint with remote debugging enabled) | The same Chrome DevTools MCP connection |
+Control Cra through [its official MCP server](https://github.com/VictorKildahl/cra/blob/v0.1.70/docs/mcp.md): open tabs, inspect accessibility snapshots, query CSS/console/network traffic, emulate viewports and color schemes, capture native-resolution PNGs, diff screenshots locally, and mock loopback API responses via `page_mock`.
 
 ## Quick start
 
@@ -27,7 +22,7 @@ async with skills.browser_use.cra as browser:
         await browser.tab_close(tabId=tab_id)
 ```
 
-Inspect styles and network requests in the same tab (using Cra; for Chrome, pass `"chrome"` and its `--remote-debugging-port=9222` endpoint):
+Inspect styles and network requests in the same tab:
 
 ```python
 async with skills.browser_use.cra as browser:
@@ -41,7 +36,7 @@ async with skills.browser_use.cra as browser:
         await browser.tab_close(tabId=tab_id)
 ```
 
-- Each attribute access (`skills.browser_use.cra` / `.chrome`) opens a fresh session; hold one with `async with` and reuse `tabId` across calls.
+- Each access to `skills.browser_use.cra` opens a fresh session; hold one with `async with` and reuse `tabId` across calls.
 - To inspect an existing tab, call `tabs_list()` and pick its `id`. Re-read snapshots after navigation or UI changes before reusing `ref`, and read the page back after timeouts before retrying.
 - Use [computer-use](../computer-use/README.en.md) for browser menus, file pickers, and native OS dialogs.
 
@@ -51,10 +46,10 @@ Requires Python 3.12 or newer (stdlib only at runtime), the target browser, and 
 
 ```sh
 uv tool install ./skills/browser-use
-browser-use --browser cra tabs_list
-browser-use --browser chrome tools          # print baseline input schemas offline (Cra discovers live tools/list on connect)
-browser-use --browser cra session           # JSON-lines persistent session
-browser-use --browser chrome --endpoint http://127.0.0.1:9222 mcp
+browser-use tabs_list
+browser-use tools          # Connect to Cra and discover live tools/list
+browser-use session        # JSON-lines persistent session
+browser-use mcp
 ```
 
 - Entry guide: [Python & CLI guide](SKILL.md)

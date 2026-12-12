@@ -1,13 +1,15 @@
 import asyncio
 import json
 import pickle
+import sys
 from unittest.mock import AsyncMock
 
 import pytest
 
 import browser_use
 from browser_use import Browser, BrowserError
-from browser_use.protocol import CONTROL_SCHEMAS, checked_reply, mcp_result, native_value, validate
+from browser_use.browser import _normalize_ref_args
+from browser_use.protocol import checked_reply, mcp_result, native_value, validate
 
 
 class _SlottedBrowserError(BrowserError):
@@ -19,9 +21,7 @@ class _SlottedBrowserError(BrowserError):
 
 
 def test_saved_errors_keep_original_type_args_state_and_shared_receipt():
-    with pytest.raises(BrowserError) as raised:
-        Browser("not-a-browser")
-    actual = raised.value
+    actual = BrowserError("invalid_arguments", "bad target")
     receipt = {"events": []}
     actual.extra = receipt
     detail = _SlottedBrowserError(receipt)
@@ -41,167 +41,84 @@ def test_saved_errors_keep_original_type_args_state_and_shared_receipt():
     assert restored_detail.receipt is restored_detail.data is shared
 
 
-@pytest.mark.parametrize("name", ["cra", "chrome"])
-def test_browser_shorthand_creates_independent_sessions(name, monkeypatch):
-    endpoint = "http://127.0.0.1:9222"
-    monkeypatch.setenv("BROWSER_USE_CHROME_ENDPOINT", endpoint)
-    monkeypatch.setenv("BROWSER_USE_CRA_ENDPOINT", endpoint)
-
+def test_browser_shorthand_creates_independent_cra_sessions():
     async def check():
-        async with Browser(name) as explicit, getattr(browser_use, name) as first:
-            async with getattr(browser_use, name) as second:
-                assert first is not second
-                assert type(first) is type(second) is Browser
-                expected_endpoint = endpoint if name == "chrome" else None
-                assert first.endpoint == second.endpoint == explicit.endpoint == expected_endpoint
-                assert first.capabilities() == second.capabilities() == explicit.capabilities()
+        async with browser_use.cra as first, browser_use.cra as second:
+            assert first is not second
+            assert type(first) is type(second) is Browser
+            assert first.capabilities() == second.capabilities() == {"browser": "cra", "tools": [], "files": ["compare_screenshots"]}
+            await second.aclose()
             with pytest.raises(BrowserError) as closed:
                 await second.tabs_list()
             assert closed.value.code == "session_closed"
-            first._dispatch = AsyncMock(return_value=[])
-            assert await first.tabs_list() == []
-            first._dispatch.assert_awaited_once_with("tabs_list", {})
 
     asyncio.run(check())
 
 
-def test_shorthand_names_are_discoverable_and_unknown_names_are_rejected():
-    assert {"cra", "chrome"} <= set(dir(browser_use))
-    assert {"cra", "chrome"} <= set(browser_use.__all__)
+def test_shorthand_names_and_positional_args_reject_chrome():
+    assert set(browser_use.__all__) == {"Browser", "BrowserError", "cra"}
+    assert "cra" in dir(browser_use)
+    assert "chrome" not in dir(browser_use)
     with pytest.raises(AttributeError):
-        getattr(browser_use, "unknown_browser")
-    for unknown in ("unknown_browser", []):
-        with pytest.raises(BrowserError) as invalid:
-            Browser(unknown)
-        assert invalid.value.code == "invalid_arguments"
+        getattr(browser_use, "chrome")
+    with pytest.raises(TypeError):
+        Browser("chrome")
 
 
-def test_cra_and_chrome_expose_expected_control_and_debug_schemas():
-    cra, chrome = Browser("cra"), Browser("chrome")
-    assert Browser.tools() == cra.tools()
-    assert len(CONTROL_SCHEMAS) == 37
-    assert set(CONTROL_SCHEMAS) | {"compare_screenshots"} <= set(dir(cra))
-    assert cra.capabilities()["debug"] == []
-    assert cra.capabilities()["debugConfigured"] is False
-    for legacy in ("debug_viewport", "debug_mock_json", "debug_full_page_screenshot", "debug_trace_start"):
-        assert not hasattr(cra, legacy)
-    assert {"debug_trace_start", "debug_trace_stop", "debug_heap_snapshot"} == set(chrome.capabilities()["debug"])
-    assert {"debug_trace_start", "debug_heap_snapshot"} <= set(dir(chrome))
-    assert {"folder_create", "tabs_search"} <= set(chrome.capabilities()["unsupported"])
-    assert {"folder_create", "tabs_search"} <= set(cra.capabilities()["control"])
-    schema = next(tool for tool in cra.tools() if tool["name"] == "page_fill")
-    assert set(schema["inputSchema"]["required"]) == {"tabId", "text"}
-
-
-def test_cra_v0165_control_schemas_accept_new_options_and_reject_export():
-    validate({"query": "docs", "limit": 20, "section": "pinned"}, CONTROL_SCHEMAS["tabs_search"], "tabs_search")
-    validate({"url": "https://example.com/", "splitWith": "00000000-0000-0000-0000-000000000001"}, CONTROL_SCHEMAS["tab_open"], "tab_open")
-    validate({"tabId": "a", "ref": "e-1"}, CONTROL_SCHEMAS["page_read"], "page_read")
-    validate({"tabId": "a", "path": [{"x": 10, "y": 20}, {"x": 30, "y": 40}]}, CONTROL_SCHEMAS["page_drag"], "page_drag")
-    validate({"tabId": "a", "fullPage": True, "format": "png"}, CONTROL_SCHEMAS["page_screenshot"], "page_screenshot")
-    validate({"tabId": "a", "ref": "e-1", "format": "jpeg"}, CONTROL_SCHEMAS["page_screenshot"], "page_screenshot")
-    validate({"tabId": "a", "selector": "#btn"}, CONTROL_SCHEMAS["page_screenshot"], "page_screenshot")
-    validate({"tabId": "a", "id": 1}, CONTROL_SCHEMAS["page_console"], "page_console")
-    with pytest.raises(BrowserError, match="Unknown option page_screenshot.export"):
-        validate({"tabId": "a", "export": True}, CONTROL_SCHEMAS["page_screenshot"], "page_screenshot")
-    with pytest.raises(BrowserError, match="outside the permitted range"):
-        validate({"tabId": "a", "id": 0}, CONTROL_SCHEMAS["page_console"], "page_console")
-
-
-def test_reject_invalid_arguments_before_opening_browser():
-    chrome = Browser("chrome")
-    chrome._dispatch = AsyncMock()
-    for args in [{"tabId": 3}, {"tabId": "a", "extra": True}, {"tabId": "a", "clickCount": 4}]:
-        with pytest.raises(BrowserError, match="page_click") as failure:
-            asyncio.run(chrome.page_click(**args))
-        assert failure.value.outcome == "not_sent"
-    chrome._dispatch.assert_not_awaited()
-
-    with pytest.raises(BrowserError, match="ignoreCache") as failure:
-        asyncio.run(chrome.debug_trace_start(tabId="a", ignoreCache="yes"))
+def test_offline_file_tool_validates_before_connecting():
+    browser = Browser()
+    with pytest.raises(BrowserError, match="compare_screenshots") as failure:
+        asyncio.run(browser.compare_screenshots(baseline="", current="b.png"))
     assert failure.value.outcome == "not_sent"
-    chrome._dispatch.assert_not_awaited()
-
-    for target in ("chrome", "cra"):
-        browser = Browser(target)
-        browser._dispatch = AsyncMock()
-        with pytest.raises(BrowserError, match="compare_screenshots") as failure:
-            asyncio.run(browser.compare_screenshots(baseline="", current="b.png"))
-        assert failure.value.outcome == "not_sent"
-        browser._dispatch.assert_not_awaited()
+    assert browser._cra_client is None
+    assert [t["name"] for t in browser.tools()] == ["compare_screenshots"]
 
 
 def test_cra_discovers_live_tools_list_caches_and_validates(tmp_path):
-    import sys
-
     journal = tmp_path / "cra.jsonl"
     server = """
 import json, sys
-from pathlib import Path
-
-journal = Path(sys.argv[1])
-tools = [
-    {"name": "tabs_list", "description": "Live tabs", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
-    {
-        "name": "page_click",
-        "description": "Live click",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "tabId": {"type": "string"},
-                "ref": {"type": "string"},
-                "delayMs": {"type": "integer", "minimum": 0},
-            },
-            "required": ["tabId"],
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "brand_new_cra_tool",
-        "description": "Added in a newer Cra release",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "query": {"type": "string"},
-                "tag": {"type": ["string", "null"]},
-            },
-            "required": ["query"],
-            "additionalProperties": False,
-        },
-    },
-]
-changed = False
-for line in sys.stdin:
-    pkt = json.loads(line)
-    method = pkt.get("method")
-    rid = pkt.get("id")
-    params = pkt.get("params", {})
-    with journal.open("a") as fh:
-        print(json.dumps({"method": method, "name": params.get("name"), "arguments": params.get("arguments")}), file=fh)
+journal = open(sys.argv[1], "a", encoding="utf-8")
+calls = 0
+for raw in sys.stdin:
+    msg = json.loads(raw)
+    method = msg.get("method")
+    rid = msg.get("id")
+    params = msg.get("params") or {}
     if method == "initialize":
         print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": {"serverInfo": {"name": "cra", "version": "9.9.9"}, "protocolVersion": params["protocolVersion"], "capabilities": {"tools": {}}}}), flush=True)
     elif method == "tools/list":
+        journal.write(json.dumps({"method": "tools/list"}) + chr(10))
+        journal.flush()
+        tools = [
+            {"name": "tabs_list", "description": "List tabs", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+            {"name": "page_click", "inputSchema": {"type": "object", "required": ["tabId"], "properties": {"tabId": {"type": "string"}, "ref": {"type": "string"}, "delayMs": {"type": "integer", "minimum": 0}}, "additionalProperties": False}},
+            {"name": "page_evaluate", "inputSchema": {"type": "object", "required": ["tabId", "expression"], "properties": {"tabId": {"type": "string"}, "expression": {"type": "string"}}, "additionalProperties": False}},
+            {"name": "brand_new_cra_tool", "description": "Brand new", "inputSchema": {"type": "object", "required": ["query"], "properties": {"query": {"type": "string"}, "tag": {"type": ["string", "null"]}}, "additionalProperties": False}},
+        ]
+        if calls >= 3:
+            tools.append({"name": "second_new_tool", "inputSchema": {"type": "object", "properties": {"x": {"type": "integer"}}, "additionalProperties": False}})
         print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": {"tools": tools}}), flush=True)
     elif method == "tools/call":
+        calls += 1
         name = params["name"]
-        args = params["arguments"]
-        if name == "brand_new_cra_tool" and not changed and args["query"] == "refresh":
-            changed = True
-            tools.append({"name": "second_new_tool", "description": "Hot added", "inputSchema": {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x"], "additionalProperties": False}})
-            print(json.dumps({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}), flush=True)
+        args = params.get("arguments") or {}
+        journal.write(json.dumps({"method": "tools/call", "name": name, "arguments": args}) + chr(10))
+        journal.flush()
         print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": json.dumps({"ok": True, "tool": name, "args": args})}]}}), flush=True)
+        if calls == 3:
+            print(json.dumps({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}), flush=True)
 """
 
     async def exercise():
-        async with Browser("cra", cra_command=[sys.executable, "-u", "-c", server, str(journal)]) as browser:
-            assert browser.tools() == Browser.tools()
-            assert browser.capabilities()["control"] == sorted(CONTROL_SCHEMAS)
-            assert not hasattr(browser, "brand_new_cra_tool")
+        async with Browser(cra_command=[sys.executable, "-u", "-c", server, str(journal)]) as browser:
+            assert [t["name"] for t in browser.tools()] == ["compare_screenshots"]
+            assert browser.capabilities() == {"browser": "cra", "tools": [], "files": ["compare_screenshots"]}
 
             first = await browser.call("brand_new_cra_tool", query="hello", tag=None)
             assert first == {"ok": True, "tool": "brand_new_cra_tool", "args": {"query": "hello", "tag": None}}
-            clicked = await browser.page_click(tabId="t1", ref="e1", delayMs=25)
-            assert clicked == {"ok": True, "tool": "page_click", "args": {"tabId": "t1", "ref": "e1", "delayMs": 25}}
+            clicked = await browser.page_click(tabId="t1", ref=12, delayMs=25)
+            assert clicked == {"ok": True, "tool": "page_click", "args": {"tabId": "t1", "ref": "12", "delayMs": 25}}
             via_attr = await browser.brand_new_cra_tool(query="attr")
             assert via_attr["args"] == {"query": "attr"}
 
@@ -209,14 +126,16 @@ for line in sys.stdin:
             assert "brand_new_cra_tool" in dir(browser)
             assert not hasattr(browser, "page_pdf")
             caps = browser.capabilities()
-            assert caps["control"] == ["brand_new_cra_tool", "page_click", "tabs_list"]
-            assert "page_pdf" in caps["unsupported"]
+            assert caps["tools"] == ["brand_new_cra_tool", "page_click", "page_evaluate", "tabs_list"]
             live_names = [t["name"] for t in browser.tools()]
-            assert "brand_new_cra_tool" in live_names
+            assert "brand_new_cra_tool" in live_names and "compare_screenshots" in live_names
             assert "page_pdf" not in live_names
-            assert "compare_screenshots" in live_names
-            assert not any(name.startswith("debug_") for name in live_names)
-            assert len(Browser.tools()) == len(CONTROL_SCHEMAS) + 1
+
+            with pytest.raises(AttributeError, match="Did you mean:.*page_evaluate"):
+                getattr(browser, "page_eval")
+            with pytest.raises(BrowserError, match="Did you mean:.*page_evaluate") as suggestion_err:
+                await browser.call("page_eval")
+            assert suggestion_err.value.code == "unknown_tool" and suggestion_err.value.outcome == "not_sent"
 
             for call_coro in (
                 browser.page_click(tabId="t1", delayMs=-1),
@@ -256,44 +175,30 @@ def test_validate_supports_nullable_and_composite_live_schemas():
     validate({"x": [1, "a"]}, {"type": "object", "properties": {"x": {"type": "array", "items": True}}}, "loose")
 
 
-def test_call_coerces_integer_refs_to_strings():
-    from browser_use.browser import Browser, _normalize_ref_args
-
+def test_normalize_ref_args_coerces_integers_not_booleans():
     assert _normalize_ref_args({"ref": 12, "sourceRef": 3, "targetRef": 4}) == {
         "ref": "12", "sourceRef": "3", "targetRef": "4",
     }
     assert _normalize_ref_args({"ref": True}) == {"ref": True}
 
-    seen = []
-
-    class FakeChrome:
-        async def call(self, name, args):
-            seen.append((name, args))
-            return {"content": [{"type": "text", "text": "ok"}]}
-
-        async def aclose(self):
-            return None
-
-    async def run():
-        b = Browser("chrome")
-        b._chrome = FakeChrome()
-        await b.call("page_click", tabId="t1", ref=12)
-        with pytest.raises(BrowserError, match="expects string"):
-            await b.call("page_click", tabId="t1", ref=True)
-
-    asyncio.run(run())
-    assert seen == [("page_click", {"tabId": "t1", "ref": "12"})]
-
 
 def test_entrypoint_tools_and_server_version(monkeypatch, capsys):
     from browser_use import entrypoint
 
-    assert entrypoint.main(["--browser", "cra", "tools"]) == 0
+    fake_tools = [{"name": "tabs_list", "description": "List", "inputSchema": {"type": "object"}},
+                  {"name": "compare_screenshots", "description": "Diff", "inputSchema": {"type": "object"}}]
+
+    async def fake_list_tools(self):
+        return fake_tools
+
+    monkeypatch.setattr(Browser, "list_tools", fake_list_tools)
+    monkeypatch.setattr(Browser, "aclose", AsyncMock())
+    assert entrypoint.main(["tools"]) == 0
     listed = json.loads(capsys.readouterr().out)
-    assert len(listed) == len(Browser.tools())
+    assert listed == fake_tools
 
     async def check_mcp():
-        async with Browser("cra") as browser:
+        async with Browser() as browser:
             lines = iter([
                 json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}}).encode() + b"\n",
                 json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}).encode() + b"\n",
@@ -303,45 +208,42 @@ def test_entrypoint_tools_and_server_version(monkeypatch, capsys):
             await entrypoint.serve(browser, mcp=True)
         out = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
         assert out[0]["result"]["serverInfo"]["version"] == entrypoint._server_version()
-        assert len(out[1]["result"]["tools"]) == len(Browser.tools())
+        assert out[1]["result"]["tools"] == fake_tools
 
     asyncio.run(check_mcp())
 
 
-def test_batch_binds_to_outer_tab_stops_and_preserves_first_result():
-    browser = Browser("chrome")
-    browser._chrome.call = AsyncMock(side_effect=[{"status": "completed"}, BrowserError("stale_ref", "stale")])
-    steps = [{"tool":"page_click", "arguments":{"tabId":"other", "ref":"first"}},
-             {"tool":"page_click", "arguments":{"ref":"gone"}}, {"tool":"page_read"}]
-    with pytest.raises(BrowserError) as failure:
-        asyncio.run(browser.page_batch(tabId="work", steps=steps))
-    assert [call.args[1]["tabId"] for call in browser._chrome.call.await_args_list] == ["work", "work"]
-    messages = [block["text"] for block in failure.value.data["content"]]
-    assert "completed" in messages[0] and "stale" in messages[1] and "not run" in messages[2]
-
-
 def test_events_and_multimodal_cra_receipts_are_preserved():
-    result = {"content":[{"type":"image", "mimeType":"image/png", "data":"AA=="},
-                         {"type":"text", "text":"viewport"}]}
+    result = {"content": [{"type": "image", "mimeType": "image/png", "data": "AA=="},
+                          {"type": "text", "text": "viewport"}]}
     assert native_value("page_screenshot", result) is result
     assert mcp_result(result) is result
-    assert native_value("tabs_list", mcp_result([{"id":"example"}])) == [{"id":"example"}]
+    assert native_value("tabs_list", mcp_result([{"id": "example"}])) == [{"id": "example"}]
     with pytest.raises(BrowserError) as error:
-        checked_reply("page_click", {"content":[{"type":"text", "text":"Input may be partial"}], "isError":True})
+        checked_reply("page_click", {"content": [{"type": "text", "text": "Input may be partial"}], "isError": True})
     assert error.value.outcome == "unknown"
 
 
 def test_same_tab_input_cannot_interleave_in_a_session():
     async def run():
-        browser = Browser("cra")
+        browser = Browser()
+        browser._cra_tools = {
+            "page_click": {"description": "", "inputSchema": {"type": "object", "properties": {"tabId": {"type": "string"}, "ref": {"type": "string"}}}},
+            "page_read": {"description": "", "inputSchema": {"type": "object", "properties": {"tabId": {"type": "string"}}}},
+            "tabs_list": {"description": "", "inputSchema": {"type": "object", "properties": {}}},
+        }
+        browser._cra_tools_epoch = 0
+        browser._cra_client = type("C", (), {"tools_epoch": 0, "aclose": AsyncMock()})()
         entered, resume = asyncio.Event(), asyncio.Event()
         log = []
+
         async def action(name, args):
             log.append(name)
             if name == "page_click":
                 entered.set()
                 await resume.wait()
-        browser._dispatch = action
+
+        browser._cra = action
         first = asyncio.create_task(browser.page_click(tabId="work", ref="one"))
         await entered.wait()
         second = asyncio.create_task(browser.page_read(tabId="work"))
@@ -353,14 +255,5 @@ def test_same_tab_input_cannot_interleave_in_a_session():
         await browser.aclose()
         with pytest.raises(BrowserError, match="closed"):
             await browser.tabs_list()
+
     asyncio.run(run())
-
-
-def test_unknown_tool_suggestions():
-    b = Browser("chrome")
-    with pytest.raises(AttributeError, match="Did you mean:.*page_snapshot"):
-        getattr(b, "page_text")
-    with pytest.raises(AttributeError, match="Did you mean:.*page_evaluate"):
-        getattr(b, "page_eval")
-    with pytest.raises(BrowserError, match="Did you mean:.*page_evaluate"):
-        asyncio.run(b.call("page_eval"))

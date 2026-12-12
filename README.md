@@ -74,7 +74,7 @@ uv tool install ./skills/computer-use   # 仅 macOS，依赖 Xcode CLT
 uv tool install ./skills/remote-host
 
 shot-sheet --help
-browser-use --browser chrome tools
+browser-use tools
 computer-use --local capabilities --json
 remote-host hosts
 ```
@@ -150,7 +150,7 @@ pnpm --dir archive/dsh-python-repl run check
 
 | 技能 | 定位 | 入口 |
 | --- | --- | --- |
-| **browser-use** | 统一 Cra（原生 MCP）与 Chrome（DevTools MCP）网页操作、样式/报错调试与截图对比 | [说明](skills/browser-use/README.md) |
+| **browser-use** | 通过 Cra 原生 MCP 进行网页操作、样式/网络/控制台调试、接口模拟与截图对比 | [说明](skills/browser-use/README.md) |
 | **computer-use** | 通过 Swift 执行器按窗口句柄读取并定向操作 macOS 原生应用 | [说明](skills/computer-use/README.md) |
 | **remote-host** | 显式 SSH 选机、命令执行、文件传输校验与远端后台任务 | [说明](skills/remote-host/README.md) |
 | **shot-sheet** | 本地截图拼图、前后对比、编号红框标注及视频/GIF 按时间抽帧 | [说明](skills/shot-sheet/README.md) |
@@ -163,7 +163,7 @@ pnpm --dir archive/dsh-python-repl run check
 - [数据留在 Python，证据放进对话](docs/design/python-data-locality.md) — 为什么单靠程序化工具调用不够，还要把持久变量和快照带进会话
 - [主控与长工需要回执、实际状态和独立验收](docs/design/controller-worker.md) — 用回执、非阻塞唤醒与独立重算替代单会话硬扛
 - [三代上下文压缩：让边界可以检查](docs/design/three-generations-of-compaction.md) — 从调提示词、协议代理到有界宿主扩展的演进
-- [同一个网址开了两次，助手该改哪一页？](docs/design/browser-control.md) — 在 Cra 与 Chrome 中用显式标签页 ID 消除点击歧义
+- [同一个网址开了两次，助手该改哪一页？](docs/design/browser-control.md) — 在 Cra 中用显式标签页 ID 消除点击歧义
 - [共享一台 Mac，点击会落在哪个窗口？](docs/design/desktop-control.md) — 为什么原生桌面需要按窗口句柄绑定而不是只靠截图坐标
 - [长输出、坏输出和后台事件需要各自收口](docs/design/output-guard.md) — 区分 REPL 展示预算、输出流异常防护与事件监听边界
 - [任务隔离划分边界，不会再造一个桌面](docs/design/task-isolation.md) — 分开会话之后，如何继续隔离浏览器配置、窗口与远端目标

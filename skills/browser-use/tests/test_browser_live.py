@@ -1,9 +1,7 @@
-"""Live acceptance with dedicated browser profiles and a synthetic loopback site.
+"""Live acceptance against a dedicated Cra profile and a synthetic loopback site.
 
-Set BROWSER_USE_LIVE_CHROME to a Chrome executable, BROWSER_USE_LIVE_CRA to
-an official Cra executable, and BROWSER_USE_LIVE_GOOGLE to the installed
-chrome-devtools-mcp executable. Each selected backend gets a fresh profile;
-leaving both browser variables unset skips these tests. From the skill root:
+Set BROWSER_USE_LIVE_CRA to an official Cra executable; leaving it unset skips
+these tests. From the skill root:
 
     PYTHONPATH=src python -m unittest discover -s tests -p test_browser_live.py -v
 """
@@ -142,33 +140,20 @@ def parcel_site():
 
 
 @contextmanager
-def dedicated_browser(backend, executable, directory):
+def dedicated_cra(executable, directory):
     profile = directory / "profile"
     profile.mkdir()
-    args = [executable, "--remote-debugging-port=0", "--disable-background-networking",
-            "--no-first-run", "--no-default-browser-check", "--use-mock-keychain"]
     env = os.environ.copy()
     command_file = directory / "commands"
     native_socket = profile / "mcp.sock"
-    port_file = (profile / "Chromium" if backend == "cra" else profile) / "DevToolsActivePort"
-    cra_command = None
-    if backend == "cra":
-        # Cra's upstream live tests use these launch-only settings and a short socket path.
-        with (Path(executable).resolve().parents[1] / "Info.plist").open("rb") as info:
-            version = plistlib.load(info)["CFBundleShortVersionString"]
-        if version != "0.1.53":
-            raise ValueError(f"Expected Cra 0.1.53 for this suite, received {version}")
-        settings = {"hasSeenImportPrompt": True, "toolbarDefaultMigrated": True}
-        (profile / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
-        command_file.touch()
-        env.update(CRA_DATA_DIR=str(profile), CRA_TEST_BACKGROUND="1",
-                   CRA_COMMAND_FILE=str(command_file), CRA_AGENT_CONFIG_HOME=str(directory))
-        args.extend(["-mcpEnabled", "YES", "-mcpApprovesAgents", "YES",
-                     "-mcpAllowsScripts", "YES"])
-        cra_command = [executable, "--mcp", str(native_socket)]
-    else:
-        args.extend(["--headless", "--disable-extensions", "--disable-sync",
-                     f"--user-data-dir={profile}", "about:blank"])
+    settings = {"hasSeenImportPrompt": True, "toolbarDefaultMigrated": True}
+    (profile / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+    command_file.touch()
+    env.update(CRA_DATA_DIR=str(profile), CRA_TEST_BACKGROUND="1",
+               CRA_COMMAND_FILE=str(command_file), CRA_AGENT_CONFIG_HOME=str(directory))
+    args = [executable, "--no-first-run", "--no-default-browser-check", "--use-mock-keychain",
+            "-mcpEnabled", "YES", "-mcpApprovesAgents", "YES", "-mcpAllowsScripts", "YES"]
+    cra_command = [executable, "--mcp", str(native_socket)]
 
     with (directory / "startup.log").open("wb") as log:
         process = subprocess.Popen(args, env=env, stdout=log, stderr=log)
@@ -176,61 +161,36 @@ def dedicated_browser(backend, executable, directory):
             deadline = time.monotonic() + 30
             while time.monotonic() < deadline:
                 if process.poll() is not None:
-                    raise RuntimeError(f"{backend} exited during startup ({process.returncode})")
-                if port_file.is_file() and (backend != "cra" or native_socket.is_socket()):
-                    lines = port_file.read_text(encoding="ascii").splitlines()
-                    if len(lines) == 2 and lines[0].isdigit():
-                        break
+                    raise RuntimeError(f"cra exited during startup ({process.returncode})")
+                if native_socket.is_socket():
+                    break
                 time.sleep(0.1)
             else:
-                raise TimeoutError(f"{backend} did not expose its test debugging endpoint")
-            yield f"http://127.0.0.1:{int(lines[0])}", cra_command
+                raise TimeoutError("cra did not expose its MCP socket")
+            yield cra_command
         finally:
             if process.poll() is None:
-                if backend == "cra":
-                    with command_file.open("a", encoding="utf-8") as stream:
-                        stream.write("cra://debug?quit=1\n")
-                else:
-                    process.terminate()
+                with command_file.open("a", encoding="utf-8") as stream:
+                    stream.write("cra://debug?quit=1\n")
                 try:
                     process.wait(timeout=10)
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait()
-                    raise RuntimeError(f"{backend} required a forced shutdown")
+                    raise RuntimeError("cra required a forced shutdown")
 
 
 class LiveAcceptance(unittest.TestCase):
-    def test_chrome(self):
-        self.run_backend("chrome")
-
     def test_cra(self):
-        self.run_backend("cra")
-
-    def run_backend(self, backend):
-        setting = f"BROWSER_USE_LIVE_{backend.upper()}"
-        executable = os.environ.get(setting)
+        executable = os.environ.get("BROWSER_USE_LIVE_CRA")
         if not executable:
-            self.skipTest(f"Set {setting} to run this backend with a temporary profile")
-        google = os.environ.get("BROWSER_USE_LIVE_GOOGLE")
-        self.assertTrue(google, "Set BROWSER_USE_LIVE_GOOGLE to chrome-devtools-mcp 1.13.0")
-        from browser_use.mcp_client import google_command
-
-        # Native Cra's Unix socket has a 104-byte path limit on macOS.
-        temp_parent = "/tmp" if backend == "cra" else None
-        with tempfile.TemporaryDirectory(prefix="bu-live-", dir=temp_parent) as tmp:
+            self.skipTest("Set BROWSER_USE_LIVE_CRA to run Cra with a temporary profile")
+        with tempfile.TemporaryDirectory(prefix="bu-live-", dir="/tmp") as tmp:
             directory = Path(tmp)
-            with dedicated_browser(backend, executable, directory) as (endpoint, cra_argv):
-                google_argv = [*google_command(endpoint, executable=google), f"--workspace={directory}"]
+            with dedicated_cra(executable, directory) as cra_argv:
                 with parcel_site() as (url, submissions):
-                    asyncio.run(self.check_session(backend, endpoint, cra_argv, google_argv,
-                                                   directory, url, submissions))
-            with socket.socket() as probe:
-                probe.settimeout(1)
-                self.assertEqual(probe.connect_ex(("127.0.0.1", urlsplit(endpoint).port)),
-                                 errno.ECONNREFUSED)
-            if backend == "cra":
-                self.assertFalse((directory / "profile" / "mcp.sock").exists())
+                    asyncio.run(self.check_session(cra_argv, directory, url, submissions))
+            self.assertFalse((directory / "profile" / "mcp.sock").exists())
 
     async def element_ref(self, browser, tab, role, name):
         snapshot = await browser.page_snapshot(tabId=tab)
@@ -307,11 +267,10 @@ class LiveAcceptance(unittest.TestCase):
         finally:
             await browser.tab_close(tabId=tab)
 
-    async def check_session(self, backend, endpoint, cra_argv, google_argv, directory, url, submissions):
+    async def check_session(self, cra_argv, directory, url, submissions):
         from browser_use import Browser, BrowserError
 
-        async with Browser(backend, endpoint=endpoint, cra_command=cra_argv,
-                           google_command=google_argv) as browser:
+        async with Browser(cra_command=cra_argv) as browser:
             before = {t["id"] for t in await browser.tabs_list()}
             tabs = []
             desks = {}
@@ -358,24 +317,11 @@ class LiveAcceptance(unittest.TestCase):
                     await browser.page_fill(tabId=tab, ref=box, text=parcel)
 
                 first, second = tabs
-                if backend == "cra":
-                    await self.check_layout(browser, url, second, directory)
-                    await self.check_test_responses(browser, first, second, url)
+                await self.check_layout(browser, url, second, directory)
+                await self.check_test_responses(browser, first, second, url)
                 button = await self.element_ref(browser, first, "button", "Look up")
-                if backend == "chrome":
-                    trace = directory / "parcel-trace.json.gz"
-                    await browser.debug_trace_start(tabId=first)
-                    try:
-                        await browser.page_click(tabId=first, ref=button)
-                        await browser.page_wait(tabId=first, text=receipts[first])
-                    finally:
-                        await browser.debug_trace_stop(tabId=first, filePath=str(trace))
-                    with gzip.open(trace, "rt", encoding="utf-8") as trace_file:
-                        events = json.load(trace_file)["traceEvents"]
-                    self.assertTrue(any(event.get("name") == receipts[first] for event in events))
-                else:
-                    await browser.page_click(tabId=first, ref=button)
-                    await browser.page_wait(tabId=first, text=receipts[first])
+                await browser.page_click(tabId=first, ref=button)
+                await browser.page_wait(tabId=first, text=receipts[first])
 
                 # A successful lookup replaced the button with an identical new node.
                 with self.assertRaises(BrowserError):
@@ -408,14 +354,7 @@ class LiveAcceptance(unittest.TestCase):
                     self.assertEqual(detail["requestBody"], desks[tab])
                     self.assertEqual(detail["responseBody"], receipt)
 
-                if backend == "chrome":
-                    heap = directory / "parcel.heapsnapshot"
-                    await browser.debug_heap_snapshot(tabId=second, filePath=str(heap))
-                    with heap.open(encoding="utf-8") as heap_file:
-                        snapshot = json.load(heap_file)
-                    self.assertTrue(snapshot["nodes"])
-                    self.assertIn(receipts[second], snapshot["strings"])
-                    self.assertNotIn(receipts[first], snapshot["strings"])
+
                 self.assertCountEqual(submissions, [(desks[t], p) for t, p in zip(tabs, parcels)])
 
             after = {t["id"] for t in await browser.tabs_list()}

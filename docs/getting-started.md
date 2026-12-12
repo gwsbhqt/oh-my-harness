@@ -26,7 +26,7 @@ uv tool install ./skills/remote-host
 
 ```sh
 shot-sheet --help
-browser-use --browser chrome tools
+browser-use tools
 computer-use --local capabilities --json
 remote-host hosts
 ```
