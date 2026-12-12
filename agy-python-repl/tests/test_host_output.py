@@ -250,6 +250,12 @@ class HostOutputTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(sub_text, "(True, None)")
             self.assertNotIn("Execution timed out.", sub_text)
             self.assertNotIn("`run`", sub_text)
+            max_text = render_run_code({"status": "timeout", "timeout_seconds": 150.0, "timeout_clamped_from": 240.0})
+            self.assertIn("bridge_monitor", max_text)
+            self.assertIn("clamped to 150s", max_text)
+            self.assertNotIn("pass `timeout_seconds`", max_text)
+            ok_clamped = render_run_code({"status": "ok", "timeout_clamped_from": 180.0})
+            self.assertIn("timeout_seconds=180s was clamped to 150s", ok_clamped)
 
     async def test_kernel_exit_and_missing_snapshot_report_lost_state(self) -> None:
         async with self.server() as (_, client):

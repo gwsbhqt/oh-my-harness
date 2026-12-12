@@ -145,6 +145,15 @@ class AgyPythonReplTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("timeout_seconds", render_run_code(r))
         self.assertIn("`run`", render_run_code(r))
         self.assertLess(elapsed, 2.0)
+        from unittest.mock import AsyncMock, patch
+        import agy_python_repl.server as srv
+        with patch.object(srv, "resolve_execution_context", return_value=("default", Path("."))):
+            with patch.object(srv._manager, "run_code", new=AsyncMock(return_value={"status": "timeout", "timeout_seconds": 150.0})) as mock_run:
+                clamped = await srv.run_code("1+1", timeout_seconds=180.0)
+        self.assertEqual(mock_run.await_args.kwargs["timeout_seconds"], 150.0)
+        self.assertEqual(clamped.structuredContent["timeout_clamped_from"], 180.0)
+        self.assertIn("clamped to 150s", clamped.content[0].text)
+        self.assertIn("bridge_monitor", clamped.content[0].text)
 
     async def test_concurrent_first_cells_preserve_both_variables(self) -> None:
         import asyncio

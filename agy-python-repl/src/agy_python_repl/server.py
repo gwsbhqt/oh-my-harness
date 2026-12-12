@@ -40,6 +40,7 @@ APP_ONLY_META = {
     "ui": {"visibility": ["app"]},
 }
 
+_MAX_CELL_TIMEOUT_SECONDS = 150.0
 _manager = KernelManager()
 _conversation_service = False
 
@@ -100,12 +101,16 @@ async def run_code(
         {"code": code, "timeout_seconds": timeout_seconds, "cwd": cwd, "kernel": kernel},
         managed=_conversation_service,
     )
+    clamped_from = timeout_seconds if timeout_seconds is not None and timeout_seconds > _MAX_CELL_TIMEOUT_SECONDS else None
+    effective_timeout = _MAX_CELL_TIMEOUT_SECONDS if clamped_from is not None else timeout_seconds
     receipt = await _manager.run_code(
         code,
         kernel=effective_kernel,
-        timeout_seconds=timeout_seconds,
+        timeout_seconds=effective_timeout,
         cwd=work_dir,
     )
+    if clamped_from is not None:
+        receipt["timeout_clamped_from"] = clamped_from
     return _reply(receipt, render_run_code(receipt))
 
 

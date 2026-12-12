@@ -156,18 +156,24 @@ def render_kernel_state(action: str, receipt: dict[str, Any]) -> str:
 def render_run_code(receipt: dict[str, Any]) -> str:
     parts: list[str] = []
     status = receipt.get("status")
+    clamped_from = receipt.get("timeout_clamped_from")
     if status == "timeout":
         limit = receipt.get("timeout_seconds")
         budget = f" The {limit:g}s cell limit was reached." if type(limit) in (int, float) else ""
         timing = "The limit expired before the code started." if receipt.get("code_started") is False else "Execution timed out."
-        parts.append(
-            f"{timing}{budget} For a longer cell, "
-            "pass `timeout_seconds` alongside `code` on the `run` tool call."
-        )
+        if (type(limit) in (int, float) and float(limit) >= 150.0) or type(clamped_from) in (int, float):
+            hint = " This is near AGY's ~180s MCP cap; run >150s tasks via mcp_agy-bridge_bridge_monitor (quiet=True) or # host-shell via run_command."
+        else:
+            hint = " For a longer cell, pass `timeout_seconds` (<=150s) alongside `code` on the `run` tool call (use bridge_monitor for >150s runs)."
+        if type(clamped_from) in (int, float):
+            hint += f" Requested timeout_seconds={clamped_from:g}s was clamped to 150s."
+        parts.append(f"{timing}{budget}{hint}")
     elif status == "error":
         parts.append("Execution failed.")
     elif status != "ok":
         parts.append(f"Unconfirmed execution status: {status or 'missing'}.")
+    if status != "timeout" and type(clamped_from) in (int, float):
+        parts.append(f"Note: timeout_seconds={clamped_from:g}s was clamped to 150s (AGY MCP cap ~180s).")
 
     if receipt.get("truncated"):
         if receipt.get("output_truncated", True):
